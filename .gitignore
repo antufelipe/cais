@@ -1,0 +1,19 @@
+# Ambiente e caches
+.venv/
+__pycache__/
+*.pyc
+
+# Dados locais (o app grava em %LOCALAPPDATA%; isto cobre execuções com CO_DATA_DIR relativo)
+data/
+
+# Impeccable: perfis de navegador e capturas (têm nomes de pastas reais) ficam fora
+.impeccable/edgeprof-cdp/
+.impeccable/review/
+.impeccable/hook.cache.json
+
+# Gerados por ferramentas locais / outras sessões
+AGENTS.md
+inicial.ps1
+
+# Pacotes
+*.zip
