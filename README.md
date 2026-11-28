@@ -73,6 +73,7 @@ Os perfis ficam em `co/clis/`: as capacidades (`caps`) de cada um decidem o que 
 - **Abrir fora**: URL no navegador padrão, pasta no Explorer ou no VS Code (só pastas de Projetos cadastrados; a janela nunca navega).
 - **Reabrir abas após reinício**: conversas do Claude Code que estavam abertas quando o app fechou ou caiu são oferecidas na partida e reabertas com `--resume`, na mesma ordem (restaurando a cópia de segurança se preciso). Aba fechada no ✕ não volta.
 - **Continuar assunto**: a partir de um Tópico, gera um Markdown condensado das conversas (~60 KB, sem ferramentas) em `<dados>\contexto\` e abre uma conversa nova do Claude Code, já no Tópico, com a instrução de ler esse arquivo e retomar.
+- **Voz (opcional, desligada por padrão)**: segurar uma tecla (F9, configurável) para falar; transcrição local com faster-whisper (modelo base int8, VAD e os nomes vivos de Projetos/abas no prompt), comando decidido por regras + busca aproximada (`co/voz_parser.py`), sem LLM. Navegar executa com aviso; enviar a outra aba e fechar passam por prévia (Enter/Esc); sem "Cais" é ditado colado sem Enter. As dependências (faster-whisper, sounddevice, rapidfuzz) **não** estão no `requirements.txt`: o app as instala sob demanda em `<dados>\voz\pacotes` (`pip install --target`) e baixa o modelo em `<dados>\voz\modelos\base`, com progresso e cancelamento.
 - **Sessões isoladas entre si**: as conversas do Claude Code abertas pelo app recusam mensagens de outras sessões locais (`crossSessionInbound: "refuse"`); configurável por `CO_MENSAGENS_ENTRE_SESSOES`.
 
 ## Rodar
@@ -109,6 +110,7 @@ Fora do repositório, em `%LOCALAPPDATA%\CentroOperacoes` (override: `CO_DATA_DI
 | `hook.log` | erros do hook (o hook nunca falha nem escreve lixo no stdout) |
 | `titulo\`, `titulo.log` | pasta neutra onde roda o gerador de títulos e o registro de cada tentativa |
 | `anexos\` | reserva da pasta de anexos (ver `CO_ANEXOS_DIR`) |
+| `voz\pacotes\`, `voz\modelos\base\` | só com a voz ligada: os pacotes opcionais (`pip --target`, no fim do `sys.path`) e o modelo faster-whisper base de uma revisão fixa |
 
 Anexos: `CO_ANEXOS_DIR` › `<unidade do sistema>\CentroOperacoes\anexos` › `<dados>\anexos` (se a anterior não puder ser criada); dentro, `<projeto>\<AAAA-MM-DD>\<HHMMSS>-<nome>`, com nome sem espaços nem acentos e nunca sobrescrevendo. O app não apaga anexos.
 
@@ -283,6 +285,11 @@ Toda rota HTTP exige o token gerado na partida, no header `X-CO-Token` ou em `?t
 | `GET /api/terminais/{tid}/git` | "Conferir com o git": `status --porcelain -z`, `diff-index --numstat HEAD` e `log --since` (início da conversa) na pasta da aba, cruzados com os Arquivos tocados (`mudados[].tocado`, `tocados_limpos`, `commits`). Pasta sem git, git ausente ou lento: 200 com `ok: false` e `motivo` (`nao_repo`, `sem_git`, `sem_pasta`, `tempo`, `falha`) |
 | `GET /api/terminais/{tid}/git/diff?caminho=` | diff de um arquivo (relativo à raiz do repositório) contra o HEAD; arquivo novo = conteúdo inteiro; corta em 256 KB (`cortado`). Caminho absoluto, com `..`, em `.git`, começando por `-` ou `:` → 400 |
 | `DELETE /api/terminais/{tid}` | fechar aba |
+| `GET /api/voz`, `PUT /api/preferencias/voz` | voz: `{ligada, tecla, teclas, fase: desligada\|instalando\|baixando\|carregando\|pronta\|erro, progresso, erro: {chave, detalhe, mensagem}, ouvindo, instalada: {pacotes, modelo}, tamanhos_mb}`; o PUT (`{ligada?, tecla?}`) liga (prepara numa thread) ou desliga (solta modelo e microfone) |
+| `POST /api/voz/ligar`, `POST /api/voz/cancelar` | preparar se a preferência estiver ligada (o front chama na partida); cancelar instalação/download (desliga a preferência) |
+| `POST /api/voz/ouvir`, `POST /api/voz/parar`, `POST /api/voz/cancelar-escuta` | tecla apertada (abre o microfone; 409 sem microfone ou fora de "pronta"); tecla solta com os nomes vivos no corpo (`{projetos, abas, grupos, agentes, aba_ativa}`) → `{texto, duracao_s, latencia_s, comando: {intencao, alvo, alvo_id, alvos, texto, precisa_confirmar, nao_reconhecido, agente_id}}`; janela perdeu o foco |
+| `POST /api/voz/interpretar` | só o parser sobre um texto (diagnóstico; não exige a voz ligada) |
+| `POST /api/voz/enviar` | `{tid, texto, enter}`: cola o texto falado (uma linha, sem controles); `enter` com Enter atrasado como o túnel, nunca em aba de shell |
 | `WS /ws/terminais/{tid}` | entrada (`{"t":"i"}`), resize (`{"t":"r", c, r}`) e saída do terminal |
 
 Rotas da v1 removidas: as do quadro de PRs, a de exportar PDF e `GET /api/hubs/{id}/git` (o status de git do Projeto, que rodava sozinho; o "Conferir com o git" do Bordo é outra coisa: por aba, só leitura e só quando você pede).
@@ -340,4 +347,6 @@ Colunas e tabelas novas entram por migração idempotente (`ALTER TABLE … ADD 
 | `co/anexos.py`, `co/area_transferencia.py` | anexos e leitura da área de transferência |
 | `co/repo.py` | abrir URL, pasta, VS Code e anexos |
 | `co/config.py` | nome do produto, diretório de dados, caminhos |
+| `co/voz.py` | voz: instalação sob demanda (`pip --target`), download do modelo, captura (sounddevice) e transcrição (faster-whisper), tudo importado só com a voz ligada |
+| `co/voz_parser.py` | comando de voz: prefixo "Cais", verbos e busca aproximada (rapidfuzz, ou difflib sem ele) contra os nomes vivos; sem LLM |
 | `toolkit/` | plugin do Claude Code do app (skill `titulo-da-sessao`) |

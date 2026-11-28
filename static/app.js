@@ -541,6 +541,7 @@ function itensPreferencias() {
       acao: () => definirIdioma(x.codigo),
     })),
     ...itensSomPreferencias(),
+    ...itensVozPreferencias(),
     ...itensTunelPreferencias(),
   ];
 }
@@ -10386,6 +10387,10 @@ function acoesPaleta() {
     { rotulo: tx("bordoIrAnexos"), icone: "files", busca: tx("bordoBusca"), acao: () => abrirBordoEm("anexos") },
     { rotulo: tx("bordoIrRecap"), icone: "files", busca: tx("bordoBusca"), acao: () => abrirBordoEm("recap") },
     { rotulo: tx("gitPaleta"), icone: "branch", busca: `${tx("bordoBusca")} git diff status`, acao: () => { const t = estado.terminais.get(estado.abaAtiva); abrirBordoEm("git"); if (t) conferirGit(t); } },
+    ...(vozApp.st ? [{
+      rotulo: vozLigada() ? tx("vozPaletaDesligar") : tx("vozPaletaLigar"), icone: "mic", busca: tx("vozPaletaBusca"),
+      atalho: vozLigada() ? rotuloTeclaVoz() : null, acao: () => vozDefinirLigada(!vozLigada()),
+    }] : []),
     { rotulo: tx("buscarConversas"), icone: "text-search", atalho: "Ctrl Shift F", busca: tx("procurarTexto"), acao: (q) => { if (q) campoBusca.value = q; abrirBusca(); } },
     { rotulo: tx("proximaAbaAguardandoVoce"), icone: "arrow-right", atalho: "Ctrl Shift A", busca: `${tx("filaEsperando")} ${tx("buscaAtencao")}`, acao: () => irParaProximaAguardando() },
     ...(contarEstados(estado.terminais.values()).pronto
@@ -10812,6 +10817,535 @@ function itensSomPreferencias() {
   return itens;
 }
 
+// =========================================================================
+// voz (MVP): segurar uma tecla para falar → transcrição no próprio PC → comando ou ditado. Sem LLM.
+//   Desligada (padrão) não custa nada: nenhuma chamada além do GET /api/voz da partida, e a tecla passa
+//   direto para o terminal. Ligar instala sob demanda os pacotes e o modelo (progresso + Cancelar), e o
+//   servidor captura o microfone (co/voz.py) enquanto a tecla está segurada. Quem decide o comando é o
+//   parser do servidor (co/voz_parser.py) contra os nomes que o usuário vê agora (vozVivos).
+//   Política: navegar executa com aviso; enviar a outra aba e fechar sempre passam pela prévia (Enter
+//   confirma, Esc cancela); ditado sem "Cais" é colado sem Enter na aba em foco.
+// =========================================================================
+const VOZ_POLL_MS = 500;
+const VOZ_TETO_MS = 30000; // segurar mais que isso solta sozinho (30 s é a janela do Whisper)
+const VOZ_TECLAS_ROTULO = { F9: "F9", F8: "F8", F4: "F4", Pause: "Pause", ScrollLock: "Scroll Lock" };
+const vozApp = {
+  st: null,          // GET /api/voz: {ligada, tecla, teclas, fase, progresso, erro, ouvindo, instalada, tamanhos_mb}
+  segurando: false,  // a tecla está apertada
+  abrindo: null,     // promessa do POST /api/voz/ouvir em voo (a tecla pode soltar antes de ele voltar)
+  ocupado: false,    // transcrevendo a fala anterior
+  inicio: 0,
+  relogio: 0,
+  teto: 0,
+  poll: 0,
+  toastProg: null,
+  progOculto: false, // o usuário dispensou o aviso de progresso (a instalação continua; o menu mostra o andamento)
+  anunciar: false,   // avisar "pronta" ao terminar (o usuário acabou de ligar), não a cada abertura do app
+  previa: null,      // {modo, c, ouvido} da prévia aberta
+};
+
+const vozLigada = () => !!vozApp.st?.ligada;
+const vozFase = () => vozApp.st?.fase || "desligada";
+const vozPreparando = () => ["instalando", "baixando", "carregando"].includes(vozFase());
+const vozTecla = () => vozApp.st?.tecla || "F9";
+const rotuloTeclaVoz = (k = vozTecla()) => VOZ_TECLAS_ROTULO[k] || k;
+const pintarTeclaVoz = () => { const k = $("#at-voz-tecla"); if (k) k.textContent = rotuloTeclaVoz(); };
+
+/** Partida: lê o estado; com a preferência ligada, pede para preparar (carrega o modelo já instalado). */
+async function vozCarregar() {
+  try { vozApp.st = await api("GET", "/api/voz"); } catch { return; } // backend antigo: sem voz
+  if (vozApp.st.ligada && vozApp.st.fase === "desligada") {
+    const inst = vozApp.st.instalada || {};
+    if (inst.pacotes && inst.modelo) {
+      try { vozApp.st = await api("POST", "/api/voz/ligar"); } catch { /* fica como está */ }
+    } else {
+      toast(tx("vozFaltaInstalar"), "aviso", { duracao: 12000, acao: { rotulo: tx("vozInstalar"), fn: () => vozDefinirLigada(true) } });
+    }
+  }
+  pintarTeclaVoz();
+  vozAcompanhar();
+}
+
+/** Texto curto do andamento (aviso de progresso e selo do menu). */
+function vozTextoProgresso(st = vozApp.st) {
+  const p = st?.progresso || {};
+  if (st?.fase === "instalando") {
+    const pct = Math.round((p.fracao || 0) * 100);
+    return p.fracao >= 0.97 ? tx("vozInstalandoArquivos") : tx("vozInstalandoPacotes", { pct, item: p.item || "…" });
+  }
+  if (st?.fase === "baixando") {
+    const mb = (n) => (n / 1e6).toFixed(0);
+    const pct = p.total ? Math.round((p.feito / p.total) * 100) : 0;
+    return tx("vozBaixandoModelo", { feito: mb(p.feito || 0), total: mb(p.total || 0), pct });
+  }
+  if (st?.fase === "carregando") return tx("vozCarregando");
+  return "";
+}
+
+function vozFracao(st = vozApp.st) {
+  const p = st?.progresso || {};
+  if (st?.fase === "instalando") return 0.5 * (p.fracao || 0);
+  if (st?.fase === "baixando") return 0.5 + 0.5 * (p.total ? p.feito / p.total : 0);
+  return st?.fase === "carregando" ? 1 : 0;
+}
+
+/** Reage ao estado: aviso de progresso com Cancelar enquanto prepara, "pronta" ou erro ao terminar. */
+function vozAcompanhar() {
+  const st = vozApp.st;
+  clearTimeout(vozApp.poll);
+  if (!st) return;
+  const instalando = st.fase === "instalando" || st.fase === "baixando";
+  if (instalando) vozApp.anunciar = true;
+  if (vozPreparando()) {
+    if ((instalando || vozApp.anunciar) && !vozApp.progOculto) vozPintarProgresso();
+    vozApp.poll = setTimeout(async () => {
+      try { vozApp.st = await api("GET", "/api/voz"); } catch { /* servidor fora: tenta de novo */ }
+      vozAcompanhar();
+    }, VOZ_POLL_MS);
+    return;
+  }
+  vozFecharProgresso();
+  if (st.fase === "pronta" && vozApp.anunciar) {
+    vozApp.anunciar = false;
+    toast(tx("vozPronta", { tecla: rotuloTeclaVoz() }), "ok", { duracao: 6000 });
+  } else if (st.fase === "erro" && vozApp.anunciar) {
+    vozApp.anunciar = false;
+    vozMostrarErro();
+  }
+}
+
+function vozPintarProgresso() {
+  const texto = vozTextoProgresso();
+  const passo = vozFase() === "instalando" ? 1 : 2;
+  // o aviso não anuncia (semAnuncio, barra aria-hidden): o leitor de tela ouve só a troca de fase, não cada %
+  if (vozApp.faseAnunciada !== vozFase()) {
+    vozApp.faseAnunciada = vozFase();
+    const frases = { instalando: "vozAnuncioInstalando", baixando: "vozAnuncioBaixando", carregando: "vozAnuncioCarregando" };
+    if (frases[vozFase()]) anunciar(tx(frases[vozFase()]));
+  }
+  let t = vozApp.toastProg;
+  if (!t || !t.isConnected) {
+    t = toast(texto, "info", {
+      fixo: true, semAnuncio: true,
+      acao: { rotulo: tx("cancelar"), fn: () => vozCancelarPreparo() },
+      aoDispensar: () => { vozApp.progOculto = true; vozApp.toastProg = null; },
+    });
+    $(".toast-msg", t).append(el("span", { class: "voz-barra", "aria-hidden": "true" }, el("span")),
+      el("span", { class: "toast-sub voz-passo" }));
+    vozApp.toastProg = t;
+  }
+  $(".toast-txt", t).textContent = texto;
+  $(".voz-passo", t).textContent = tx("vozPasso", { passo });
+  $(".voz-barra > span", t).style.width = `${Math.round(vozFracao() * 100)}%`;
+}
+
+function vozFecharProgresso() {
+  vozApp.toastProg?._sair?.();
+  vozApp.toastProg = null;
+  vozApp.faseAnunciada = null;
+}
+
+function vozMostrarErro() {
+  const msg = vozApp.st?.erro?.mensagem || tx("vozFalhou");
+  toast(msg, "erro", { duracao: 12000, acao: { rotulo: tx("vozTentarDeNovo"), fn: () => vozDefinirLigada(true) } });
+}
+
+async function vozCancelarPreparo() {
+  try { vozApp.st = await api("POST", "/api/voz/cancelar"); } catch (e) { toast(e.message, "erro"); }
+  vozApp.anunciar = false;
+  vozFecharProgresso();
+  toast(tx("vozCancelada"), "info", { duracao: 3000 });
+  vozAcompanhar();
+}
+
+/** Interruptor das Preferências. Ligar pela 1ª vez avisa o tamanho do download antes de começar. */
+async function vozDefinirLigada(ligar) {
+  if (ligar) {
+    const inst = vozApp.st?.instalada || {};
+    if (!inst.pacotes || !inst.modelo) {
+      const mb = vozApp.st?.tamanhos_mb || { pacotes: 310, modelo: 148 };
+      const itens = [!inst.pacotes && tx("vozItemPacotes", { mb: mb.pacotes }), !inst.modelo && tx("vozItemModelo", { mb: mb.modelo })].filter(Boolean);
+      const ok = await confirmar({ titulo: tx("vozLigarTitulo"), mensagem: tx("vozLigarMsg", { itens: itens.join(" + ") }), ok: tx("vozLigarOk") });
+      if (!ok) return;
+    }
+    vozApp.anunciar = true;
+    vozApp.progOculto = false;
+  }
+  try {
+    vozApp.st = await api("PUT", "/api/preferencias/voz", { ligada: ligar });
+  } catch (e) { toast(e.message, "erro"); return; }
+  if (!ligar) {
+    vozApp.anunciar = false;
+    vozCancelarEscuta();
+    toast(tx("vozDesligadaAviso"), "info", { duracao: 2500 });
+  }
+  vozAcompanhar();
+}
+
+async function vozDefinirTecla(tecla) {
+  try { vozApp.st = await api("PUT", "/api/preferencias/voz", { tecla }); } catch (e) { toast(e.message, "erro"); }
+  pintarTeclaVoz();
+}
+
+function itensVozPreferencias() {
+  const st = vozApp.st;
+  if (!st) return []; // backend sem voz
+  const fase = vozFase();
+  const selo = vozPreparando() ? { texto: `${Math.round(vozFracao() * 100)}%` }
+    : fase === "erro" ? { texto: tx("vozSeloErro") }
+    : st.ligada && fase === "pronta" ? { texto: tx("vozSeloPronta"), tom: "ok" } : undefined;
+  return [
+    { separador: true },
+    { titulo: tx("vozTitulo") },
+    {
+      rotulo: tx("vozInterruptor"), icone: "mic", interruptor: true, local: true, marcado: st.ligada, selo,
+      dica: tx("vozInterruptorDica", { tecla: rotuloTeclaVoz() }), acao: () => vozDefinirLigada(!st.ligada),
+    },
+    vozPreparando() ? { rotulo: tx("vozCancelarInstalacao"), icone: "x", local: true, dica: vozTextoProgresso(), acao: () => vozCancelarPreparo() } : null,
+    {
+      rotulo: tx("vozTeclaFalar"), icone: "keyboard", local: true, selo: { texto: rotuloTeclaVoz() },
+      filhos: (st.teclas || Object.keys(VOZ_TECLAS_ROTULO)).map((k) => ({
+        rotulo: rotuloTeclaVoz(k), local: true, marcado: vozTecla() === k, acao: () => vozDefinirTecla(k),
+      })),
+    },
+  ].filter(Boolean);
+}
+
+// ---- tecla de segurar para falar: captura antes do xterm (fase de captura na janela) ----------------
+
+const vozEhTecla = (ev) => vozLigada() && ev.code === vozTecla();
+
+window.addEventListener("keydown", (ev) => {
+  if (!vozEhTecla(ev) || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return; // desligada: a tecla segue o caminho normal
+  ev.preventDefault();
+  ev.stopPropagation(); // nem o terminal nem os atalhos do app veem a tecla
+  if (ev.repeat || vozApp.segurando || $("#dlg-voz")?.open) return;
+  vozComecar();
+}, true);
+window.addEventListener("keyup", (ev) => {
+  if (!vozEhTecla(ev)) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  if (vozApp.segurando) vozSoltar();
+}, true);
+// soltar a tecla com outra janela em foco nunca chega aqui: perder o foco descarta o que estava ouvindo
+window.addEventListener("blur", () => { if (vozApp.segurando) vozCancelarEscuta(); });
+
+function vozComecar() {
+  if (vozFase() !== "pronta") {
+    if (vozPreparando()) toast(vozTextoProgresso() || tx("vozCarregando"), "info", { duracao: 2500 });
+    else if (vozFase() === "erro") vozMostrarErro();
+    else vozAvisarDesligada(); // a tecla foi engolida: nunca em silêncio
+    return;
+  }
+  if (vozApp.ocupado) return; // ainda transcrevendo a fala anterior
+  vozApp.segurando = true;
+  vozApp.inicio = Date.now();
+  // "Ouvindo" só com o microfone aberto: antes disso, o que se fala se perde (e o "Cais" é a 1ª palavra)
+  vozIndicador("abrindo");
+  clearTimeout(vozApp.teto);
+  vozApp.teto = setTimeout(() => { if (vozApp.segurando) vozSoltar(); }, VOZ_TETO_MS); // a janela do Whisper
+  const abrindo = api("POST", "/api/voz/ouvir");
+  vozApp.abrindo = abrindo;
+  abrindo.then(() => {
+    if (vozApp.abrindo === abrindo && vozApp.segurando) { vozApp.inicio = Date.now(); vozIndicador("ouvindo"); }
+  }, (e) => {
+    if (vozApp.abrindo === abrindo) { vozApp.abrindo = null; vozApp.segurando = false; vozIndicador(null); }
+    toast(e.message, "erro");
+  });
+}
+
+/** F9 com a voz desligada no servidor (instalação incompleta na partida, ou desligada em outra janela). */
+async function vozAvisarDesligada() {
+  try { vozApp.st = await api("GET", "/api/voz"); } catch { /* fica o estado que havia */ }
+  pintarTeclaVoz();
+  const inst = vozApp.st?.instalada || {};
+  if (!vozLigada()) return toast(tx("vozDesligadaAviso"), "info", { duracao: 2500 }); // outra janela desligou
+  if (!inst.pacotes || !inst.modelo) {
+    return toast(tx("vozFaltaInstalar"), "aviso", { duracao: 12000, acao: { rotulo: tx("vozInstalar"), fn: () => vozDefinirLigada(true) } });
+  }
+  toast(tx("vozDesligadaTecla"), "info", { duracao: 6000, acao: { rotulo: tx("vozLigar"), fn: () => vozDefinirLigada(true) } });
+}
+
+async function vozSoltar() {
+  vozApp.segurando = false;
+  clearTimeout(vozApp.teto);
+  const abrindo = vozApp.abrindo;
+  vozApp.abrindo = null;
+  if (!abrindo || !(await abrindo.then(() => true, () => false))) return;
+  vozApp.ocupado = true;
+  vozIndicador("transcrevendo");
+  let r = null;
+  try {
+    r = await api("POST", "/api/voz/parar", vozVivos());
+  } catch (e) {
+    toast(e.message, "erro");
+  } finally {
+    vozApp.ocupado = false;
+    vozIndicador(null);
+  }
+  if (r) await vozExecutar(r);
+}
+
+function vozCancelarEscuta() {
+  const abrindo = vozApp.abrindo;
+  vozApp.segurando = false;
+  clearTimeout(vozApp.teto);
+  vozApp.abrindo = null;
+  vozIndicador(null);
+  abrindo?.then(() => api("POST", "/api/voz/cancelar-escuta").catch(() => {}), () => {});
+}
+
+/** "● Ouvindo… 0:03" / "Transcrevendo…": texto e forma, nunca só cor; nada pisca (só o arco de trabalho gira). */
+function vozIndicador(modo) {
+  let n = $("#voz-indicador");
+  if (!n) {
+    n = el("div", { id: "voz-indicador", class: "voz-ind", role: "status", "aria-live": "polite" });
+    n.hidden = true;
+    document.body.append(n);
+  }
+  clearInterval(vozApp.relogio);
+  if (!modo) { n.hidden = true; n.replaceChildren(); delete n.dataset.modo; return; }
+  n.hidden = false;
+  n.dataset.modo = modo;
+  if (modo === "ouvindo") {
+    const tempo = el("span", { class: "voz-tempo", "aria-hidden": "true" }, "0:00");
+    n.replaceChildren(
+      el("span", { class: "voz-marca", "aria-hidden": "true" }, icone("mic")),
+      el("span", { class: "voz-rot" }, tx("vozOuvindo")),
+      tempo,
+      el("span", { class: "voz-dica" }, tx("vozSolteParaEnviar", { tecla: rotuloTeclaVoz() })),
+    );
+    vozApp.relogio = setInterval(() => {
+      const s = Math.floor((Date.now() - vozApp.inicio) / 1000);
+      tempo.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+    }, 250);
+  } else {
+    const rot = modo === "abrindo" ? tx("vozAbrindoMicrofone") : tx("vozTranscrevendo");
+    n.replaceChildren(el("span", { class: "voz-arco", "aria-hidden": "true" }), el("span", { class: "voz-rot" }, rot));
+  }
+}
+
+/** Os nomes que o usuário vê agora: viram o prompt do Whisper e os alvos do parser. */
+function vozVivos() {
+  return {
+    projetos: estado.hubs.map((h) => ({ id: h.id, nome: h.nome })),
+    abas: [...estado.terminais.values()].map((t) => ({ tid: t.info.tid, titulo: rotuloAba(t), hub_id: t.info.hub_id })),
+    grupos: gruposOrdenados().filter((g) => g.nome).map((g) => ({ id: g.id, nome: g.nome })),
+    // "Claude Code" → "Claude": é como se fala o nome do agente
+    agentes: (estado.clis || []).filter((c) => c.disponivel !== false).map((c) => ({ id: c.id, nome: String(c.nome || c.id).split(/\s+/)[0] })),
+    aba_ativa: estado.terminais.has(estado.abaAtiva) ? estado.abaAtiva : null,
+  };
+}
+
+/** Decide o que fazer com o resultado. Ordem importa: nome não reconhecido e confirmação antes da intenção. */
+async function vozExecutar(r) {
+  const c = r.comando || {};
+  const ouvido = (r.texto || "").trim();
+  const sub = ouvido ? `“${ouvido}”` : undefined;
+  if (!ouvido || c.intencao === "vazio") return toast(tx("vozNaoOuvi"), "info", { duracao: 2500 });
+  // "projeto/aba X" com um nome que não existe: nunca vira o Projeto ou a aba atual
+  if (c.nao_reconhecido) return toast(tx("vozNaoReconheci", { nome: c.nao_reconhecido }), "aviso", { sub, duracao: 6000 });
+  if (c.intencao === "desconhecido") {
+    return toast(tx("vozNaoEntendi"), "aviso", { sub, acao: { rotulo: tx("vozColarComoDitado"), fn: () => vozDitar(ouvido) } });
+  }
+  if (c.intencao === "ditado") return vozDitar(c.texto || ouvido);
+  if (c.intencao === "enviar_aba") return vozAbrirPrevia({ modo: "enviar", c, ouvido });
+  if (c.intencao === "fechar_aba") return vozAbrirPrevia({ modo: "fechar", c, ouvido });
+  if (c.precisa_confirmar || (c.alvos || []).length > 1) return vozAbrirPrevia({ modo: "navegar", c, ouvido });
+  vozNavegar(c, ouvido);
+}
+
+/** Ditado: cola na aba em foco, sem Enter (o usuário revisa e envia). */
+async function vozDitar(texto) {
+  const t = estado.terminais.get(estado.abaAtiva);
+  const copiar = (msg) => toast(msg, "aviso", { sub: `“${texto}”`, acao: { rotulo: tx("copiar"), fn: () => navigator.clipboard.writeText(texto) } });
+  if (!t || !t.info.vivo) return copiar(tx("vozSemAbaParaDitado"));
+  // menu de permissão na tela: as teclas escolheriam uma opção; não cola (o servidor confere de novo)
+  if (t.info.estado === "aguardando_permissao") return copiar(tx("vozDitadoPermissao"));
+  let r;
+  try {
+    r = await api("POST", "/api/voz/enviar", { tid: t.info.tid, texto, enter: false });
+  } catch (e) { toast(e.message, "erro"); return; }
+  if (r && r.ok === false) return copiar(tx("vozDitadoPermissao"));
+  focarTerminalDe(t);
+}
+
+function vozNavegar(c, ouvido, id = c.alvo_id) {
+  const sub = `“${ouvido}”`;
+  const aviso = (msg) => toast(msg, "info", { sub, duracao: 2500 });
+  switch (c.intencao) {
+    case "ir_projeto": {
+      const h = estado.hubs.find((x) => x.id === id);
+      if (!h) break;
+      if (MODO_JANELA) return toast(tx("vozSoNaJanelaPrincipal"), "info", { sub });
+      selecionarHub(h.id);
+      return aviso(tx("vozFoiProjeto", { nome: h.nome }));
+    }
+    case "ir_aba": {
+      const t = estado.terminais.get(id);
+      if (!t) break;
+      ativarAba(id);
+      return aviso(tx("vozFoiAba", { nome: rotuloAba(t) }));
+    }
+    case "alternar_grupo": {
+      const g = estado.gruposAbas.get(id);
+      if (!g) break;
+      ativarGrupo(id);
+      return aviso(tx("vozFoiGrupo", { nome: g.nome }));
+    }
+    case "nova_conversa": {
+      const h = estado.hubs.find((x) => x.id === (id ?? hubAlvo()?.id));
+      if (!h) return toast(tx("adicioneProjetoPrimeiro"), "info");
+      const cli = c.agente_id && (!estado.clis.length || cliUtilizavel(c.agente_id)) ? c.agente_id : cliPreferido(h.id);
+      abrirTerminal("novo", null, h.id, { cli });
+      return aviso(tx("vozNovaConversa", { projeto: h.nome, agente: cliPorId(cli)?.nome || cli }));
+    }
+    case "proxima_atencao":
+      return irParaProximaAguardando();
+    case "bordo":
+      if (c.alvo === "abrir") mostrarBordo("bordo");
+      else if (c.alvo === "fechar") fecharBordo();
+      else alternarGaveta();
+      return;
+    default:
+      break;
+  }
+  toast(tx("vozNaoEntendi"), "aviso", { sub });
+}
+
+// ---- prévia: enviar a outra aba, fechar, ou navegação com confirmação (Enter confirma, Esc cancela) ----
+
+const VOZ_COM_ALVO = new Set(["ir_projeto", "ir_aba", "alternar_grupo", "nova_conversa", "enviar_aba", "fechar_aba"]);
+
+/** Candidatos do seletor de alvo da prévia, conforme a intenção. */
+function vozCandidatos(c) {
+  if (["ir_aba", "enviar_aba", "fechar_aba"].includes(c.intencao)) {
+    return [...estado.terminais.values()].filter((t) => t.info.vivo || c.intencao !== "enviar_aba")
+      .map((t) => ({ id: t.info.tid, nome: rotuloAba(t), sub: estado.hubs.find((h) => h.id === t.info.hub_id)?.nome || "" }));
+  }
+  if (["ir_projeto", "nova_conversa"].includes(c.intencao)) return estado.hubs.map((h) => ({ id: h.id, nome: h.nome, sub: "" }));
+  if (c.intencao === "alternar_grupo") return gruposOrdenados().map((g) => ({ id: g.id, nome: g.nome || "", sub: "" }));
+  return [];
+}
+
+function vozAbrirPrevia(p) {
+  const dlg = $("#dlg-voz");
+  const { modo, c, ouvido } = p;
+  vozApp.previa = p;
+  fecharMenuContexto(false);
+  const cands = vozCandidatos(c);
+  // alvo: o casado já vem escolhido; nome repetido lista os empatados primeiro (o 1º escolhido); sem alvo, o
+  // usuário escolhe ("Escolha…"), exceto "nova conversa" sem nome, que é no Projeto atual. Intenção sem alvo
+  // (bordo, próxima que precisa de mim) não mostra seletor nenhum.
+  const temAlvo = VOZ_COM_ALVO.has(c.intencao);
+  const preferidos = (c.alvos || []).length > 1 ? c.alvos : [];
+  let escolhido = c.alvo_id ?? preferidos[0] ?? null;
+  if (escolhido == null && c.intencao === "nova_conversa") escolhido = hubAlvo()?.id ?? null;
+  const sel = $("#voz-alvo");
+  sel.replaceChildren();
+  if (escolhido == null) sel.append(el("option", { value: "" }, tx("vozEscolha")));
+  const ordenados = [...cands.filter((x) => preferidos.includes(x.id)), ...cands.filter((x) => !preferidos.includes(x.id))];
+  for (const x of ordenados) {
+    sel.append(el("option", { value: String(x.id), selected: x.id === escolhido }, x.sub ? `${x.nome} · ${x.sub}` : x.nome));
+  }
+  $("#voz-campo-alvo").hidden = !temAlvo;
+  $("#voz-rot-alvo").textContent = ["ir_projeto", "nova_conversa"].includes(c.intencao) ? tx("projeto") : c.intencao === "alternar_grupo" ? tx("vozGrupo") : tx("vozAba");
+  $("#voz-campo-texto").hidden = modo !== "enviar";
+  $("#voz-texto").value = modo === "enviar" ? (c.texto || "") : "";
+  $("#voz-ouvido").textContent = `${tx("vozOuvi")} “${ouvido}”`;
+  const titulos = { enviar: tx("vozPreviaEnviar"), fechar: tx("vozPreviaFechar"), navegar: tx("vozPreviaConfirmar") };
+  $("#voz-titulo").textContent = titulos[modo];
+  const ok = $("#voz-ok");
+  ok.textContent = modo === "enviar" ? tx("vozEnviar") : modo === "fechar" ? tx("vozFechar") : tx("vozIr");
+  ok.className = "btn " + (modo === "fechar" ? "perigo" : "primario");
+  $("#voz-nota").textContent = modo === "enviar" ? tx("vozNotaEnviar") : modo === "fechar" ? tx("vozNotaFechar") : vozDescricao(c);
+  vozAtualizarOk();
+  dlg.returnValue = "";
+  dlg.showModal();
+  (modo === "enviar" ? $("#voz-texto") : !temAlvo || sel.value ? ok : sel).focus();
+}
+
+/** O que a navegação confirmada vai fazer (linha da prévia; o alvo, quando há, está no seletor acima). */
+function vozDescricao(c) {
+  if (c.intencao === "bordo") return c.alvo === "abrir" ? tx("bordoMostrar") : c.alvo === "fechar" ? tx("bordoOcultar") : tx("vozDescBordo");
+  if (c.intencao === "nova_conversa") {
+    const ag = c.agente_id && cliPorId(c.agente_id)?.nome;
+    return ag ? tx("vozDescNovaCom", { agente: ag }) : tx("vozDescNova");
+  }
+  const nomes = { ir_projeto: tx("vozDescProjeto"), ir_aba: tx("vozDescAba"), alternar_grupo: tx("vozDescGrupo"),
+    proxima_atencao: tx("proximaAbaAguardandoVoce") };
+  return nomes[c.intencao] || "";
+}
+
+function vozAtualizarOk() {
+  const p = vozApp.previa;
+  if (!p) return;
+  const alvoOk = $("#voz-campo-alvo").hidden || !!$("#voz-alvo").value;
+  const textoOk = p.modo !== "enviar" || !!$("#voz-texto").value.trim();
+  $("#voz-ok").disabled = !(alvoOk && textoOk);
+}
+
+async function vozConfirmarPrevia() {
+  const p = vozApp.previa;
+  if (!p || $("#voz-ok").disabled) return;
+  const bruto = $("#voz-alvo").value;
+  const cands = vozCandidatos(p.c);
+  const alvo = $("#voz-campo-alvo").hidden ? p.c.alvo_id : (cands.find((x) => String(x.id) === bruto)?.id ?? null);
+  const texto = $("#voz-texto").value.trim();
+  $("#dlg-voz").close("sim");
+  vozApp.previa = null;
+  if (p.modo === "enviar") {
+    const t = estado.terminais.get(alvo);
+    if (!t) return toast(tx("vozAbaFechou"), "aviso");
+    try {
+      const r = await api("POST", "/api/voz/enviar", { tid: alvo, texto, enter: true });
+      const nome = rotuloAba(t);
+      if (r.ok === false) {
+        // pedido de permissão na aba: nada foi escrito (o Enter aprovaria a opção destacada)
+        return toast(tx("vozNaoEnviadoPermissao", { nome }), "aviso", { sub: `“${texto}”`, duracao: 8000,
+          acao: { rotulo: tx("copiar"), fn: () => navigator.clipboard.writeText(texto) } });
+      }
+      const msg = r.enter ? tx("vozEnviado", { nome }) : r.motivo === "rascunho" ? tx("vozColadoComRascunho", { nome }) : tx("vozColadoSemEnter", { nome });
+      toast(msg, r.enter ? "ok" : "info", { duracao: r.motivo ? 6000 : 3000 });
+    } catch (e) { toast(e.message, "erro"); }
+    return;
+  }
+  if (p.modo === "fechar") {
+    if (!estado.terminais.has(alvo)) return toast(tx("vozAbaFechou"), "aviso");
+    return fecharTerminal(alvo, { confirmar: false }); // a prévia foi a confirmação
+  }
+  vozNavegar(p.c, p.ouvido, alvo);
+}
+
+$("#voz-alvo").addEventListener("change", vozAtualizarOk);
+$("#voz-texto").addEventListener("input", (ev) => {
+  // o envio é uma linha só (o servidor junta as quebras): o que aparece na prévia é o que vai (colar texto
+  // com quebras também vira espaço)
+  const c = ev.target;
+  if (/[\r\n]/.test(c.value)) {
+    const pos = c.selectionStart;
+    c.value = c.value.replace(/\r\n?|\n/g, " ");
+    c.setSelectionRange(pos, pos);
+  }
+  vozAtualizarOk();
+});
+$("#form-voz").addEventListener("submit", (ev) => { ev.preventDefault(); vozConfirmarPrevia(); });
+$("#dlg-voz").addEventListener("keydown", (ev) => {
+  // Enter (com ou sem Shift) confirma de qualquer controle da prévia (texto, seletor, botões): o texto é de uma
+  // linha só, não há quebra a fazer; no botão Cancelar, Enter cancela
+  if (ev.key !== "Enter" || ev.isComposing || ev.target.id === "voz-cancelar") return;
+  ev.preventDefault();
+  vozConfirmarPrevia();
+});
+$("#voz-cancelar").addEventListener("click", () => $("#dlg-voz").close("nao"));
+$("#dlg-voz").addEventListener("close", () => {
+  if ($("#dlg-voz").returnValue !== "sim" && vozApp.previa) toast(tx("vozCanceladoPrevia"), "info", { duracao: 2000 });
+  vozApp.previa = null;
+  const t = estado.terminais.get(estado.abaAtiva);
+  if (t) requestAnimationFrame(() => t.term.focus());
+});
+
 // ---- push (WebSocket): /ws/eventos → sincroniza na hora; o polling vira rede de segurança ----------------
 //   Qualquer mensagem (evento, subagente, aba aberta/fechada, visto, dispensado, túnel, ressincronizar, olá)
 //   → /api/terminais com debounce de 150 ms. Janela oculta: sincroniza direto (o WebView estrangula
@@ -10962,6 +11496,7 @@ document.addEventListener("visibilitychange", () => {
   idiomas.iniciado = true;
   await sincronizarIdiomaServidor();
   som.carregar(); // preferências de som (servidor: o localStorage da janela nativa não sobrevive a reabrir)
+  vozCarregar(); // voz: desligada não faz nada; ligada, carrega o modelo já instalado
   await carregarClis().catch(() => {}); // agentes antes das abas: selo e capacidades já na primeira pintura
   carregarRegistrosTunel().catch(() => {});
   api("GET", "/api/janelas").then((r) => { estado.janelaNativa = !!r?.nativo; }).catch(() => {});

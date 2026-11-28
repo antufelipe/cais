@@ -440,6 +440,13 @@ The board is the permanent signal; anything that reaches out of the window exist
 - **Preferences** (Preferências › Som e avisos): each sound is Desligado / Só com o app sem foco / Sempre, with an "Ouvir" preview; volume Baixo 0.35, Médio 0.6, Alto 0.9 (choosing one plays the chime). Defaults: (a) only without focus, (b) off. Persisted on the server (`GET/PUT /api/preferencias/som`), because the native window runs in private mode on a new port each launch; `localStorage` only mirrors them between the windows of one run.
 - **Anti-spam:** at most one sound every 4 s across all windows (shared timestamp); what arrives inside the window plays once at its end, and "precisa de você" wins over "terminou". The AudioContext unlocks on the first click or key press; before that, sounds are skipped (never queued for the first click).
 
+### Voz
+Optional push-to-talk (off by default; Preferences › Voz). Everything it shows follows the One Lamp and Motion Means Work rules: no amber, nothing blinks.
+- **Indicator** (`voz-ind`): a raised chip fixed at the bottom centre of the window (6px corners, strong rule, Floating shadow, never takes pointer events). While the key is held: a 22px accent square with a mic glyph, "Ouvindo…" (600), the elapsed time in mono and "solte F9 para enviar" in Ink 3 behind a hairline. After release: the Working Blue arc (the ATIVO arc, because transcribing is work in progress) and "Transcrevendo…"; under reduced motion the arc is a solid disc. Only the label is announced (`role="status"`); the timer is `aria-hidden`.
+- **Install progress**: a fixed `info` toast with the step text ("Instalando a voz: 50% · onnxruntime", "Baixando o modelo de fala: 49 de 148 MB"), a 4px bar (`sup-4` track, accent fill, 2px corners), "Passo 1 de 2" and **Cancelar**. Dismissing it hides it; the install goes on and the Voz switch shows the percentage as its badge.
+- **Preview** (`dlg-voz`, narrow dialog): headline (Enviar para outra aba / Fechar a aba? / Confirmar o comando), the heard sentence in italics as the sub line, an "Aba" select (the matched tab, or "Escolha…" when no tab matched; tied titles listed first), an editable "Mensagem" textarea for sends, a one-line note, and a footer with "Cancelar Esc" and the confirming button (primary; deep red **Fechar** for closing). Enter confirms, Esc cancels; the confirm stays disabled until there is a target and a text.
+- **Toasts**: navigation by voice confirms with an `info` toast whose sub line quotes what was heard; a name that matched nothing is an `aviso` ("Não achei “Zebra”. Nada foi feito."); "Não entendi" offers "Colar como texto".
+
 ## Do's and Don'ts
 
 ### Do:

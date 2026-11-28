@@ -2625,3 +2625,48 @@ body.tun-ligando, body.tun-ligando * { cursor: crosshair !important; user-select
   .bo-filtro button[aria-pressed="true"] { background: Highlight; color: HighlightText; }
   .bo-mini, .bo-camada { border-color: CanvasText; }
 }
+
+/* =========================================================================
+   voz: indicador "Ouvindo… / Transcrevendo…", barra de progresso da instalação, prévia
+   Texto + forma (microfone, arco), nunca só cor; nada pisca. Só o arco de "Transcrevendo" gira
+   (trabalho em andamento, como o ATIVO); sob movimento reduzido vira um disco parado. Nada âmbar.
+   ========================================================================= */
+.voz-ind {
+  position: fixed; left: 50%; bottom: var(--e-6); transform: translateX(-50%); z-index: 1150;
+  display: flex; align-items: center; gap: var(--e-2); min-height: var(--ctl);
+  padding: var(--e-1) var(--e-3) var(--e-1) var(--e-2);
+  background: var(--sup-elevada); color: var(--texto);
+  border: 1px solid var(--borda-forte); border-radius: var(--raio); box-shadow: var(--sombra-2);
+  font-size: var(--fs-md); pointer-events: none; white-space: nowrap;
+}
+.voz-ind[hidden] { display: none; }
+.voz-marca {
+  display: grid; place-items: center; width: 22px; height: 22px; border-radius: var(--raio-xs);
+  background: var(--acento); color: var(--bg);
+}
+.voz-marca .ic { width: 14px; height: 14px; }
+.voz-rot { font-weight: 600; }
+.voz-tempo { font-family: var(--mono); font-variant-numeric: tabular-nums; font-size: var(--fs-sm); color: var(--texto-2); }
+.voz-dica { font-size: var(--fs-xs); color: var(--texto-3); padding-left: var(--e-2); border-left: 1px solid var(--borda); }
+.voz-arco {
+  width: 14px; height: 14px; margin: 0 4px; border-radius: 50%;
+  border: 2px solid var(--estado-ativo); border-right-color: transparent; animation: girar 1s linear infinite;
+}
+.voz-barra { display: block; height: 4px; margin-top: var(--e-2); border-radius: var(--raio-celula); background: var(--sup-4); overflow: hidden; }
+.voz-barra > span { display: block; height: 100%; width: 0; background: var(--acento); transition: width var(--medio) linear; }
+.voz-passo { margin-top: var(--e-1); }
+.dlg-voz textarea { min-height: 76px; resize: vertical; }
+.dlg-voz #voz-ouvido { font-style: italic; overflow-wrap: anywhere; }
+.dlg-voz .nota { margin: 0; color: var(--texto-3); font-size: var(--fs-sm); }
+.dlg-voz #voz-cancelar kbd { margin-left: var(--e-1); }
+@media (prefers-reduced-motion: reduce) {
+  .voz-arco { animation: none; border: 0; background: var(--estado-ativo); }
+  .voz-barra > span { transition: none; }
+}
+@media (forced-colors: active) {
+  .voz-ind { border-color: CanvasText; }
+  .voz-marca { background: Highlight; color: HighlightText; forced-color-adjust: none; }
+  .voz-arco { border-color: CanvasText; border-right-color: transparent; }
+  .voz-barra { outline: 1px solid CanvasText; }
+  .voz-barra > span { background: Highlight; forced-color-adjust: none; }
+}

@@ -24,11 +24,11 @@
     })();
   </script>
   <link rel="stylesheet" href="/static/vendor/xterm.css">
-  <link rel="stylesheet" href="/static/app.css?v=4.4.0-git">
-  <link rel="stylesheet" href="/static/splash.css?v=4.4.0-git">
+  <link rel="stylesheet" href="/static/app.css?v=4.5.1-voz">
+  <link rel="stylesheet" href="/static/splash.css?v=4.5.1-voz">
 </head>
 <body>
-<script src="/static/splash.js?v=4.4.0-git"></script>
+<script src="/static/splash.js?v=4.5.1-voz"></script>
   <!-- ícones (sprite inline; 24x24, traço definido no CSS: 1,5 em 14–16px) -->
   <svg class="sprite" aria-hidden="true" focusable="false">
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
@@ -102,6 +102,7 @@
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-4 16-4-6z"/><path d="m12 14 8-10"/></symbol>
     <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
     <symbol id="i-volume" viewBox="0 0 24 24"><path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></symbol>
+    <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></symbol>
   </svg>
 
   <aside class="lateral" id="lateral" aria-label="Partidas e Projetos" data-i18n-aria-label="partidasProjetos">
@@ -688,6 +689,33 @@
     </form>
   </dialog>
 
+  <!-- diálogo: prévia da voz (enviar a outra aba, fechar, ou navegação que pede confirmação) -->
+  <dialog id="dlg-voz" class="dlg-estreito dlg-voz" aria-labelledby="voz-titulo" aria-describedby="voz-ouvido">
+    <form method="dialog" id="form-voz" novalidate>
+      <header class="dlg-cabecalho">
+        <div>
+          <h2 id="voz-titulo"></h2>
+          <p class="dlg-sub" id="voz-ouvido"></p>
+        </div>
+      </header>
+      <div class="dlg-corpo">
+        <label class="campo" id="voz-campo-alvo">
+          <span class="campo-rotulo" id="voz-rot-alvo"></span>
+          <select id="voz-alvo"></select>
+        </label>
+        <label class="campo" id="voz-campo-texto">
+          <span class="campo-rotulo" data-i18n="vozMensagem">Mensagem</span>
+          <textarea id="voz-texto" rows="3" maxlength="2000" spellcheck="true"></textarea>
+        </label>
+        <p class="nota" id="voz-nota"></p>
+      </div>
+      <footer class="dlg-rodape">
+        <button type="button" class="btn" id="voz-cancelar"><span data-i18n="cancelar">Cancelar</span> <kbd>Esc</kbd></button>
+        <button type="submit" class="btn primario" id="voz-ok"></button>
+      </footer>
+    </form>
+  </dialog>
+
   <!-- diálogo: comando personalizado (agente que não está na lista) -->
   <dialog id="dlg-cli" class="dlg-estreito" aria-labelledby="cli-titulo" aria-describedby="cli-sub">
     <form method="dialog" id="form-cli" novalidate>
@@ -761,6 +789,11 @@
         <dt><kbd>Ctrl V</kbd> · <kbd>Shift Insert</kbd></dt><dd data-i18n="colaTerminalArquivosImagensViram">Cola no terminal. Arquivos e imagens viram anexo.</dd>
         <dt><kbd>Ctrl C</kbd></dt><dd data-i18n="textoSelecionadoCopiaSemSelecao">Com texto selecionado, copia; sem seleção, interrompe</dd>
       </dl>
+      <h3 class="atalhos-secao" data-i18n="vozTitulo">Voz</h3>
+      <dl class="lista-atalhos">
+        <dt><kbd id="at-voz-tecla">F9</kbd> <span class="at-alt" data-i18n="vozSegurar">segurar</span></dt><dd data-i18n="vozAtalhoDica">Com a voz ligada (Preferências › Voz): fala enquanto segura, solta para enviar. A tecla é configurável.</dd>
+        <dt><kbd>Enter</kbd> · <kbd>Esc</kbd></dt><dd data-i18n="vozAtalhoPrevia">Na prévia da voz: confirma · cancela</dd>
+      </dl>
       <h3 class="atalhos-secao" data-i18n="conversas3">Conversas</h3>
       <dl class="lista-atalhos">
         <dt><kbd>Enter</kbd> <span data-i18n="clique">· clique</span></dt><dd data-i18n="leConversaSemIniciarAgente">Lê a conversa sem iniciar o agente</dd>
@@ -821,8 +854,8 @@
   <script src="/static/vendor/xterm.js"></script>
   <script src="/static/vendor/addon-fit.js"></script>
   <script src="/static/vendor/addon-webgl.js"></script>
-  <script src="/static/i18n/index.js?v=4.4.0-git"></script>
-  <script src="/static/i18n/pt-BR.js?v=4.4.0-git"></script>
-  <script src="/static/app.js?v=4.4.0-git"></script>
+  <script src="/static/i18n/index.js?v=4.5.1-voz"></script>
+  <script src="/static/i18n/pt-BR.js?v=4.5.1-voz"></script>
+  <script src="/static/app.js?v=4.5.1-voz"></script>
 </body>
 </html>

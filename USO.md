@@ -154,6 +154,20 @@ O título da janela mostra `(N)` com as abas que precisam de você, e a lateral 
 
 Fechado por padrão; a largura se ajusta arrastando a borda esquerda. Em janela estreita ele abre por cima do terminal, sem apertá-lo. Codex, Cursor, Gemini e o Terminal mostram só o que dá (estado, anexos, túnel e o Conferir com o git, sem separar o que foi do agente).
 
+### Voz (comando falado)
+
+Desligada por padrão. Para ligar: **Preferências › Voz › Comando de voz**. Na primeira vez o app avisa o tamanho e baixa os pacotes de voz (~310 MB instalados) e o modelo de fala base (~148 MB) para a pasta de dados dele (`<dados>\voz\`), com o andamento num aviso e **Cancelar**. Depois disso funciona sem internet: o áudio é transcrito no seu PC, nunca sai da máquina nem vai para o disco, e nenhum modelo de linguagem é chamado. Desligada, a voz não usa nada (nem microfone, nem memória).
+
+**Segure F9** (a tecla muda em Preferências › Voz › Tecla para falar: F9, F8, F4, Pause ou Scroll Lock), fale e solte. Ao apertar aparece "Abrindo o microfone…" e, com ele aberto, "Ouvindo…" (comece a falar aí); ao soltar, "Transcrevendo…" (menos de 1 s).
+
+- **Começou com "Cais"** é comando: "Cais, abre o projeto Atlas", "Cais, vai para a aba API", "Cais, nova conversa com Codex", "Cais, próxima que precisa de mim", "Cais, mostra o bordo", "Cais, vai para o grupo Frontend". Navegar executa na hora, com um aviso do que foi feito.
+- **"Cais, avisa a aba API que rode os testes"** abre uma **prévia**: a aba de destino e o texto, editável (a transcrição erra palavras). **Enter** envia, **Esc** cancela. Num terminal de PowerShell, ou com texto já digitado na caixa da aba de destino, o texto é colado sem Enter; com um pedido de permissão aberto na aba, nada é enviado (o Enter aprovaria a opção destacada).
+- **"Cais, fecha esta aba"** (ou "a aba X") sempre pede confirmação na prévia.
+- **Sem "Cais"** é ditado: o texto é colado na aba em foco, **sem Enter**, para você revisar e enviar. Com um pedido de permissão aberto nessa aba, o texto não é colado (o aviso oferece **Copiar**).
+- Um nome que não existe ("Cais, abre o projeto Zebra") não faz nada além de avisar; ele nunca vira o Projeto ou a aba atual. Duas abas com o mesmo título: a prévia pergunta qual.
+
+Sem microfone, o app avisa ao segurar a tecla. A voz entende os nomes que estão na tela agora (Projetos, títulos das abas, grupos e agentes).
+
 ## 10. Atalhos
 
 | Atalho | Ação |
@@ -172,12 +186,13 @@ Fechado por padrão; a largura se ajusta arrastando a borda esquerda. Em janela 
 | Shift+F10 | menu de contexto da linha em foco |
 | Ctrl+V / Ctrl+Shift+V / Shift+Insert | colar no terminal (texto de várias linhas ou imagem) |
 | Esc | fecha diálogo, menu ou painel |
+| F9 (segurar) | com a voz ligada: fala enquanto segura, solta para enviar (tecla configurável) |
 
 Dentro do terminal, Ctrl+C, Ctrl+R, Ctrl+T, Ctrl+K e Esc ficam com o agente ou o terminal. A lista completa está no app, em **Atalhos** (rodapé da lateral).
 
 ## 11. Onde ficam os dados
 
-Tudo fica **fora dos seus repositórios**, em `%LOCALAPPDATA%\CentroOperacoes` (para mudar, defina `CO_DATA_DIR`): o banco (`centro.db`), as cópias de segurança e os resumos do "Continuar assunto". O nome da pasta ficou da versão anterior, por compatibilidade. Conversas contêm seus prompts — não versione nem copie essa pasta para dentro de um repositório.
+Tudo fica **fora dos seus repositórios**, em `%LOCALAPPDATA%\CentroOperacoes` (para mudar, defina `CO_DATA_DIR`): o banco (`centro.db`), as cópias de segurança, os resumos do "Continuar assunto" e, se você ligou a voz, os pacotes e o modelo dela (`voz\`; apague a pasta para liberar o espaço). O nome da pasta ficou da versão anterior, por compatibilidade. Conversas contêm seus prompts — não versione nem copie essa pasta para dentro de um repositório.
 
 O app não altera nenhum `settings.json` seu nem dos Projetos: os hooks que acompanham as conversas do Claude Code vão só nas conversas que ele abre (`claude --settings`). Por padrão eles chegam ao app por HTTP local, sem abrir processo a cada evento (`CO_HOOK_MODO=exec` ou `powershell` trocam o caminho; veja o README).
 

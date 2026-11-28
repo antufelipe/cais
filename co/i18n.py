@@ -242,6 +242,16 @@ PT_BR: dict[str, str] = {
     "tunel.falha_gravar": "Não foi possível gravar {caminho}: {erro}",
     # ---- título pelo assunto (co/titulo.py): as regras da skill já pedem pt-BR
     "titulo.instrucao_idioma": "",
+    # ---- voz (co/voz.py)
+    "voz.sem_microfone": "Nenhum microfone encontrado. Conecte um e tente de novo.",
+    "voz.nao_pronta": "A voz não está pronta.",
+    "voz.nao_ouvindo": "A voz não estava ouvindo.",
+    "voz.pip_falhou": "Não foi possível instalar os pacotes da voz: {detalhe}",
+    "voz.download_falhou": "Não foi possível baixar o modelo de voz: {detalhe}",
+    "voz.falhou": "A voz falhou ao carregar: {detalhe}",
+    "voz.tecla_invalida": "Tecla não suportada para falar: {tecla}.",
+    "voz.aba_nao_encontrada": "Essa aba não está mais aberta.",
+    "voz.texto_vazio": "Não há texto para enviar.",
 }
 
 EN: dict[str, str] = {
@@ -448,6 +458,15 @@ EN: dict[str, str] = {
     "titulo.instrucao_idioma": (
         "Write the title in English, even if the rules above ask for Brazilian Portuguese."
     ),
+    "voz.sem_microfone": "No microphone found. Connect one and try again.",
+    "voz.nao_pronta": "Voice isn't ready.",
+    "voz.nao_ouvindo": "Voice wasn't listening.",
+    "voz.pip_falhou": "Couldn't install the voice packages: {detalhe}",
+    "voz.download_falhou": "Couldn't download the voice model: {detalhe}",
+    "voz.falhou": "Voice failed to load: {detalhe}",
+    "voz.tecla_invalida": "Unsupported push-to-talk key: {tecla}.",
+    "voz.aba_nao_encontrada": "That tab is no longer open.",
+    "voz.texto_vazio": "There's no text to send.",
 }
 
 TEXTOS: dict[str, dict[str, str]] = {"pt-BR": PT_BR, "en": EN}

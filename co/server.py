@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, anexos, area_transferencia, bordo, titulo, busca, clis, config, contexto, estado, git_leitura, hook, i18n, launcher, push, repo, sessions, tunel, tunel_registro, workspaces
+from . import __version__, anexos, area_transferencia, bordo, titulo, busca, clis, config, contexto, estado, git_leitura, hook, i18n, launcher, push, repo, sessions, tunel, tunel_registro, voz, workspaces
 from .i18n import M
 from .pty_bridge import GerenciadorTerminais, ponte_async, sem_consultas
 from .store import (
@@ -330,6 +330,37 @@ class SomIn(BaseModel):
     volume: str | None = None
 
 
+PREF_VOZ = "voz"
+VOZ_PADRAO = {"ligada": False, "tecla": voz.TECLA_PADRAO}
+
+
+class VozPrefIn(BaseModel):
+    ligada: bool | None = None
+    tecla: str | None = None
+
+
+class VozVivosIn(BaseModel):
+    """Os nomes que o usuário vê agora (o front manda): viram o prompt do Whisper e os alvos do parser."""
+    projetos: list[dict[str, Any]] = []  # {id, nome}
+    abas: list[dict[str, Any]] = []  # {tid, titulo, hub_id}
+    grupos: list[dict[str, Any]] = []  # {id, nome}
+    agentes: list[dict[str, Any]] = []  # {id, nome}
+    aba_ativa: str | None = None
+
+
+class VozTextoIn(VozVivosIn):
+    texto: str
+
+
+VOZ_TEXTO_MAX = 2000  # o mesmo teto do campo da prévia
+
+
+class VozEnviarIn(BaseModel):
+    tid: str
+    texto: str
+    enter: bool = False
+
+
 class CliPersonalizadoIn(BaseModel):
     nome: str
     comando: str
@@ -430,6 +461,8 @@ def criar_app(
     # Uma trava para conferir-e-reservar a entrega: entrega automática x Stop do túnel x "Entregar agora".
     app.state.tunel_trava = threading.Lock()
     app.state.tunel_timers: set[threading.Timer] = set()  # canceláveis (testes; fechamento)
+    # Voz: só o estado (nenhuma thread, nenhum import pesado) até o usuário ligar.
+    app.state.voz = voz.Voz()
     app.state.tunel_registros = {
         "cursor": Path.home() / ".cursor" / "mcp.json",
         "gemini": Path.home() / ".gemini" / "settings.json",
@@ -532,6 +565,149 @@ def criar_app(
             dto[campo] = valor
         st().definir_preferencia(PREF_SOM, json.dumps(dto))
         return dto
+
+    # ---- voz (MVP): interruptor nas preferências, segurar uma tecla para falar -------------------------
+    #   Desligada (padrão) não custa nada. Ligar instala sob demanda os pacotes opcionais e o modelo (com
+    #   progresso e cancelamento), carrega o modelo e fica pronta. Sem LLM: co/voz_parser.py decide.
+
+    def _voz_pref() -> dict[str, Any]:
+        try:
+            salvo = json.loads(st().preferencia(PREF_VOZ) or "{}")
+        except ValueError:
+            salvo = {}
+        salvo = salvo if isinstance(salvo, dict) else {}
+        dto = dict(VOZ_PADRAO)
+        if isinstance(salvo.get("ligada"), bool):
+            dto["ligada"] = salvo["ligada"]
+        if salvo.get("tecla") in voz.TECLAS:
+            dto["tecla"] = salvo["tecla"]
+        return dto
+
+    def _voz_gravar_pref(dto: dict[str, Any]) -> None:
+        st().definir_preferencia(PREF_VOZ, json.dumps({"ligada": dto["ligada"], "tecla": dto["tecla"]}))
+
+    def _voz_dto(request: Request) -> dict[str, Any]:
+        dto = {**_voz_pref(), "teclas": list(voz.TECLAS), **app.state.voz.status()}
+        if dto.get("erro"):
+            e = dto["erro"]
+            e["mensagem"] = i18n.t(e.get("chave", "voz.falhou"), _idioma(request), detalhe=e.get("detalhe", ""))
+        return dto
+
+    def _voz_http(e: voz.ErroVoz) -> HTTPException:
+        return HTTPException(409, M(e.chave, detalhe=e.detalhe))
+
+    @app.get("/api/voz")
+    def obter_voz(request: Request) -> dict[str, Any]:
+        """{ligada, tecla, teclas, fase, progresso, erro, ouvindo, instalada:{pacotes, modelo}, tamanhos_mb}."""
+        return _voz_dto(request)
+
+    @app.put("/api/preferencias/voz")
+    def definir_voz(body: VozPrefIn, request: Request) -> dict[str, Any]:
+        """Ligar começa a preparar (instalar/baixar/carregar, em thread); desligar solta modelo e microfone."""
+        dto = _voz_pref()
+        if body.tecla is not None:
+            if body.tecla not in voz.TECLAS:
+                raise HTTPException(400, M("voz.tecla_invalida", tecla=body.tecla))
+            dto["tecla"] = body.tecla
+        if body.ligada is not None:
+            dto["ligada"] = body.ligada
+        _voz_gravar_pref(dto)
+        if body.ligada is True:
+            app.state.voz.ligar()
+        elif body.ligada is False:
+            app.state.voz.desligar()
+        return _voz_dto(request)
+
+    @app.post("/api/voz/ligar")
+    def ligar_voz(request: Request) -> dict[str, Any]:
+        """Carrega a voz já instalada se a preferência estiver ligada (o front chama ao abrir). Nunca baixa nada
+        daqui: instalação incompleta só recomeça pelo interruptor, que avisa o tamanho antes."""
+        if _voz_pref()["ligada"] and all(app.state.voz.instalada().values()):
+            app.state.voz.ligar()
+        return _voz_dto(request)
+
+    @app.post("/api/voz/cancelar")
+    def cancelar_voz(request: Request) -> dict[str, Any]:
+        """Cancela a instalação ou o download: a voz volta a desligada (e a preferência também)."""
+        app.state.voz.cancelar()
+        dto = _voz_pref()
+        if app.state.voz.fase != "pronta" and dto["ligada"]:
+            dto["ligada"] = False
+            _voz_gravar_pref(dto)
+        return _voz_dto(request)
+
+    @app.post("/api/voz/ouvir")
+    def ouvir_voz() -> dict[str, Any]:
+        """Tecla pressionada: abre o microfone (16 kHz mono, em memória)."""
+        try:
+            app.state.voz.ouvir()
+        except voz.ErroVoz as e:
+            raise _voz_http(e) from e
+        return {"ouvindo": True}
+
+    @app.post("/api/voz/cancelar-escuta")
+    def cancelar_escuta_voz() -> dict[str, Any]:
+        """A janela perdeu o foco com a tecla segurada: descarta o que ouviu."""
+        app.state.voz.cancelar_escuta()
+        return {"ouvindo": False}
+
+    def _vivos(body: VozVivosIn) -> dict[str, list[dict[str, Any]]]:
+        return {"projetos": body.projetos[:200], "abas": body.abas[:200], "grupos": body.grupos[:100],
+                "agentes": body.agentes[:20]}
+
+    @app.post("/api/voz/parar")
+    def parar_voz(body: VozVivosIn) -> dict[str, Any]:
+        """Tecla solta: transcreve (def síncrona: roda no threadpool, fora do loop) e interpreta.
+
+        {texto, duracao_s, latencia_s, comando: {intencao, alvo, alvo_id, alvos, texto, precisa_confirmar, …}}."""
+        vivos = _vivos(body)
+        prompt = voz.montar_prompt([a.get("titulo") for a in vivos["abas"]], [p.get("nome") for p in vivos["projetos"]],
+                                   [g.get("nome") for g in vivos["grupos"]], [a.get("nome") for a in vivos["agentes"]])
+        try:
+            r = app.state.voz.parar(prompt)
+        except voz.ErroVoz as e:
+            raise _voz_http(e) from e
+        r["comando"] = voz.interpretar_com_ids(r["texto"], vivos, body.aba_ativa)
+        return r
+
+    @app.post("/api/voz/interpretar")
+    def interpretar_voz(body: VozTextoIn) -> dict[str, Any]:
+        """Só o parser, sobre um texto (sem áudio): diagnóstico e testes. Não exige a voz ligada."""
+        return voz.interpretar_com_ids(body.texto[:VOZ_TEXTO_MAX], _vivos(body), body.aba_ativa)
+
+    @app.post("/api/voz/enviar")
+    def enviar_voz(body: VozEnviarIn) -> dict[str, Any]:
+        """Escreve o texto falado num terminal. `enter`: o envio confirmado na prévia (Enter atrasado, como o
+        túnel); só com o agente vivo na aba, nunca num shell, onde viraria comando. Sem `enter` (ditado), só cola.
+
+        Mesmas guardas da entrega automática do túnel: com um pedido de permissão na tela não escreve nada (o
+        texto cairia no menu e o Enter aprovaria a opção destacada); com texto já digitado na caixa (rascunho
+        sujo) cola sem Enter, para não mandar a fala junto com a frase do usuário. {ok, enter, motivo}."""
+        term = app.state.terminais.obter(body.tid)
+        if term is None or term.encerrado:
+            raise HTTPException(404, M("voz.aba_nao_encontrada"))
+        # uma linha só, sem caracteres de controle: o texto vem do Whisper ou da prévia editada
+        texto = " ".join("".join(c if c.isprintable() else " " for c in body.texto[:VOZ_TEXTO_MAX]).split())
+        if not texto:
+            raise HTTPException(400, M("voz.texto_vazio"))
+        # Enter só com o agente vivo na aba (como o túnel): no shell, ou com o agente já encerrado (a aba voltou
+        # ao PowerShell), o texto com Enter viraria um comando; aí só cola
+        agente = _pode_digitar(body.tid)
+        if agente and _resumo_terminal(term).get("estado") == "aguardando_permissao":
+            return {"ok": False, "enter": False, "motivo": "permissao"}
+        prev = getattr(term, "rascunho", None) or (0, False)
+        motivo = None
+        enter = bool(body.enter) and agente
+        if enter and prev[0] != 0:
+            enter, motivo = False, "rascunho"
+        term.ultima_digitacao = time.time()
+        if enter:
+            _escrever_no_terminal(term, texto)
+            term.rascunho = (0, False)  # o Enter (atrasado) envia: a caixa volta a ficar vazia
+        else:
+            term.rascunho = rascunho_apos(prev, texto)
+            term.escrever(texto)
+        return {"ok": True, "enter": enter, "motivo": motivo}
 
     # ---- hook HTTP do agente (CO_HOOK_MODO=http) ------------------------------
 
