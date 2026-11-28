@@ -1,0 +1,6 @@
+# Cais: dependências do app (Windows; instaladas pelo iniciar.ps1 em .venv).
+fastapi>=0.115
+uvicorn[standard]>=0.30
+pywinpty>=2.0  # terminais ConPTY das abas
+pywebview>=5.0  # janela nativa (WebView2)
+httpx>=0.27  # só para os testes da API (TestClient)

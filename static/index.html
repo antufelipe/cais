@@ -1,0 +1,804 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cais</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23eef1f5'/%3E%3Cg transform='translate(4 4)' fill='none' stroke='%230a0c10' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M18.9 6.2A9 9 0 1 0 18.9 17.8'/%3E%3Cpath d='m9 9 3 3-3 3'/%3E%3C/g%3E%3C/svg%3E">
+  <script>
+    // Tema aplicado antes do CSS para não piscar: preferência salva > sistema.
+    (function () {
+      var t = null;
+      try { t = localStorage.getItem("co-tema"); } catch (e) {}
+      // escuro primeiro (a cena é sala escura, horas a fio); claro só se escolhido; "sistema" segue o Windows
+      if (t === "sistema") t = window.matchMedia && matchMedia("(prefers-color-scheme: light)").matches ? "claro" : "escuro";
+      else if (t !== "claro") t = "escuro";
+      document.documentElement.dataset.tema = t;
+      // janela destacada (?janela=…): sem lateral desde o primeiro quadro
+      if (/[?&]janela=/.test(location.search)) document.documentElement.dataset.janela = "1";
+      try {
+        var w = Number(localStorage.getItem("co-lateral-w"));
+        if (w >= 260 && w <= 440) document.documentElement.style.setProperty("--lateral-w", w + "px");
+        if (localStorage.getItem("co-lateral") === "recolhida") document.documentElement.dataset.lateral = "recolhida";
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="/static/vendor/xterm.css">
+  <link rel="stylesheet" href="/static/app.css?v=3.9-estados">
+</head>
+<body>
+  <!-- ícones (sprite inline; 24x24, traço definido no CSS: 1,5 em 14–16px) -->
+  <svg class="sprite" aria-hidden="true" focusable="false">
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11z"/></symbol>
+    <symbol id="i-sidebar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></symbol>
+    <symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.5 2.5M15.2 15.2l2.5 2.5M6.3 17.7l2.5-2.5M15.2 8.8l2.5-2.5"/></symbol>
+    <symbol id="i-resume" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="m10 9 5 3-5 3z"/></symbol>
+    <symbol id="i-fork" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="5" r="2"/><circle cx="12" cy="19" r="2"/><path d="M6 7v2a3 3 0 0 0 3 3h6a3 3 0 0 0 3-3V7M12 12v5"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 21V4M5 4h11l-2 4 2 4H5"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/></symbol>
+    <symbol id="i-edit" viewBox="0 0 24 24"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="m13.5 6.5 4 4"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"/><path d="M4 3v5h5"/><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"/><path d="M20 21v-5h-5"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-6h-5v6H5a1 1 0 0 1-1-1z"/></symbol>
+    <symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+    <symbol id="i-monitor" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></symbol>
+    <symbol id="i-check-circle" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12.5 2.8 2.8L16.5 9.5"/></symbol>
+    <symbol id="i-log-in" viewBox="0 0 24 24"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3M10 17l5-5-5-5M15 12H4"/></symbol>
+    <symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="6" width="20" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><path d="M12 3 2 20h20z"/><path d="M12 10v4M12 17h.01"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8h.01"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+    <symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+    <symbol id="i-archive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M10 12h4"/></symbol>
+    <symbol id="i-unarchive" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="4" rx="1"/><path d="M5 8v11a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8M12 17v-6M9.5 13.5 12 11l2.5 2.5"/></symbol>
+    <symbol id="i-folder-plus" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M12 10v6M9 13h6"/></symbol>
+    <symbol id="i-folder-move" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/><path d="M8.5 13h7M13 10.5l2.5 2.5-2.5 2.5"/></symbol>
+    <symbol id="i-inbox" viewBox="0 0 24 24"><path d="M3 13h5l1.5 3h5l1.5-3h5"/><path d="M5.5 5h13L21 13v5a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1v-5z"/></symbol>
+    <symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 0 18c1.1 0 1.6-.8 1.6-1.6 0-.9-.7-1.4-.7-2.3 0-.9.8-1.6 1.7-1.6H17a4 4 0 0 0 4-4C21 6.8 17 3 12 3z"/><circle cx="7.5" cy="11" r=".6"/><circle cx="10.5" cy="7.5" r=".6"/><circle cx="15" cy="8" r=".6"/></symbol>
+    <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.01M15 6h.01M9 12h.01M15 12h.01M9 18h.01M15 18h.01" stroke-width="3"/></symbol>
+    <symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14M6 13l6 6 6-6"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10M18 9a6 6 0 0 1-6 6H8.5"/></symbol>
+    <symbol id="i-pr" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="19" r="2"/><path d="M6 7v10M18 17V9a3 3 0 0 0-3-3h-4M13 3l-3 3 3 3"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m8 8-4 4 4 4M16 8l4 4-4 4M14 5l-4 14"/></symbol>
+    <symbol id="i-external" viewBox="0 0 24 24"><path d="M14 4h6v6M20 4l-9 9M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5"/></symbol>
+    <symbol id="i-text-search" viewBox="0 0 24 24"><path d="M4 6h16M4 12h7M4 18h6"/><circle cx="16.5" cy="15.5" r="3.5"/><path d="m21 20-2-2"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h11a5 5 0 0 1 0 10h-3"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H9a5 5 0 0 0 0 10h3"/></symbol>
+    <symbol id="i-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M6.3 7.3a8 8 0 1 0 11.4 0"/></symbol>
+    <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></symbol>
+    <symbol id="i-plug" viewBox="0 0 24 24"><path d="M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4"/></symbol>
+    <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+    <symbol id="i-coin" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M15 9.5c-.5-1-1.6-1.5-3-1.5-1.7 0-3 .8-3 2s1.3 1.7 3 2 3 .9 3 2.1-1.3 1.9-3 1.9c-1.4 0-2.6-.6-3-1.6M12 6v2M12 16v2"/></symbol>
+    <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m6 15 6-6 6 6"/></symbol>
+    <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-markdown" viewBox="0 0 24 24"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 15V9l3 3 3-3v6M16 9v6M14 13l2 2 2-2"/></symbol>
+    <symbol id="i-columns" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M12 4v16"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M12 4v16M3 12h18"/></symbol>
+    <symbol id="i-square" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.5"/></symbol>
+    <symbol id="i-columns3" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M9 4v16M15 4v16"/></symbol>
+    <symbol id="i-grid6" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="1.5"/><path d="M9 4v16M15 4v16M3 12h18"/></symbol>
+    <symbol id="i-trazer" viewBox="0 0 24 24"><path d="M10 4H5a1 1 0 0 0-1 1v14a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-5"/><path d="M20 4l-8 8M12 7v5h5"/></symbol>
+    <symbol id="i-ungroup" viewBox="0 0 24 24"><rect x="3" y="5" width="8" height="14" rx="1.5"/><rect x="14" y="5" width="7" height="14" rx="1.5" stroke-dasharray="2 2"/></symbol>
+    <symbol id="i-files" viewBox="0 0 24 24"><path d="M14 3H7a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1V7z"/><path d="M14 3v4h4M3 7v13a1 1 0 0 0 1 1h10"/></symbol>
+    <symbol id="i-logo" viewBox="0 0 24 24"><path d="M18.9 6.2A9 9 0 1 0 18.9 17.8"/><path d="m9 9 3 3-3 3"/><path d="M14 15h4"/></symbol>
+    <symbol id="i-logo-p" viewBox="0 0 24 24"><path d="M18.9 6.2A9 9 0 1 0 18.9 17.8"/><path d="m9 9 3 3-3 3"/></symbol>
+    <!-- túnel: canal (duas pontas ligadas), mensagem na fila (balão com seta), pausa, enviar -->
+    <symbol id="i-tunel" viewBox="0 0 24 24"><path d="M3.5 12h17M7.5 8l-4 4 4 4M16.5 8l4 4-4 4"/></symbol>
+    <symbol id="i-tunel-msg" viewBox="0 0 24 24"><path d="M4 5h16v11h-9l-5 4v-4H4z"/><path d="M8.5 10.5h7M13 8l2.5 2.5L13 13"/></symbol>
+    <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7z"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="M4 12 20 4l-4 16-4-6z"/><path d="m12 14 8-10"/></symbol>
+  </svg>
+
+  <aside class="lateral" id="lateral" aria-label="Partidas e Projetos" data-i18n-aria-label="partidasProjetos">
+    <header class="marca">
+      <span class="marca-logo" aria-hidden="true"><svg class="ic"><use href="#i-logo"/></svg></span>
+      <div class="marca-texto">
+        <strong>Cais</strong>
+        <small id="resumo-vivo"></small>
+      </div>
+      <button class="btn-icone" id="btn-recolher" type="button" aria-label="Recolher barra lateral" data-i18n-aria-label="recolherBarraLateral" title="Recolher barra lateral" data-i18n-title="recolherBarraLateral">
+        <svg class="ic"><use href="#i-sidebar"/></svg>
+      </button>
+    </header>
+
+    <div class="lateral-nova">
+      <div class="btn-dividido" role="group" aria-label="Nova conversa" data-i18n-aria-label="novaConversa2">
+        <button class="btn escrita" type="button" id="btn-nova-conversa" title="Nova conversa (Ctrl+T)" data-i18n-title="novaConversaCtrlT2">
+          <span class="btn-nova-glifo" id="nova-conversa-glifo" aria-hidden="true"></span>
+          <span class="btn-nova-textos"><span data-i18n="novaConversa2">Nova conversa</span><span class="btn-nova-projeto" id="nova-conversa-projeto"></span></span>
+        </button>
+        <button class="btn btn-dividido-seta escrita" type="button" id="btn-nova-conversa-menu" aria-haspopup="menu" aria-label="Escolher o agente ou o Projeto da nova conversa" data-i18n-aria-label="escolherAgenteOuProjetoNova" title="Escolher o agente ou o Projeto" data-i18n-title="escolherAgenteOuProjeto">
+          <svg class="ic"><use href="#i-chevron-down"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <section class="partidas" aria-labelledby="partidas-titulo">
+      <h2 class="lateral-titulo" id="partidas-titulo"><span data-i18n="partidas">Partidas</span> <span class="contador" id="partidas-contador"></span></h2>
+      <ul class="partidas-lista" id="partidas-lista" aria-labelledby="partidas-titulo" aria-describedby="partidas-dica"></ul>
+      <div class="partidas-vazia" id="partidas-vazia">
+        <p><span data-i18n="nenhumaAbaAberta">Nenhuma aba aberta.</span> <kbd>Ctrl T</kbd> <span data-i18n="abreConversa">abre uma conversa.</span></p>
+        <button class="btn btn-sm escrita" type="button" id="btn-partidas-nova"><svg class="ic"><use href="#i-plus"/></svg> <span data-i18n="novaConversa2">Nova conversa</span></button>
+      </div>
+      <p class="sr-only" id="partidas-dica" data-i18n="linhaAbaMaisUrgentePrimeiro">Uma linha por aba, a mais urgente primeiro. Setas navegam; Enter abre a aba; arraste uma linha para um painel da grade.</p>
+    </section>
+
+    <section class="projetos" id="projetos" aria-labelledby="projetos-titulo">
+      <div class="lateral-titulo projetos-cab">
+        <button class="projetos-toggle" type="button" id="projetos-toggle" aria-expanded="true" aria-controls="lista-hubs">
+          <svg class="ic"><use href="#i-chevron"/></svg>
+          <span id="projetos-titulo" data-i18n="projetos2">Projetos</span> <span class="contador" id="hubs-contador"></span>
+        </button>
+        <button class="btn-icone btn-icone-sm" id="btn-novo-hub" type="button" aria-label="Adicionar Projeto" data-i18n-aria-label="adicionarProjeto2" title="Adicionar Projeto" data-i18n-title="adicionarProjeto2">
+          <svg class="ic"><use href="#i-plus"/></svg>
+        </button>
+      </div>
+      <ul class="lista-hubs" id="lista-hubs" aria-label="Lista de Projetos" data-i18n-aria-label="listaProjetos"></ul>
+      <div class="estado-vazio compacto" id="hubs-vazio" hidden>
+        <p data-i18n="projetoPastaOndeAgentesTrabalham">Um Projeto é uma pasta onde os agentes trabalham.</p>
+        <button class="btn btn-sm" type="button" id="btn-primeiro-hub">
+          <svg class="ic"><use href="#i-plus"/></svg> <span data-i18n="adicionarProjeto2">Adicionar Projeto</span>
+        </button>
+      </div>
+    </section>
+
+    <footer class="lateral-rodape">
+      <button class="btn-icone" type="button" id="btn-buscar-conversas" aria-label="Buscar nas conversas" data-i18n-aria-label="buscarNasConversas" title="Buscar no que você escreveu e nas respostas (Ctrl+Shift+F)" data-i18n-title="buscarVoceEscreveuNasRespostas">
+        <svg class="ic"><use href="#i-text-search"/></svg>
+      </button>
+      <button class="btn-icone" type="button" id="btn-atalhos" aria-label="Atalhos de teclado" data-i18n-aria-label="atalhosTeclado" title="Atalhos de teclado" data-i18n-title="atalhosTeclado">
+        <svg class="ic"><use href="#i-keyboard"/></svg>
+      </button>
+      <button class="btn-icone" type="button" id="btn-preferencias" aria-label="Preferências" data-i18n-aria-label="preferencias" title="Preferências: aparência, terminal e idioma" data-i18n-title="preferenciasAparenciaTerminal" aria-haspopup="menu">
+        <svg class="ic"><use href="#i-gear"/></svg>
+      </button>
+    </footer>
+  </aside>
+
+  <div class="redimensionador" id="redimensionador" role="separator" aria-orientation="vertical"
+       aria-label="Redimensionar barra lateral" data-i18n-aria-label="redimensionarBarraLateral" tabindex="0" title="Arraste para redimensionar · duplo clique restaura" data-i18n-title="arrasteRedimensionarDuploCliqueRestaura"></div>
+
+  <main class="principal">
+    <nav class="barra-abas">
+      <button class="btn-icone btn-mostrar-lateral" id="btn-mostrar-lateral" type="button"
+              aria-label="Mostrar barra lateral" data-i18n-aria-label="mostrarBarraLateral" title="Mostrar barra lateral" data-i18n-title="mostrarBarraLateral">
+        <svg class="ic"><use href="#i-sidebar"/></svg>
+      </button>
+      <div class="abas" id="abas" role="tablist" aria-label="Abas" data-i18n-aria-label="abas2">
+        <div class="aba aba-painel ativa" role="tab" tabindex="0" aria-selected="true" aria-controls="painel"
+             data-aba="painel" id="aba-painel" title="Início (Alt+0)" data-i18n-title="inicioAlt0">
+          <svg class="ic"><use href="#i-home"/></svg>
+          <span class="rotulo" data-i18n="inicio">Início</span>
+        </div>
+        <div class="abas-rolagem" id="abas-terminais"></div>
+      </div>
+      <div class="nova-aba" role="group" aria-label="Nova conversa" data-i18n-aria-label="novaConversa2">
+        <button class="btn-icone btn-icone-sm escrita" id="btn-nova-aba" type="button" aria-label="Nova conversa no grupo atual (Ctrl+T)" data-i18n-aria-label="novaConversaGrupoAtual" title="Nova conversa no grupo atual (Ctrl+T)" data-i18n-title="novaConversaGrupoAtual">
+          <svg class="ic"><use href="#i-plus"/></svg>
+        </button>
+        <button class="btn-icone btn-icone-sm nova-aba-seta escrita" id="btn-nova-aba-menu" type="button" aria-label="Escolher o agente da nova conversa (Ctrl+Shift+T)" data-i18n-aria-label="escolherAgenteNovaConversa" title="Escolher o agente (Ctrl+Shift+T)" data-i18n-title="escolherAgenteCtrlShiftT">
+          <svg class="ic"><use href="#i-chevron-down"/></svg>
+        </button>
+      </div>
+      <button class="btn-abas-ocultas" id="btn-abas-ocultas" type="button" aria-haspopup="menu" hidden>
+        <svg class="ic"><use href="#i-chevron-down"/></svg> <span id="abas-ocultas-n"></span>
+      </button>
+      <button class="btn-paleta" id="btn-paleta" type="button" aria-haspopup="dialog" title="Ir para Projeto, aba, conversa ou ação (Ctrl+K)" data-i18n-title="irProjetoAbaConversaOu">
+        <svg class="ic"><use href="#i-search"/></svg> <span data-i18n="irPara">Ir para…</span> <kbd>Ctrl K</kbd>
+      </button>
+    </nav>
+
+    <div class="banner-conexao" id="banner-conexao" role="alert" hidden>
+      <span class="banner-ic" aria-hidden="true"><svg class="ic"><use href="#i-plug"/></svg></span>
+      <div class="banner-texto">
+        <strong data-i18n="appPerdeuConexaoInternaReconectando">O app perdeu a conexão interna. Reconectando…</strong>
+        <span id="conexao-sub">As ações que dependem dela ficam desabilitadas até voltar.</span>
+      </div>
+      <div class="banner-acoes">
+        <button class="btn btn-sm" type="button" id="conexao-tentar" data-i18n="tentarAgora">Tentar agora</button>
+      </div>
+    </div>
+
+    <div class="banner-reabrir" id="banner-reabrir" role="region" aria-labelledby="reabrir-titulo" hidden>
+      <span class="banner-ic" aria-hidden="true"><svg class="ic"><use href="#i-resume"/></svg></span>
+      <div class="banner-texto">
+        <strong id="reabrir-titulo"></strong>
+        <span id="reabrir-sub"></span>
+      </div>
+      <div class="banner-acoes">
+        <button class="btn primario btn-sm" type="button" id="reabrir-ok">Reabrir todas</button>
+        <button class="btn btn-sm" type="button" id="reabrir-escolher" aria-expanded="false" aria-controls="reabrir-lista">Escolher…</button>
+        <button class="btn-fantasma btn-sm" type="button" id="reabrir-nao" title="Não reabrir e não oferecer de novo" data-i18n="agoraNao" data-i18n-title="naoReabrirNaoOferecerNovo">Agora não</button>
+      </div>
+      <ul class="reabrir-lista" id="reabrir-lista" aria-label="Conversas da última execução" data-i18n-aria-label="conversasUltimaExecucao" hidden></ul>
+    </div>
+
+    <div class="area">
+    <section class="conteudo" id="conteudo">
+      <div class="painel ativo" data-conteudo="painel" id="painel" role="tabpanel" aria-labelledby="aba-painel">
+        <div class="estado-vazio grande" id="painel-vazio">
+          <h2 data-i18n="escolhaProjeto">Escolha um Projeto</h2>
+          <p data-i18n="cadaProjetoPastaNeleVoce">Cada Projeto é uma pasta. Nele você abre conversas com seus agentes de IA de terminal, vê quem está esperando por você e retoma qualquer conversa depois.</p>
+          <button class="btn primario" type="button" id="btn-vazio-novo-hub">
+            <svg class="ic"><use href="#i-plus"/></svg> <span data-i18n="adicionarProjeto2">Adicionar Projeto</span>
+          </button>
+        </div>
+
+        <div class="hub" id="painel-hub" hidden>
+          <header class="hub-cabecalho">
+            <div class="hub-id">
+              <h1 id="hub-nome"></h1>
+              <p class="hub-meta">
+                <span class="hub-pasta">
+                  <code id="hub-pasta"></code>
+                  <button class="btn-icone btn-icone-xs" type="button" id="btn-copiar-pasta" aria-label="Copiar caminho da pasta" data-i18n-aria-label="copiarCaminhoPasta" title="Copiar caminho" data-i18n-title="copiarCaminho">
+                    <svg class="ic"><use href="#i-copy"/></svg>
+                  </button>
+                </span>
+                <span class="hub-ws-resumo" id="hub-ws-resumo" hidden></span>
+                <span class="hub-ultima" id="desc-ultima"></span>
+              </p>
+            </div>
+            <div class="hub-acoes">
+              <div class="btn-dividido hub-nova-cab" role="group" aria-label="Nova conversa neste Projeto" data-i18n-aria-label="novaConversaNesteProjeto">
+                <button class="btn escrita" type="button" id="btn-hub-nova" title="Nova conversa neste Projeto" data-i18n-title="novaConversaNesteProjeto">
+                  <svg class="ic"><use href="#i-plus"/></svg> <span data-i18n="novaConversa2">Nova conversa</span>
+                </button>
+                <button class="btn btn-dividido-seta escrita" type="button" id="btn-hub-nova-menu" aria-label="Escolher o agente" data-i18n-aria-label="escolherAgente" title="Escolher o agente" data-i18n-title="escolherAgente">
+                  <svg class="ic"><use href="#i-chevron-down"/></svg>
+                </button>
+              </div>
+              <button class="btn" type="button" data-acao="ultima" id="btn-ultima">
+                <svg class="ic"><use href="#i-resume"/></svg> <span id="rotulo-ultima">Retomar a última</span>
+              </button>
+              <button class="btn-icone btn-icone-borda" type="button" data-acao="shell" aria-label="Terminal na pasta do Projeto" data-i18n-aria-label="terminalPastaProjeto" title="Terminal na pasta do Projeto" data-i18n-title="terminalPastaProjeto">
+                <svg class="ic"><use href="#i-terminal"/></svg>
+              </button>
+              <button class="btn-icone btn-icone-borda" type="button" id="btn-menu-hub" aria-label="Mais ações do Projeto" data-i18n-aria-label="maisAcoesProjeto" title="Mais ações" data-i18n-title="maisAcoes" aria-haspopup="menu">
+                <svg class="ic"><use href="#i-more"/></svg>
+              </button>
+            </div>
+          </header>
+
+          <!-- workspace: agentes de cada pasta (alias:Nome); some no Projeto do tipo pasta -->
+          <section class="ws-agentes" id="ws-agentes" aria-labelledby="ws-agentes-titulo" hidden>
+            <div class="ws-agentes-cab">
+              <h2 id="ws-agentes-titulo">
+                <button class="ws-agentes-toggle" type="button" id="ws-agentes-toggle" aria-expanded="true" aria-controls="ws-agentes-corpo">
+                  <svg class="ic ws-agentes-seta" aria-hidden="true"><use href="#i-chevron-down"/></svg>
+                  <span data-i18n="wsAgentesWorkspace">Agentes do workspace</span> <span class="contador" id="ws-agentes-n"></span>
+                </button>
+              </h2>
+              <button class="btn-icone btn-icone-sm" type="button" id="ws-agentes-atualizar" aria-label="Reler os agentes das pastas" data-i18n-aria-label="wsRelerAgentes" title="Reler os agentes das pastas" data-i18n-title="wsRelerAgentes">
+                <svg class="ic"><use href="#i-refresh"/></svg>
+              </button>
+            </div>
+            <div class="ws-agentes-corpo" id="ws-agentes-corpo"></div>
+          </section>
+
+          <section class="historico" aria-labelledby="titulo-historico">
+            <div class="historico-cabecalho">
+              <h2 id="titulo-historico"><span data-i18n="conversas3">Conversas</span> <span class="contador" id="sessoes-contador"></span></h2>
+              <!-- filtros: o "Exibir" liga e desliga estas caixas (o código lê o estado delas) -->
+              <div class="filtros-ocultos" hidden>
+                <input type="checkbox" id="chk-externas" checked aria-label="Conversas iniciadas fora do app" data-i18n-aria-label="conversasIniciadasForaApp">
+                <input type="checkbox" id="chk-arquivadas" aria-label="Arquivadas" data-i18n-aria-label="arquivadas2">
+              </div>
+              <button class="btn btn-sm historico-filtro" type="button" id="btn-exibir" aria-haspopup="menu" title="O que aparece na lista" data-i18n-title="apareceLista">
+                <svg class="ic"><use href="#i-sliders"/></svg> <span data-i18n="exibir">Exibir</span>
+              </button>
+              <button class="btn btn-sm historico-filtro" type="button" id="btn-novo-grupo" title="Criar um Tópico (assunto) para organizar as conversas — também aceita conversas arrastadas" data-i18n-title="criarTopicoAssuntoOrganizarConversas">
+                <svg class="ic"><use href="#i-folder-plus"/></svg> <span data-i18n="novoTopico2">Novo Tópico</span>
+              </button>
+              <button class="btn-icone btn-icone-sm" type="button" id="btn-atualizar" aria-label="Atualizar conversas" data-i18n-aria-label="atualizarConversas" title="Atualizar" data-i18n-title="atualizar">
+                <svg class="ic"><use href="#i-refresh"/></svg>
+              </button>
+            </div>
+            <div class="tabela-wrap">
+              <table class="tabela tabela-sessoes" id="tabela-sessoes" role="treegrid" aria-multiselectable="true"
+                     aria-labelledby="titulo-historico" aria-describedby="dica-historico">
+                <thead>
+                  <tr>
+                    <th scope="col" class="col-estado" data-i18n="estado">Estado</th>
+                    <th scope="col" class="col-sessao" data-i18n="conversa2">Conversa</th>
+                    <th scope="col" class="col-agente" data-i18n="agente">Agente</th>
+                    <th scope="col" class="col-quando" data-i18n="ultimaAtividade2">Última atividade</th>
+                    <th scope="col" class="num col-turnos" data-i18n="mensagens2">Mensagens</th>
+                    <th scope="col" class="col-acoes"><span class="sr-only" data-i18n="acoes">Ações</span></th>
+                  </tr>
+                </thead>
+                <!-- grupos de conversas: um <tbody data-grupo> por seção -->
+              </table>
+              <div class="estado-vazio" id="sessoes-vazio" hidden>
+                <svg class="ic ic-grande" aria-hidden="true"><use href="#i-inbox"/></svg>
+                <p><strong data-i18n="nenhumaConversaNesteProjetoAinda">Nenhuma conversa neste Projeto ainda.</strong></p>
+                <p data-i18n="inicieConversaElaAparecerAqui">Inicie uma conversa para ela aparecer aqui. As iniciadas fora do app também entram.</p>
+              </div>
+            </div>
+            <p class="sr-only" id="dica-historico" data-i18n="setasNavegamEnterOuClique">Setas navegam; Enter ou clique lê a conversa; Espaço ou Ctrl+clique seleciona; Shift estende a seleção; F2 renomeia;
+              Shift+F10 abre o menu com Mover para, Arquivar e Renomear. Setas esquerda e direita recolhem e expandem Tópicos.</p>
+
+            <div class="barra-selecao" id="barra-selecao" role="toolbar" aria-label="Ações da seleção" data-i18n-aria-label="acoesSelecao" hidden>
+              <span class="sel-contagem" id="sel-contagem" aria-live="polite"></span>
+              <button class="btn btn-sm" type="button" id="sel-mover">
+                <svg class="ic"><use href="#i-folder-move"/></svg> <span data-i18n="moverPara2">Mover para…</span>
+              </button>
+              <button class="btn btn-sm" type="button" id="sel-novo-grupo" title="Cria um Tópico com as conversas selecionadas" data-i18n-title="criaTopicoConversasSelecionadas">
+                <svg class="ic"><use href="#i-folder-plus"/></svg> <span data-i18n="novoTopico2">Novo Tópico</span>
+              </button>
+              <button class="btn btn-sm" type="button" id="sel-arquivar">
+                <svg class="ic"><use href="#i-archive"/></svg> <span id="sel-arquivar-rotulo">Arquivar</span>
+              </button>
+              <span class="sel-sep" aria-hidden="true"></span>
+              <button class="btn-fantasma btn-sm" type="button" id="sel-limpar" title="Limpar seleção (Esc)" data-i18n-title="limparSelecaoEsc">
+                <span data-i18n="limpar">Limpar</span> <kbd>Esc</kbd>
+              </button>
+            </div>
+          </section>
+        </div>
+      </div>
+
+      <!-- leitor de conversa (só leitura; não sobe o agente) -->
+      <aside class="leitor" id="leitor" aria-labelledby="lt-titulo" hidden>
+        <header class="lt-cab">
+          <div class="lt-id">
+            <h2 id="lt-titulo"></h2>
+            <p class="lt-meta" id="lt-meta"></p>
+          </div>
+          <div class="lt-acoes">
+            <button class="btn btn-sm primario" type="button" id="lt-retomar">
+              <svg class="ic"><use href="#i-resume"/></svg> <span id="lt-retomar-rotulo">Retomar</span>
+            </button>
+            <button class="btn btn-sm" type="button" id="lt-bifurcar">
+              <svg class="ic"><use href="#i-fork"/></svg> <span id="lt-bifurcar-rotulo">Duplicar</span>
+            </button>
+            <button class="btn-icone" type="button" id="lt-copiar-md" aria-label="Copiar conversa em Markdown" data-i18n-aria-label="copiarConversaMarkdown" title="Copiar conversa em Markdown" data-i18n-title="copiarConversaMarkdown">
+              <svg class="ic"><use href="#i-markdown"/></svg>
+            </button>
+            <button class="btn-icone" type="button" id="lt-mais" aria-label="Mais ações do leitor" data-i18n-aria-label="maisAcoesLeitor" title="Mais ações" data-i18n-title="maisAcoes">
+              <svg class="ic"><use href="#i-more"/></svg>
+            </button>
+            <button class="btn-icone" type="button" id="lt-fechar" aria-label="Fechar leitor (Esc)" data-i18n-aria-label="fecharLeitorEsc" title="Fechar leitor (Esc)" data-i18n-title="fecharLeitorEsc">
+              <svg class="ic"><use href="#i-x"/></svg>
+            </button>
+          </div>
+        </header>
+        <div class="lt-busca" role="search">
+          <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+          <input type="search" id="lt-q" placeholder="Buscar nesta conversa" data-i18n-placeholder="buscarNestaConversa" autocomplete="off" spellcheck="false"
+                 aria-label="Buscar nesta conversa (Ctrl+F)" data-i18n-aria-label="buscarNestaConversaCtrlF" aria-describedby="lt-q-n">
+          <span class="lt-q-n" id="lt-q-n" aria-live="polite"></span>
+          <button class="btn-icone btn-icone-sm" type="button" id="lt-q-ant" aria-label="Ocorrência anterior (Shift+Enter)" data-i18n-aria-label="ocorrenciaAnteriorShiftEnter" title="Anterior (Shift+Enter)" data-i18n-title="anteriorShiftEnter" disabled>
+            <svg class="ic"><use href="#i-chevron-up"/></svg>
+          </button>
+          <button class="btn-icone btn-icone-sm" type="button" id="lt-q-prox" aria-label="Próxima ocorrência (Enter)" data-i18n-aria-label="proximaOcorrenciaEnter" title="Próxima (Enter)" data-i18n-title="proximaEnter" disabled>
+            <svg class="ic"><use href="#i-chevron-down"/></svg>
+          </button>
+          <kbd class="lt-q-kbd" aria-hidden="true">Ctrl F</kbd>
+        </div>
+        <div class="lt-aviso" id="lt-aviso" hidden></div>
+        <div class="lt-corpo" id="lt-corpo" tabindex="0" aria-label="Conversa" data-i18n-aria-label="conversa2"></div>
+      </aside>
+    </section>
+
+    <!-- gaveta: arquivos que o agente da aba editou ou criou (Ctrl+Shift+E) -->
+    <aside class="gaveta" id="gaveta-arquivos" aria-labelledby="ga-titulo" hidden>
+      <header class="ga-cab">
+        <div class="ga-id">
+          <h2 id="ga-titulo" data-i18n="arquivosTocados">Arquivos tocados</h2>
+          <p class="ga-sub" id="ga-sub"></p>
+        </div>
+        <button class="btn-icone btn-icone-sm" type="button" id="ga-fechar" aria-label="Fechar painel de arquivos (Ctrl+Shift+E)" data-i18n-aria-label="fecharPainelArquivosCtrlShift" title="Fechar (Ctrl+Shift+E)" data-i18n-title="fecharCtrlShift">
+          <svg class="ic"><use href="#i-x"/></svg>
+        </button>
+      </header>
+      <div class="ga-corpo" id="ga-corpo"></div>
+    </aside>
+
+    <!-- gaveta: Túnel — a conversa de um canal entre abas (Ctrl+Shift+U) -->
+    <aside class="gaveta gaveta-tunel" id="gaveta-tunel" aria-labelledby="tu-titulo" hidden>
+      <header class="ga-cab tu-cab">
+        <span class="tu-marca" id="tu-marca" aria-hidden="true"></span>
+        <div class="ga-id">
+          <h2 id="tu-titulo" data-i18n="tunel">Túnel</h2>
+          <p class="ga-sub" id="tu-sub"></p>
+        </div>
+        <button class="btn-icone btn-icone-sm" type="button" id="tu-pausar" aria-pressed="false"></button>
+        <button class="btn-icone btn-icone-sm" type="button" id="tu-mais" aria-label="Mais ações do canal" data-i18n-aria-label="tunelMaisAcoesCanal" title="Mais ações do canal" data-i18n-title="tunelMaisAcoesCanal">
+          <svg class="ic"><use href="#i-more"/></svg>
+        </button>
+        <button class="btn-icone btn-icone-sm" type="button" id="tu-fechar" aria-label="Fechar o Túnel (Ctrl+Shift+U)" data-i18n-aria-label="tunelFecharGaveta" title="Fechar (Ctrl+Shift+U)" data-i18n-title="tunelFecharGavetaCurto">
+          <svg class="ic"><use href="#i-x"/></svg>
+        </button>
+      </header>
+      <div class="tu-canais" id="tu-canais" role="tablist" aria-label="Canais do túnel" data-i18n-aria-label="tunelCanais" hidden></div>
+      <p class="tu-pausado" id="tu-pausado" hidden><svg class="ic" aria-hidden="true"><use href="#i-pause"/></svg> <span data-i18n="tunelPausadoAviso">Túnel pausado: os agentes deste canal não conseguem mandar mensagens. As suas ainda vão.</span></p>
+      <ol class="tu-thread" id="tu-thread" aria-live="polite" aria-label="Mensagens do canal" data-i18n-aria-label="tunelMensagensCanal"></ol>
+      <form class="tu-escrever" id="tu-form" novalidate>
+        <label class="tu-para">
+          <span data-i18n="tunelPara">Para</span>
+          <select id="tu-para" name="para"></select>
+        </label>
+        <textarea id="tu-texto" name="texto" rows="3" placeholder="Escreva para um agente ou para todos do canal" data-i18n-placeholder="tunelEscrevaPlaceholder" aria-label="Mensagem" data-i18n-aria-label="tunelMensagem"></textarea>
+        <p class="tu-erro" id="tu-erro" role="alert" hidden></p>
+        <div class="tu-rodape">
+          <span class="tu-dica"><kbd>Enter</kbd> <span data-i18n="tunelEnviaDica">envia ·</span> <kbd>Shift Enter</kbd> <span data-i18n="tunelQuebraLinha">quebra a linha</span></span>
+          <button class="btn btn-sm primario escrita" type="submit" id="tu-enviar"><svg class="ic"><use href="#i-send"/></svg> <span data-i18n="tunelEnviar">Enviar</span></button>
+        </div>
+      </form>
+    </aside>
+    </div>
+  </main>
+
+  <!-- diálogo: Projeto (hub no código) -->
+  <dialog id="dlg-hub" aria-labelledby="dlg-hub-titulo">
+    <form method="dialog" id="form-hub" novalidate>
+      <header class="dlg-cabecalho">
+        <h2 id="dlg-hub-titulo">Adicionar Projeto</h2>
+        <button class="btn-icone" type="button" data-fechar aria-label="Fechar" data-i18n-aria-label="fechar2"><svg class="ic"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="dlg-corpo">
+        <!-- tipo: Pasta (uma pasta, como sempre) | Workspace (várias pastas, cada uma com um alias) -->
+        <div class="campo hub-tipo">
+          <span class="campo-rotulo" id="hub-tipo-rotulo" data-i18n="wsTipo">Tipo</span>
+          <div class="segmentado" role="radiogroup" aria-labelledby="hub-tipo-rotulo" aria-describedby="hub-tipo-ajuda" id="hub-tipo">
+            <label class="seg-opcao"><input type="radio" name="tipo" value="pasta" checked><span data-i18n="pasta">Pasta</span></label>
+            <label class="seg-opcao"><input type="radio" name="tipo" value="workspace"><span data-i18n="wsWorkspace">Workspace</span></label>
+          </div>
+          <span class="campo-ajuda" id="hub-tipo-ajuda">Uma pasta. Os agentes trabalham dentro dela.</span>
+        </div>
+        <fieldset class="campo ws-pastas" id="hub-bloco-ws" hidden>
+          <legend class="campo-rotulo"><span data-i18n="wsPastas">Pastas</span> <span class="contador" id="ws-n"></span></legend>
+          <div class="ws-cab" id="ws-cab" aria-hidden="true" hidden>
+            <span></span>
+            <span data-i18n="wsColPrincipal">Principal</span>
+            <span data-i18n="wsColCor">Cor</span>
+            <span data-i18n="wsColAlias">Alias</span>
+            <span data-i18n="pasta">Pasta</span>
+            <span></span>
+          </div>
+          <ol class="ws-lista" id="ws-lista" aria-describedby="ws-dica"></ol>
+          <p class="ws-vazio" id="ws-vazio" data-i18n="wsListaVazia">Nenhuma pasta ainda. Adicione a primeira abaixo ou importe um .code-workspace do VS Code.</p>
+          <div class="linha-pasta ws-entrada">
+            <input id="ws-add-campo" autocomplete="off" spellcheck="false" placeholder="C:\Projetos\backend" data-i18n-placeholder="wsAddPlaceholder"
+                   aria-label="Caminho da pasta a adicionar" data-i18n-aria-label="wsAddAria" aria-describedby="ws-add-erro">
+            <button type="button" class="btn" id="ws-add-escolher">
+              <svg class="ic"><use href="#i-folder"/></svg> <span data-i18n="escolher">Escolher…</span>
+            </button>
+            <button type="button" class="btn" id="ws-add">
+              <svg class="ic"><use href="#i-plus"/></svg> <span data-i18n="wsAdicionarPasta">Adicionar pasta</span>
+            </button>
+          </div>
+          <span class="ws-entrada-erro" id="ws-add-erro" aria-live="polite" hidden></span>
+          <div class="ws-importar-linha">
+            <button type="button" class="btn-fantasma btn-sm" id="ws-importar-abrir" aria-expanded="false" aria-controls="ws-importar">
+              <svg class="ic"><use href="#i-code"/></svg> <span data-i18n="wsImportarCodeWorkspace">Importar .code-workspace</span>
+            </button>
+          </div>
+          <div class="linha-pasta ws-entrada" id="ws-importar" hidden>
+            <input id="ws-importar-campo" autocomplete="off" spellcheck="false" placeholder="C:\Projetos\loja.code-workspace" data-i18n-placeholder="wsImportarPlaceholder"
+                   aria-label="Caminho do arquivo .code-workspace" data-i18n-aria-label="wsImportarAria" aria-describedby="ws-importar-erro">
+            <button type="button" class="btn" id="ws-importar-ok" data-i18n="wsImportar">Importar</button>
+          </div>
+          <span class="ws-entrada-erro" id="ws-importar-erro" aria-live="polite" hidden></span>
+          <span class="campo-ajuda" id="ws-dica"><span data-i18n="wsDicaPrincipal">A conversa abre na pasta principal; as outras entram com o alias (agentes como alias:Nome).</span> <kbd>Alt ↑</kbd> <kbd>Alt ↓</kbd> <span data-i18n="wsDicaReordenar">ou arraste para reordenar.</span></span>
+        </fieldset>
+        <label class="campo" id="hub-bloco-pasta">
+          <span class="campo-rotulo" data-i18n="pasta">Pasta</span>
+          <span class="linha-pasta">
+            <input name="pasta" required autocomplete="off" spellcheck="false" placeholder="C:\Projetos\site-da-loja" data-i18n-placeholder="cProjetosSiteLoja">
+            <button type="button" class="btn" id="btn-escolher-pasta">
+              <svg class="ic"><use href="#i-folder"/></svg> <span data-i18n="escolher">Escolher…</span>
+            </button>
+          </span>
+          <span class="campo-ajuda" data-i18n="agentesVaoTrabalharDentroDesta">Os agentes vão trabalhar dentro desta pasta.</span>
+        </label>
+        <label class="campo">
+          <span class="campo-rotulo" data-i18n="nome">Nome</span>
+          <input name="nome" required autocomplete="off" placeholder="Ex.: Site da loja" data-i18n-placeholder="exSiteLoja" maxlength="120">
+        </label>
+        <div class="campo campo-interruptor" id="hub-bloco-subpasta">
+          <label class="interruptor" id="hub-subpasta-rotulo">
+            <input type="checkbox" name="subpasta">
+            <span class="interruptor-trilho" aria-hidden="true"></span>
+            <span data-i18n="criarSubpastaNomeProjeto">Criar uma subpasta com o nome do Projeto</span>
+          </label>
+          <span class="campo-ajuda" data-i18n="terVariosProjetosMesmaPasta">Para ter vários Projetos na mesma pasta, cada um com as próprias conversas.</span>
+          <span class="campo-ajuda" id="hub-pasta-final" aria-live="polite" hidden></span>
+        </div>
+        <fieldset class="campo paleta hub-cores" id="hub-cores" hidden>
+          <legend class="campo-rotulo"><span data-i18n="corProjeto">Cor do Projeto</span> <span class="hub-cor-nome" id="hub-cor-nome" aria-live="polite"></span></legend>
+          <div class="paleta-opcoes" id="hub-cores-opcoes" role="radiogroup" aria-label="Cor do Projeto" data-i18n-aria-label="corProjeto"></div>
+          <span class="campo-ajuda" data-i18n="corProjetoAjuda">Aparece como borda nas abas, nos grupos e nos painéis da grade. O estado continua no código.</span>
+        </fieldset>
+        <label class="campo">
+          <span class="campo-rotulo" data-i18n="agentePadrao">Agente padrão</span>
+          <select name="cli_padrao" id="hub-cli-padrao"></select>
+          <span class="campo-ajuda"><span data-i18n="oQue">O que</span> <kbd>Ctrl T</kbd> <span data-i18n="novaConversaAbremNesteProjeto">e “Nova conversa” abrem neste Projeto. Os outros agentes continuam no menu ao lado de “Nova conversa”.</span></span>
+        </label>
+        <div class="alerta erro" id="dlg-hub-erro" role="alert" hidden>
+          <span id="dlg-hub-erro-msg"></span>
+          <button type="button" class="btn btn-sm" id="dlg-hub-abrir-existente" hidden></button>
+        </div>
+      </div>
+      <footer class="dlg-rodape">
+        <button type="button" class="btn" data-fechar data-i18n="cancelar">Cancelar</button>
+        <button type="submit" class="btn primario" id="btn-salvar-hub">Adicionar</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- diálogo: novo Tópico (grupo no código) -->
+  <dialog id="dlg-grupo" class="dlg-estreito" aria-labelledby="dlg-grupo-titulo" aria-describedby="dlg-grupo-sub">
+    <form method="dialog" id="form-grupo" novalidate>
+      <header class="dlg-cabecalho">
+        <div>
+          <h2 id="dlg-grupo-titulo" data-i18n="novoTopico2">Novo Tópico</h2>
+          <p class="dlg-sub" id="dlg-grupo-sub"></p>
+        </div>
+        <button class="btn-icone" type="button" data-fechar aria-label="Fechar" data-i18n-aria-label="fechar2"><svg class="ic"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="dlg-corpo">
+        <label class="campo">
+          <span class="campo-rotulo" data-i18n="nome">Nome</span>
+          <input name="nome" required autocomplete="off" placeholder="Ex.: Página de pagamento" data-i18n-placeholder="exPaginaPagamento" maxlength="80">
+        </label>
+        <fieldset class="campo paleta" id="paleta-grupo">
+          <legend class="campo-rotulo" data-i18n="cor">Cor</legend>
+        </fieldset>
+        <p class="alerta erro" id="dlg-grupo-erro" role="alert" hidden></p>
+      </div>
+      <footer class="dlg-rodape">
+        <button type="button" class="btn" data-fechar data-i18n="cancelar">Cancelar</button>
+        <button type="submit" class="btn primario" id="btn-salvar-grupo">Criar Tópico</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- diálogo: nova conversa com resumo do Tópico (continuar assunto) -->
+  <dialog id="dlg-continuar" class="dlg-estreito" aria-labelledby="ct-titulo" aria-describedby="ct-sub">
+    <form method="dialog" id="form-continuar" novalidate>
+      <header class="dlg-cabecalho">
+        <div>
+          <h2 id="ct-titulo">Nova conversa com resumo do Tópico</h2>
+          <p class="dlg-sub" id="ct-sub"></p>
+        </div>
+        <button class="btn-icone" type="button" data-fechar aria-label="Fechar" data-i18n-aria-label="fechar2"><svg class="ic"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="dlg-corpo">
+        <label class="campo">
+          <span class="campo-rotulo"><span data-i18n="instrucaoAgente">Instrução para o agente</span> <span class="opcional" data-i18n="opcional">(opcional)</span></span>
+          <textarea name="instrucao" rows="3" maxlength="2000" placeholder="Ex.: Foque em terminar os testes." data-i18n-placeholder="exFoqueTerminarTestes"></textarea>
+          <span class="campo-ajuda" data-i18n="agenteRecebeResumoDasConversas">O agente recebe um resumo das conversas deste Tópico (sem as arquivadas) e confirma o próximo passo antes de agir.</span>
+        </label>
+        <p class="alerta erro" id="ct-erro" role="alert" hidden></p>
+      </div>
+      <footer class="dlg-rodape">
+        <button type="button" class="btn" data-fechar data-i18n="cancelar">Cancelar</button>
+        <button type="submit" class="btn primario" id="btn-continuar"><svg class="ic"><use href="#i-resume"/></svg> <span data-i18n="iniciarConversa">Iniciar conversa</span></button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- diálogo: busca nas conversas -->
+  <dialog id="dlg-busca" class="dlg-busca" aria-label="Buscar nas conversas" data-i18n-aria-label="buscarNasConversas">
+    <div class="busca-topo">
+      <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+      <input type="text" id="busca-q" placeholder="Buscar no que você escreveu e nas respostas…" data-i18n-placeholder="buscarVoceEscreveuNasRespostas2" autocomplete="off" spellcheck="false" enterkeyhint="search"
+             role="combobox" aria-expanded="false" aria-autocomplete="list" aria-controls="busca-resultados" aria-label="Termos da busca" data-i18n-aria-label="termosBusca">
+      <div class="segmentado" role="radiogroup" aria-label="Onde buscar" data-i18n-aria-label="ondeBuscar">
+        <button type="button" role="radio" aria-checked="false" data-escopo="hub" id="busca-escopo-hub">Neste Projeto</button>
+        <button type="button" role="radio" aria-checked="true" data-escopo="todos" data-i18n="emTodos">Em todos</button>
+      </div>
+    </div>
+    <div class="busca-status" id="busca-status" aria-live="polite"></div>
+    <div class="busca-resultados" id="busca-resultados" role="listbox" aria-label="Resultados da busca" data-i18n-aria-label="resultadosBusca"></div>
+    <footer class="busca-rodape">
+      <span><kbd>↑</kbd> <kbd>↓</kbd> <span data-i18n="navegar">navegar</span></span>
+      <span><kbd>Enter</kbd> <span data-i18n="abrirMensagem">abrir na mensagem</span></span>
+      <span><kbd>Shift Enter</kbd> <span data-i18n="abrirTerminal">abrir no terminal</span></span>
+      <span><kbd>Ctrl Enter</kbd> <span data-i18n="mostrarLista2">mostrar na lista</span></span>
+      <span><kbd>Esc</kbd> <span data-i18n="fechar5">fechar</span></span>
+    </footer>
+  </dialog>
+
+  <!-- diálogo: paleta de comandos (Ctrl+K) -->
+  <dialog id="dlg-paleta" class="dlg-paleta" aria-label="Ir para" data-i18n-aria-label="irPara2">
+    <div class="paleta-topo">
+      <svg class="ic" aria-hidden="true"><use href="#i-search"/></svg>
+      <input type="text" id="paleta-q" placeholder="Projeto, aba, conversa ou ação…" data-i18n-placeholder="projetoAbaConversaOuAcao" autocomplete="off" spellcheck="false"
+             role="combobox" aria-expanded="true" aria-autocomplete="list" aria-controls="paleta-lista" aria-label="Ir para" data-i18n-aria-label="irPara2">
+    </div>
+    <div class="paleta-lista" id="paleta-lista" role="listbox" aria-label="Resultados" data-i18n-aria-label="resultados"></div>
+    <footer class="busca-rodape">
+      <span><kbd>↑</kbd> <kbd>↓</kbd> <span data-i18n="navegar">navegar</span></span>
+      <span><kbd>Enter</kbd> <span data-i18n="abrir3">abrir</span></span>
+      <span><kbd>Esc</kbd> <span data-i18n="fechar5">fechar</span></span>
+    </footer>
+  </dialog>
+
+  <!-- diálogo: pontos da conversa (checkpoints no backend) -->
+  <dialog id="dlg-checkpoints" class="dlg-largo" aria-labelledby="ck-titulo">
+    <header class="dlg-cabecalho">
+      <div>
+        <h2 id="ck-titulo" data-i18n="pontosConversa">Pontos da conversa</h2>
+        <p class="dlg-sub" id="ck-sessao"></p>
+        <p class="dlg-sub" id="ck-dica" data-i18n="escolhaPontoLerConversaAte">Escolha um ponto para ler a conversa até ali ou duplicá-la a partir dele.</p>
+      </div>
+      <button class="btn-icone" type="button" data-fechar aria-label="Fechar" data-i18n-aria-label="fechar2"><svg class="ic"><use href="#i-x"/></svg></button>
+    </header>
+    <div class="dlg-corpo">
+      <div class="tabela-wrap tabela-rolavel"><table class="tabela">
+        <thead><tr><th class="num" scope="col" data-i18n="mensagem3">Mensagem</th><th scope="col" data-i18n="quando">Quando</th><th scope="col" data-i18n="pedidoInicioResposta">Pedido e início da resposta</th><th scope="col" class="col-acoes"><span class="sr-only" data-i18n="acoes">Ações</span></th></tr></thead>
+        <tbody id="tbody-ck"></tbody>
+      </table></div>
+    </div>
+    <footer class="dlg-rodape"><button class="btn" type="button" data-fechar data-i18n="fechar2">Fechar</button></footer>
+  </dialog>
+
+  <!-- diálogo: confirmação genérica -->
+  <dialog id="dlg-confirmar" class="dlg-estreito" aria-labelledby="cf-titulo" aria-describedby="cf-msg">
+    <form method="dialog" id="form-confirmar">
+      <div class="dlg-corpo cf-corpo">
+        <span class="cf-icone" id="cf-icone" aria-hidden="true"><svg class="ic"><use href="#i-alert"/></svg></span>
+        <div>
+          <h2 id="cf-titulo"></h2>
+          <p id="cf-msg"></p>
+        </div>
+      </div>
+      <footer class="dlg-rodape">
+        <button type="button" class="btn" value="nao" id="cf-cancelar">Cancelar</button>
+        <button type="submit" class="btn primario" value="sim" id="cf-ok">Confirmar</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- diálogo: comando personalizado (agente que não está na lista) -->
+  <dialog id="dlg-cli" class="dlg-estreito" aria-labelledby="cli-titulo" aria-describedby="cli-sub">
+    <form method="dialog" id="form-cli" novalidate>
+      <header class="dlg-cabecalho">
+        <div>
+          <h2 id="cli-titulo">Comando personalizado</h2>
+          <p class="dlg-sub" id="cli-sub" data-i18n="qualquerProgramaLinhaComandoVira">Qualquer programa de linha de comando vira um agente: abre na pasta do Projeto, numa aba, com estado básico (aberto ou fechado).</p>
+        </div>
+        <button class="btn-icone" type="button" data-fechar aria-label="Fechar" data-i18n-aria-label="fechar2"><svg class="ic"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="dlg-corpo">
+        <label class="campo">
+          <span class="campo-rotulo" data-i18n="nome">Nome</span>
+          <input name="nome" required autocomplete="off" placeholder="Ex.: Aider" data-i18n-placeholder="exAider" maxlength="80">
+        </label>
+        <label class="campo">
+          <span class="campo-rotulo" data-i18n="comando">Comando</span>
+          <input name="comando" required autocomplete="off" spellcheck="false" placeholder="Ex.: aider --model sonnet" data-i18n-placeholder="exAiderModelSonnet" maxlength="400">
+          <span class="campo-ajuda" data-i18n="rodaTerminalAbaPowershellPasta">Roda no terminal da aba (PowerShell), na pasta do Projeto. O primeiro termo precisa estar no PATH.</span>
+        </label>
+        <p class="alerta erro" id="dlg-cli-erro" role="alert" hidden></p>
+        <div class="cli-salvos" id="cli-salvos" hidden>
+          <h3 class="campo-rotulo" data-i18n="comandosSalvos">Comandos salvos</h3>
+          <ul class="cli-lista" id="cli-lista" aria-label="Comandos personalizados salvos" data-i18n-aria-label="comandosPersonalizadosSalvos"></ul>
+        </div>
+      </div>
+      <footer class="dlg-rodape">
+        <button type="button" class="btn" data-fechar data-i18n="cancelar">Cancelar</button>
+        <button type="submit" class="btn primario escrita" id="btn-salvar-cli">Salvar e abrir</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- diálogo: atalhos -->
+  <dialog id="dlg-atalhos" class="dlg-atalhos" aria-labelledby="at-titulo">
+    <header class="dlg-cabecalho">
+      <h2 id="at-titulo" data-i18n="atalhosTeclado">Atalhos de teclado</h2>
+      <button class="btn-icone" type="button" data-fechar aria-label="Fechar" data-i18n-aria-label="fechar2"><svg class="ic"><use href="#i-x"/></svg></button>
+    </header>
+    <div class="dlg-corpo">
+      <h3 class="atalhos-secao" data-i18n="geral">Geral</h3>
+      <dl class="lista-atalhos">
+        <dt><kbd>Ctrl K</kbd> <span class="at-alt"><span data-i18n="noTerminal">no terminal:</span> <kbd>Ctrl Shift K</kbd></span></dt><dd data-i18n="paletaProjetoAbaConversaOu">Paleta: Projeto, aba, conversa ou ação</dd>
+        <dt><kbd>Ctrl Shift F</kbd></dt><dd data-i18n="buscarNasConversasTambemDentro">Buscar nas conversas, também de dentro do terminal</dd>
+        <dt><kbd>Ctrl Shift A</kbd></dt><dd data-i18n="vaiProximaAbaAguardandoVoce">Vai para a próxima aba aguardando você</dd>
+        <dt><kbd>Shift F10</kbd></dt><dd data-i18n="menuItemFoco">Menu do item em foco</dd>
+        <dt><kbd>Esc</kbd></dt><dd data-i18n="fechaDialogoOuMenu">Fecha diálogo ou menu</dd>
+      </dl>
+      <h3 class="atalhos-secao" data-i18n="abas2">Abas</h3>
+      <dl class="lista-atalhos">
+        <dt><kbd>Ctrl T</kbd></dt><dd data-i18n="novaConversaGrupoAtualAtalho">Nova conversa no grupo atual (painel livre) com o agente padrão</dd>
+        <dt><kbd>Ctrl Shift T</kbd></dt><dd data-i18n="novaConversaEscolhendoAgente">Nova conversa no grupo atual escolhendo o agente (também de dentro do terminal)</dd>
+        <dt><kbd>Ctrl W</kbd> <span class="at-alt"><span data-i18n="noTerminal">no terminal:</span> <kbd>Ctrl Shift W</kbd></span></dt><dd data-i18n="fechaAbaAtualPedeConfirmacao">Fecha a aba atual (pede confirmação)</dd>
+        <dt><kbd>Ctrl Tab</kbd> · <kbd>Ctrl Shift Tab</kbd></dt><dd data-i18n="proximoGrupoAnterior">Próximo grupo (ou aba solta) · anterior</dd>
+        <dt><kbd>Ctrl Alt 1</kbd> … <kbd>9</kbd> · <kbd>Alt 1</kbd> … <kbd>9</kbd></dt><dd data-i18n="vaiGrupoN">Vai para o grupo N da faixa (Alt sozinho evita o AltGr)</dd>
+        <dt><kbd>Alt 0</kbd></dt><dd data-i18n="voltaInicio">Volta ao Início</dd>
+        <dt><kbd>Alt Shift ←</kbd> · <kbd>→</kbd></dt><dd data-i18n="moveAbaFocoOuArraste">Move a aba em foco (ou arraste a aba)</dd>
+      </dl>
+      <h3 class="atalhos-secao" data-i18n="partidasGrupos">Partidas, grupos e grade</h3>
+      <dl class="lista-atalhos">
+        <dt><kbd>↑</kbd> <kbd>↓</kbd> · <kbd>Enter</kbd></dt><dd data-i18n="navegaNasPartidasAbreAba">Navega nas Partidas · abre a aba</dd>
+        <dt><kbd>Ctrl \</kbd></dt><dd data-i18n="divideCriaGrupo">Divide à direita: nasce um grupo lado a lado (de novo: desagrupa)</dd>
+        <dt><kbd>Ctrl Shift \</kbd></dt><dd data-i18n="grade22CriaGrupo">Grupo em grade 2×2 (de novo: desagrupa)</dd>
+        <dt><kbd>Ctrl 1</kbd> … <kbd>Ctrl 6</kbd></dt><dd data-i18n="focaPainelNGrade">Foca o painel N da grade</dd>
+        <dt><kbd>Ctrl Shift D</kbd></dt><dd data-i18n="destacaGrupoJanela">Destaca o grupo (ou a aba) em nova janela; na janela destacada, traz de volta</dd>
+        <dt><kbd>Ctrl Shift E</kbd></dt><dd data-i18n="mostraOuEscondeArquivosAgente">Mostra ou esconde os arquivos que o agente tocou</dd>
+        <dt><kbd>Ctrl Shift U</kbd></dt><dd data-i18n="tunelAtalhoGaveta">Mostra ou esconde o Túnel: a conversa entre as abas do canal</dd>
+      </dl>
+      <h3 class="atalhos-secao" data-i18n="terminal">Terminal</h3>
+      <dl class="lista-atalhos">
+        <dt><kbd>Ctrl V</kbd> · <kbd>Shift Insert</kbd></dt><dd data-i18n="colaTerminalArquivosImagensViram">Cola no terminal. Arquivos e imagens viram anexo.</dd>
+        <dt><kbd>Ctrl C</kbd></dt><dd data-i18n="textoSelecionadoCopiaSemSelecao">Com texto selecionado, copia; sem seleção, interrompe</dd>
+      </dl>
+      <h3 class="atalhos-secao" data-i18n="conversas3">Conversas</h3>
+      <dl class="lista-atalhos">
+        <dt><kbd>Enter</kbd> <span data-i18n="clique">· clique</span></dt><dd data-i18n="leConversaSemIniciarAgente">Lê a conversa sem iniciar o agente</dd>
+        <dt><kbd>↑</kbd> <kbd>↓</kbd> · <kbd>←</kbd> <kbd>→</kbd></dt><dd data-i18n="navegaRecolheExpandeTopico">Navega · recolhe e expande o Tópico</dd>
+        <dt><kbd data-i18n="espaco">Espaço</kbd> · <kbd>Ctrl</kbd> <span data-i18n="clique2">clique</span></dt><dd data-i18n="selecionaOuTiraSelecao">Seleciona ou tira da seleção</dd>
+        <dt><kbd>Shift</kbd> <span data-i18n="clique3">clique ·</span> <kbd>Shift ↑↓</kbd></dt><dd data-i18n="selecionaIntervalo">Seleciona um intervalo</dd>
+        <dt><kbd>Ctrl A</kbd> · <kbd>Esc</kbd></dt><dd data-i18n="selecionaTodasVisiveisLimpaSelecao">Seleciona todas as visíveis · limpa a seleção</dd>
+        <dt><kbd>F2</kbd> <span data-i18n="duploClique">· duplo clique</span></dt><dd data-i18n="renomeiaConversaOuTopico">Renomeia a conversa ou o Tópico</dd>
+        <dt><kbd>Ctrl Z</kbd></dt><dd data-i18n="desfazMoverArquivarOuExcluir">Desfaz mover, arquivar ou excluir Tópico (últimas 20 ações)</dd>
+        <dt><kbd>Ctrl Shift Z</kbd> · <kbd>Ctrl Y</kbd></dt><dd data-i18n="refazFoiDesfeito">Refaz o que foi desfeito</dd>
+      </dl>
+      <h3 class="atalhos-secao" data-i18n="leitorConversa">Leitor de conversa</h3>
+      <dl class="lista-atalhos">
+        <dt><kbd>Ctrl F</kbd></dt><dd data-i18n="buscaDentroConversaAberta">Busca dentro da conversa aberta</dd>
+        <dt><kbd>Enter</kbd> · <kbd>Shift Enter</kbd></dt><dd data-i18n="proximaOcorrenciaAnterior">Próxima · ocorrência anterior</dd>
+        <dt><kbd>Esc</kbd></dt><dd data-i18n="limpaBuscaNovoFechaLeitor">Limpa a busca; de novo, fecha o leitor</dd>
+      </dl>
+      <p class="nota"><span data-i18n="arrasteConversasTopicoOuSem">Arraste conversas para um Tópico ou para “Sem Tópico”, e o cabeçalho de um Tópico para reordenar. Sem mouse:</span> <kbd>Shift F10</kbd> <span data-i18n="linha">na linha e</span> <b data-i18n="moverPara">Mover para</b><span data-i18n="arrasteLinhaDasPartidasOu">. Arraste uma linha das Partidas (ou uma aba) para um painel da grade.</span> <span data-i18n="arrasteAbaSobreAba">Arraste uma aba sobre outra para criar ou juntar um grupo.</span></p>
+    </div>
+  </dialog>
+
+  <!-- diálogo: Conectar a… (alternativa de teclado ao gesto "ligar com linha") -->
+  <dialog id="dlg-tunel-conectar" class="dlg-estreito" aria-labelledby="tc-titulo" aria-describedby="tc-sub">
+    <form method="dialog" id="form-tunel-conectar" novalidate>
+      <header class="dlg-cabecalho">
+        <div>
+          <h2 id="tc-titulo" data-i18n="tunelConectarA">Conectar a…</h2>
+          <p class="dlg-sub" id="tc-sub"></p>
+        </div>
+        <button class="btn-icone" type="button" data-fechar aria-label="Fechar" data-i18n-aria-label="fechar2"><svg class="ic"><use href="#i-x"/></svg></button>
+      </header>
+      <div class="dlg-corpo">
+        <fieldset class="tc-lista-campo">
+          <legend class="campo-rotulo" data-i18n="tunelAbasDoCanal">Abas que entram no canal</legend>
+          <ul class="tc-lista" id="tc-lista"></ul>
+        </fieldset>
+        <label class="campo">
+          <span class="campo-rotulo" data-i18n="tunelNomeCanalOpcional">Nome do canal (opcional)</span>
+          <input name="nome" autocomplete="off" maxlength="60" placeholder="Ex.: API e front" data-i18n-placeholder="tunelNomeCanalExemplo">
+        </label>
+        <p class="alerta erro" id="tc-erro" role="alert" hidden></p>
+      </div>
+      <footer class="dlg-rodape">
+        <button type="button" class="btn" data-fechar data-i18n="cancelar">Cancelar</button>
+        <button type="submit" class="btn primario escrita" id="tc-criar" data-i18n="tunelCriarCanal">Criar canal</button>
+      </footer>
+    </form>
+  </dialog>
+
+  <!-- túnel: sobreposição das linhas (gesto "ligar com linha" e linhas de um canal ao passar no selo) -->
+  <svg class="tunel-camada" id="tunel-camada" aria-hidden="true" focusable="false"></svg>
+  <div class="tun-pop" id="tun-pop" role="dialog" aria-modal="false" aria-labelledby="tun-pop-titulo" tabindex="-1" hidden></div>
+
+  <div class="toasts" id="toasts" role="status" aria-live="polite"></div>
+  <!-- região única de anúncio de estado (leitor de tela): só entrada em N1 e PRONTO agrupado -->
+  <div class="sr-only" id="anuncio-estado" role="status" aria-live="polite" aria-atomic="true"></div>
+
+  <script src="/static/vendor/xterm.js"></script>
+  <script src="/static/vendor/addon-fit.js"></script>
+  <script src="/static/vendor/addon-webgl.js"></script>
+  <script src="/static/i18n/index.js?v=3.9-estados"></script>
+  <script src="/static/i18n/pt-BR.js?v=3.9-estados"></script>
+  <script src="/static/app.js?v=3.9-estados"></script>
+</body>
+</html>

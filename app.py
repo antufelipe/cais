@@ -1,0 +1,199 @@
+"""Cais — janela desktop (pywebview) sobre a API local. Onde seus agentes de IA atracam.
+
+Uso:
+    python app.py              janela nativa
+    python app.py --browser    abre no navegador padrão
+    python app.py --port 8765  porta fixa (padrão: livre)
+"""
+
+from __future__ import annotations
+
+import argparse
+import secrets
+import socket
+import sys
+import threading
+import time
+import webbrowser
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+# pythonw.exe (sem console) deixa sys.stdout/sys.stderr = None, e o formatter de log do
+# uvicorn chama sys.stdout.isatty() na partida. Aponta os dois para o dispositivo nulo.
+if sys.stdout is None or sys.stderr is None:
+    import os
+
+    _nulo = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 — vive o processo todo
+    sys.stdout = sys.stdout or _nulo
+    sys.stderr = sys.stderr or _nulo
+
+import uvicorn  # noqa: E402
+
+from co import config  # noqa: E402
+from co.server import criar_app  # noqa: E402
+
+
+def porta_livre() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def subir_servidor(app, porta: int) -> uvicorn.Server:
+    # Sem compressão por mensagem no WebSocket: a saída do terminal é pequena e frequente,
+    # e o deflate custava CPU e latência a cada frame (onda 1, P-perf).
+    cfg = uvicorn.Config(app, host="127.0.0.1", port=porta, log_level="warning", ws_per_message_deflate=False)
+    servidor = uvicorn.Server(cfg)
+    threading.Thread(target=servidor.run, daemon=True, name="uvicorn").start()
+    for _ in range(100):
+        if servidor.started:
+            break
+        time.sleep(0.05)
+    return servidor
+
+
+class JanelaNativa:
+    """O que o servidor guarda de uma janela destacada: focar, renomear, fechar."""
+
+    def __init__(self, w) -> None:
+        self.w = w
+        self.minimizada = False
+        # restore() no winforms põe WindowState=Normal (desmaximizaria): só quando minimizada.
+        try:
+            w.events.minimized += self._minimizou
+            w.events.restored += self._voltou
+            w.events.maximized += self._voltou
+        except Exception:
+            pass
+
+    def _minimizou(self) -> None:
+        self.minimizada = True
+
+    def _voltou(self) -> None:
+        self.minimizada = False
+
+    def focar(self) -> None:
+        if self.minimizada:
+            self.w.restore()
+        self.w.show()  # winforms: Show() + Activate() traz para a frente
+
+    def renomear(self, titulo: str) -> None:
+        self.w.set_title(titulo)
+
+    def fechar(self) -> None:
+        self.w.destroy()
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=f"{config.NOME_PRODUTO} — {config.TAGLINE}")
+    ap.add_argument("--browser", action="store_true", help="abrir no navegador em vez da janela nativa")
+    ap.add_argument("--port", type=int, default=0)
+    args = ap.parse_args()
+
+    token = secrets.token_urlsafe(24)
+    janela = {"w": None}
+
+    def escolher_pasta() -> str | None:
+        import webview
+
+        w = janela["w"]
+        if w is None:
+            return None
+        escolha = w.create_file_dialog(webview.FileDialog.FOLDER)
+        return escolha[0] if escolha else None
+
+    destacadas: list = []  # janelas de snap-out vivas (fecham junto com a principal)
+
+    def abrir_janela(titulo: str, url: str, ao_fechar):
+        """Snap-out: janela nativa nova com o mesmo app (?janela=&grupo=|&aba=).
+
+        pywebview 6: create_window fora da MainThread, com o GUI já rodando, cria a janela
+        na hora (webview/__init__.py: `threading.current_thread().name != 'MainThread' and guilib`).
+        """
+        import webview
+
+        from co import icone
+
+        w = webview.create_window(titulo, url, width=1200, height=800, min_size=(640, 400))
+        if w is None:
+            return None
+        icone.registrar_icone(w)
+        try:  # winforms mostra a janela antes de create_window voltar: o `shown` já pode ter passado
+            if w.events.shown.is_set():
+                icone.aplicar_icone(w)
+        except Exception:
+            pass
+
+        def fechou():
+            if w in destacadas:
+                destacadas.remove(w)
+            ao_fechar()
+
+        w.events.closed += fechou
+        destacadas.append(w)
+        return JanelaNativa(w)
+
+    # A porta vem antes do app: o hook HTTP do agente (hook-settings.json) aponta para ela.
+    porta = args.port or porta_livre()
+    app = criar_app(
+        token=token,
+        escolher_pasta=None if args.browser else escolher_pasta,
+        iniciar_titulos=True,
+        porta=porta,
+        abrir_janela=None if args.browser else abrir_janela,
+    )
+    servidor = subir_servidor(app, porta)
+    url = f"http://127.0.0.1:{porta}/?token={token}"
+
+    try:
+        if args.browser:
+            print(f"{config.NOME_PRODUTO} em http://127.0.0.1:{porta}  (Ctrl+C para sair)")
+            webbrowser.open(url)
+            while True:
+                time.sleep(1)
+        else:
+            import webview
+
+            from co import icone
+
+            # Antes da primeira janela: o botão da barra de tarefas vira "Cais", não "Python".
+            icone.definir_app_id()
+            janela["w"] = webview.create_window(
+                config.NOME_PRODUTO, url, width=1400, height=900, min_size=(900, 600)
+            )
+            # Toda janela criada pelo app passa por registrar_icone (WM_SETICON ao ser mostrada).
+            icone.registrar_icone(janela["w"])
+
+            # O pywebview só encerra quando TODAS as janelas fecham: fechar a principal
+            # fecha as destacadas (senão o processo fica vivo com uma janela sem rail).
+            def fechar_destacadas():
+                for w in list(destacadas):
+                    try:
+                        w.destroy()
+                    except Exception:
+                        pass
+
+            janela["w"].events.closed += fechar_destacadas
+            # pywebview 6.x no winforms usa este ícone em todo form que cria.
+            opcoes_start = {}
+            try:
+                import inspect
+
+                if "icon" in inspect.signature(webview.start).parameters and icone.caminho_icone():
+                    opcoes_start["icon"] = icone.caminho_icone()
+            except Exception:
+                pass
+            webview.start(**opcoes_start)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        app.state.terminais.fechar_todos()
+        # Os últimos Stop/SessionEnd ainda podem estar na fila (cópia de segurança final).
+        app.state.pos_hook.esperar(timeout=10)
+        servidor.should_exit = True
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

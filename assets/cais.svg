@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <title>Cais</title>
+  <rect x="1" y="1" width="254" height="254" rx="56" fill="#12161c" stroke="#262d38" stroke-width="4"/>
+  <g transform="translate(24.23 18.77) scale(9.1022)" fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.109">
+    <path d="M18.9 6.2A9 9 0 1 0 18.9 17.8" stroke="#eef1f5"/>
+    <path d="m9 9 3 3-3 3" stroke="#eef1f5"/>
+    <path d="M14 15h4" stroke="#6aa8ff"/>
+  </g>
+</svg>

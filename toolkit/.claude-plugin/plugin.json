@@ -1,0 +1,8 @@
+{
+  "name": "centro-operacoes",
+  "version": "0.5.0",
+  "description": "Toolkit do Centro de Operações: skills usadas pelas sessões do Claude abertas pelo app (título da sessão por assunto).",
+  "author": {
+    "name": "Centro de Operações"
+  }
+}
