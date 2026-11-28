@@ -10936,7 +10936,7 @@ function vozPintarProgresso() {
   }
   $(".toast-txt", t).textContent = texto;
   $(".voz-passo", t).textContent = tx("vozPasso", { passo });
-  $(".voz-barra > span", t).style.width = `${Math.round(vozFracao() * 100)}%`;
+  $(".voz-barra > span", t).style.transform = `scaleX(${Math.min(1, Math.max(0, vozFracao())).toFixed(3)})`;
 }
 
 function vozFecharProgresso() {

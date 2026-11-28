@@ -2653,7 +2653,7 @@ body.tun-ligando, body.tun-ligando * { cursor: crosshair !important; user-select
   border: 2px solid var(--estado-ativo); border-right-color: transparent; animation: girar 1s linear infinite;
 }
 .voz-barra { display: block; height: 4px; margin-top: var(--e-2); border-radius: var(--raio-celula); background: var(--sup-4); overflow: hidden; }
-.voz-barra > span { display: block; height: 100%; width: 0; background: var(--acento); transition: width var(--medio) linear; }
+.voz-barra > span { display: block; height: 100%; width: 100%; background: var(--acento); transform: scaleX(0); transform-origin: left; transition: transform var(--medio) linear; }
 .voz-passo { margin-top: var(--e-1); }
 .dlg-voz textarea { min-height: 76px; resize: vertical; }
 .dlg-voz #voz-ouvido { font-style: italic; overflow-wrap: anywhere; }
