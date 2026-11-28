@@ -48,7 +48,7 @@ Referência técnica (API, dados, módulos, limitações): [`README.md`](./READM
 | Python 3.12 ou mais novo no `PATH` (`python` ou `py`) | rodar o app | `python --version` |
 | Pelo menos um agente no `PATH` | abrir conversas | `claude --version`, `codex --version`, `cursor-agent --version`, `gemini --version` |
 
-Nada mais é necessário: o app não usa `git`, `gh` nem navegador externo.
+Nada mais é necessário: o app não usa `gh` nem navegador externo. O `git` é **opcional**: só a seção **Conferir com o git** do Bordo usa, e só quando você clica (só leitura: `status`, `diff`, `log`). Sem ele, essa seção avisa e o resto funciona igual.
 
 ## 4. Instalar e abrir
 
@@ -147,11 +147,12 @@ O título da janela mostra `(N)` com as abas que precisam de você, e a lateral 
 - **Tripulação**: subagentes rodando, comandos em segundo plano e o histórico de invocações.
 - **Recap**: os últimos turnos ("prompt → resposta · arquivos · comandos") e, quando o Claude Code gravou, o recap dele e o resumo da compactação. É montado só com o que está no arquivo da conversa; nenhum modelo é chamado.
 - **Arquivos**: o que o agente editou ou criou, **neste turno** ou **na conversa**; clique abre no VS Code. Arquivos alterados por comandos (Bash) não aparecem.
+- **Conferir com o git**: só quando você clica em **Conferir com o git** (ou na paleta, "Bordo: conferir com o git"), o app roda `git` só leitura na pasta da aba e mostra: o que **o agente tocou e mudou**, o que **mudou fora dos Arquivos** (comandos Bash, você, outro agente: o que a seção Arquivos não vê), o que o agente tocou e **o git não vê mudança** (já commitado, desfeito ou ignorado) e os **commits desde o início da conversa**. "neste turno" e "antes da conversa" vêm da data de modificação do arquivo. Clique num arquivo para ver o diff contra o último commit (arquivo novo aparece inteiro; diffs enormes são cortados). Nunca roda sozinho nem fica atualizando: para ver de novo, **Conferir de novo**. Nada é escrito no repositório. Pasta fora de um repositório git, ou sem `git` instalado, mostra uma mensagem dizendo isso.
 - **Anexos**: as imagens e arquivos que você mandou para esta conversa (Ctrl+V, arrastar), com miniatura; **colar de novo** põe o caminho no prompt sem enviar. Só aparecem anexos feitos a partir desta versão.
 - **Contexto e custo**: quanto da janela de contexto a última resposta usou (estimado pelo modelo, por isso o "~"), custo estimado, modelo e compactações.
 - **Túnel**: os canais da aba; clique abre a vista Túnel (Ctrl+Shift+U), no mesmo lugar.
 
-Fechado por padrão; a largura se ajusta arrastando a borda esquerda. Em janela estreita ele abre por cima do terminal, sem apertá-lo. Codex, Cursor, Gemini e o Terminal mostram só o que dá (estado, anexos, túnel).
+Fechado por padrão; a largura se ajusta arrastando a borda esquerda. Em janela estreita ele abre por cima do terminal, sem apertá-lo. Codex, Cursor, Gemini e o Terminal mostram só o que dá (estado, anexos, túnel e o Conferir com o git, sem separar o que foi do agente).
 
 ## 10. Atalhos
 

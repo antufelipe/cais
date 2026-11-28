@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, anexos, area_transferencia, bordo, titulo, busca, clis, config, contexto, estado, hook, i18n, launcher, push, repo, sessions, tunel, tunel_registro, workspaces
+from . import __version__, anexos, area_transferencia, bordo, titulo, busca, clis, config, contexto, estado, git_leitura, hook, i18n, launcher, push, repo, sessions, tunel, tunel_registro, workspaces
 from .i18n import M
 from .pty_bridge import GerenciadorTerminais, ponte_async, sem_consultas
 from .store import (
@@ -1845,6 +1845,66 @@ def criar_app(
         r["card"] = {"session_id": sid, "fonte": fonte, "base": base, "arquivos": itens,
                      "contexto": sessions.contexto(meta), "inicio": meta.get("inicio")}
         return r
+
+    # ---- Conferir com o git (Bordo): só leitura, só quando o usuário pede ------------------------
+
+    def _git_contexto(tid: str) -> tuple[Any, str]:
+        """(aba, pasta). A pasta é a do lançamento da aba (servidor), nunca uma que o front mande."""
+        term = app.state.terminais.obter(tid)
+        if term is None:
+            raise HTTPException(404, M("aba.nao_encontrada"))
+        return term, str(term.lancamento.cwd or "")
+
+    def _git_falha(exc: git_leitura.ErroGit) -> dict[str, Any]:
+        return {"ok": False, "motivo": exc.motivo, "detalhe": exc.detalhe or None}
+
+    @app.get("/api/terminais/{tid}/git")
+    def git_da_aba(tid: str) -> dict[str, Any]:
+        """status + numstat + commits desde o início da conversa, cruzados com os "Arquivos tocados".
+
+        Só o clique em "Conferir com o git" chama esta rota (nunca o ciclo do Bordo). Pasta sem git,
+        git ausente ou lento voltam 200 com ok=false e o motivo (o front traduz).
+        """
+        term, pasta = _git_contexto(tid)
+        tocados: list[str] | None = None
+        sessao_desde = turno_desde = None
+        shell = term.lancamento.modo == "shell"
+        if not shell:
+            _sincronizar_sessao(term)  # fork e /clear trocam a conversa da aba
+        sid = None if shell else term.lancamento.session_id
+        if not shell:
+            p = st().ultimo_evento_do_tipo(tid, "UserPromptSubmit", term.partida_evento_id)
+            turno_desde = git_leitura.instante(p["ts"]) if p else None
+            ini = st().ultimo_evento_do_tipo(tid, "SessionStart")
+            s = st().sessao(sid) if sid else None
+            if s is not None and _perfil_do_terminal(term).caps.ler_conversa:
+                try:
+                    _, caminho, _fonte = _localizar_conversa(sid, None)
+                except HTTPException:
+                    caminho = None
+                if caminho is not None:
+                    acc = bordo.ler(caminho, esperar=True)
+                    tocados = [v["caminho"] for v in acc["arquivos"].values()] if acc else None  # ilegível: não cruza
+                    sessao_desde = git_leitura.instante(sessions.ler_metadados(caminho).get("inicio"))
+            sessao_desde = sessao_desde or (git_leitura.instante(ini["ts"]) if ini else None)
+        sessao_desde = sessao_desde or datetime.fromtimestamp(term.criado_em, timezone.utc)
+        try:
+            r = git_leitura.conferir(pasta, tocados, sessao_desde=sessao_desde, turno_desde=turno_desde)
+        except git_leitura.ErroGit as exc:
+            return {**_git_falha(exc), "tid": tid, "session_id": sid}
+        return {**r, "tid": tid, "session_id": sid, "cruzado": tocados is not None,
+                "conferido_em": datetime.now(timezone.utc).isoformat(timespec="seconds")}
+
+    @app.get("/api/terminais/{tid}/git/diff")
+    def git_diff_da_aba(tid: str, caminho: str = "") -> dict[str, Any]:
+        """Diff de um arquivo da pasta da aba contra o HEAD (limitado a git_leitura.MAX_DIFF bytes)."""
+        _term, pasta = _git_contexto(tid)
+        try:
+            return git_leitura.diff_arquivo(pasta, caminho)
+        except git_leitura.ErroGit as exc:
+            if exc.motivo == "caminho_invalido":
+                raise HTTPException(400, M("git.caminho_invalido")) from exc
+            return _git_falha(exc)
 
     @app.get("/api/anexos/{anexo_id}/arquivo")
     def arquivo_do_anexo(anexo_id: int) -> FileResponse:

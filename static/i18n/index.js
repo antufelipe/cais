@@ -27,7 +27,7 @@
       var m = /[?&]v=([^&#]+)/.exec((document.currentScript && document.currentScript.src) || "");
       if (m) return decodeURIComponent(m[1]);
     } catch (e) {}
-    return "4.3.1-bordo";
+    return "4.4.0-git";
   })();
 
   var dicionarios = {};   // codigo -> { nome, textos }

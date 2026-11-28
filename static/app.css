@@ -1765,6 +1765,40 @@ summary.bo-origem { margin: 0; cursor: pointer; }
 .bo-filtro button[aria-pressed="true"] { background: var(--sup-4); color: var(--texto); font-weight: 600; }
 .bo-filtro button:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
 
+/* Conferir com o git: sob demanda; verde só na adição e no "novo" (Signal Green), remoção em tinta 3 com o "−"
+   (vermelho é ERRO); o prefixo +/− fica no texto, nunca só na cor */
+.bo-git-acoes { margin-top: 8px; }
+.bo-git-cab { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.bo-git-id { flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.bo-git-ref { display: flex; align-items: center; gap: 4px; min-width: 0; color: var(--texto); overflow: hidden; }
+.bo-git-ref > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bo-git-ref .ic { flex: none; width: 13px; height: 13px; color: var(--texto-3); }
+.bo-git-grupo { margin-top: 10px; }
+.bo-git-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 0 2px; font: 600 var(--fs-rotulo)/1.3 var(--fonte); letter-spacing: .06em; text-transform: uppercase; color: var(--texto-3); }
+.bo-git-arq { display: grid; grid-template-columns: 3.4em minmax(0, 1fr) auto auto; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 2px 4px; background: none; border: 0; border-radius: var(--raio-xs); color: var(--texto); font: inherit; text-align: left; cursor: pointer; }
+.bo-git-arq:hover { background: var(--sup-3); }
+.bo-git-arq:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+.bo-git-arq[aria-expanded="true"] { background: var(--sup-2); }
+.bo-git-dir, .bo-git-dir:hover { cursor: default; background: none; }
+.bo-git-st { font: 600 var(--fs-xs)/1 var(--mono); color: var(--texto-2); }
+.bo-git-st.novo { color: var(--ok); }
+.bo-git-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
+.bo-git-pasta { color: var(--texto-3); }
+.bo-git-quando { flex: none; font-size: var(--fs-xs); color: var(--texto-3); }
+.bo-git-num { flex: none; font: var(--fs-xs)/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--texto-3); }
+.bo-git-limpo, .bo-git-commit { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 26px; padding: 0 4px; }
+.bo-git-commit { grid-template-columns: auto minmax(0, 1fr) auto; }
+.bo-git-sha { color: var(--texto-2); font-size: var(--fs-xs); }
+.bo-git-assunto { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); color: var(--texto-2); }
+.bo-diff { margin: 4px 0 6px; padding: 6px 8px; max-height: 360px; overflow: auto; border: 1px solid var(--borda); border-radius: var(--raio-xs); background: var(--bg); font: var(--fs-xs)/1.45 var(--mono); color: var(--texto-2); white-space: pre; tab-size: 4; }
+.bo-diff:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+.bo-dl-a { color: var(--ok); }
+.bo-dl-r { color: var(--texto-3); }
+.bo-dl-h { color: var(--acento-texto, var(--acento)); }
+.bo-dl-m { color: var(--texto-3); }
+.bo-git-nota { padding: 0; margin-top: 0; }
+.bo-sec[data-sec="git"] .bo-rodape { padding: 0; }
+
 /* Anexos: miniaturas de 56 px (cantos de 4 px, filete, fundo bg, sem sombra) e linha com ícone para o resto */
 .bo-minis { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; padding: 0; }
 .bo-mini { display: block; width: 56px; height: 56px; padding: 0; border: 1px solid var(--borda); border-radius: var(--raio-xs); background: var(--bg); overflow: hidden; cursor: zoom-in; }

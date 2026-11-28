@@ -1,0 +1,381 @@
+"""Conferir com o git: leitura sob demanda (status, diff, log) da pasta de uma aba.
+
+Só roda quando o usuário pede no Bordo; nunca em polling, nunca num hook. Só leitura:
+`--no-optional-locks` impede o `status` de regravar o .git/index, e nenhum comando aqui
+muda o repositório. Cada chamada é uma lista de argumentos (nunca shell), com timeout
+curto e saída limitada; o caminho de arquivo pedido pelo front passa por `caminho_seguro`
+(relativo, dentro da raiz, depois de `--` e com `--literal-pathspecs`).
+
+A config do repositório pode mandar o git executar programas (core.fsmonitor, diff
+externo, textconv): os três ficam desligados na linha de comando.
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import subprocess
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Any
+
+TIMEOUT_S = 5.0  # por comando
+TIMEOUT_TOTAL_S = 10.0  # uma conferência inteira (seis comandos) nunca passa disto
+MAX_SAIDA = 2 * 1024 * 1024  # status/numstat/log
+MAX_DIFF = 256 * 1024  # diff de um arquivo (o front mostra até aqui e diz "cortado")
+MAX_ENTRADAS = 500
+MAX_COMMITS = 30
+SEM_JANELA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+# variáveis que redirecionariam o git para outro repositório/índice ou para programas externos
+_ENV_FORA = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+             "GIT_NAMESPACE", "GIT_COMMON_DIR", "GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS", "GIT_PAGER", "PAGER", "GIT_EDITOR")
+_PREFIXO = ["--no-pager", "--no-optional-locks", "--literal-pathspecs",
+            "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-c", "color.ui=never"]
+_DIFF = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
+
+
+class ErroGit(Exception):
+    """motivo: sem_git | nao_repo | tempo | falha | caminho_invalido (o front traduz o código)."""
+
+    def __init__(self, motivo: str, detalhe: str = "") -> None:
+        super().__init__(detalhe or motivo)
+        self.motivo = motivo
+        self.detalhe = detalhe
+
+
+def _executavel() -> str:
+    git = shutil.which("git")
+    if not git:
+        raise ErroGit("sem_git")
+    return git
+
+
+def _env() -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k not in _ENV_FORA}
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0", GIT_PAGER="cat", GCM_INTERACTIVE="never",
+               LC_ALL="C", LANGUAGE="C")  # mensagens em inglês: "not a git repository" é reconhecida
+    return env
+
+
+def _matar_arvore(proc: subprocess.Popen) -> None:
+    """O git do Windows costuma ser Git/cmd/git.exe, um lançador: matar só ele deixaria o git de verdade
+    vivo, segurando o pipe. /T leva os filhos junto (só o processo que este módulo abriu)."""
+    if os.name == "nt":
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=SEM_JANELA, timeout=3)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        proc.kill()
+    except OSError:
+        pass
+
+
+_prazo = threading.local()  # fim (monotonic) da conferência em curso nesta thread
+
+
+def _timeout() -> float:
+    fim = getattr(_prazo, "fim", None)
+    if fim is None:
+        return TIMEOUT_S
+    resta = fim - time.monotonic()
+    if resta <= 0:
+        raise ErroGit("tempo")
+    return min(TIMEOUT_S, resta)
+
+
+def rodar(pasta: str, args: list[str], limite: int = MAX_SAIDA, ok: tuple[int, ...] = (0,)) -> tuple[bytes, bool]:
+    """(stdout até `limite` bytes, cortado?). Timeout curto; o processo morre ao passar do limite."""
+    cmd = [_executavel(), *_PREFIXO, *args]
+    espera = _timeout()
+    try:
+        proc = subprocess.Popen(cmd, cwd=pasta, env=_env(), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, creationflags=SEM_JANELA, close_fds=True)
+    except FileNotFoundError as exc:
+        raise ErroGit("sem_git") from exc
+    except OSError as exc:  # pasta sumiu, sem permissão
+        raise ErroGit("falha", str(exc)) from exc
+    saida = bytearray()
+    erro = bytearray()
+    cortado = threading.Event()
+
+    def ler_saida() -> None:
+        while True:
+            bloco = proc.stdout.read(65536)
+            if not bloco:
+                return
+            falta = limite + 1 - len(saida)
+            saida.extend(bloco[:max(0, falta)])
+            if len(saida) > limite:
+                cortado.set()
+                _matar_arvore(proc)
+                return
+
+    def ler_erro() -> None:
+        while True:
+            bloco = proc.stderr.read(8192)
+            if not bloco:
+                return
+            if len(erro) < 16384:
+                erro.extend(bloco)
+
+    leitores = [threading.Thread(target=ler_saida, daemon=True), threading.Thread(target=ler_erro, daemon=True)]
+    for x in leitores:
+        x.start()
+    try:
+        rc = proc.wait(timeout=espera)
+    except subprocess.TimeoutExpired as exc:
+        _matar_arvore(proc)
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            pass
+        raise ErroGit("tempo") from exc
+    finally:
+        for x, f in zip(leitores, (proc.stdout, proc.stderr)):
+            x.join(1)
+            if x.is_alive():
+                continue  # leitor ainda preso no pipe: fechar daqui bloquearia; a thread (daemon) acaba com o processo
+            try:
+                f.close()
+            except OSError:
+                pass
+    if cortado.is_set():
+        return bytes(saida[:limite]), True
+    if rc not in ok:
+        msg = erro.decode("utf-8", "replace").strip()
+        if "not a git repository" in msg.lower():
+            raise ErroGit("nao_repo")
+        raise ErroGit("falha", msg.splitlines()[0][:300] if msg else f"git saiu com {rc}")
+    return bytes(saida), False
+
+
+def _txt(b: bytes) -> str:
+    return b.decode("utf-8", "replace")
+
+
+def raiz(pasta: str) -> str:
+    if not pasta or not os.path.isdir(pasta):
+        raise ErroGit("sem_pasta")
+    saida, _ = rodar(pasta, ["rev-parse", "--show-toplevel"])
+    r = _txt(saida).strip()
+    if not r:
+        raise ErroGit("nao_repo")
+    return os.path.normpath(r)
+
+
+def _head(pasta: str) -> str | None:
+    saida, _ = rodar(pasta, ["rev-parse", "-q", "--verify", "HEAD"], ok=(0, 1))
+    return _txt(saida).strip() or None
+
+
+def _branch(pasta: str) -> str | None:
+    saida, _ = rodar(pasta, ["symbolic-ref", "-q", "--short", "HEAD"], ok=(0, 1))
+    return _txt(saida).strip() or None  # None = HEAD destacado
+
+
+def _status(pasta: str) -> tuple[list[dict[str, Any]], bool]:
+    """`status --porcelain=v1 -z` sem detectar renomeação (uma entrada por caminho)."""
+    saida, cortado = rodar(pasta, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"])
+    itens: list[dict[str, Any]] = []
+    for reg in saida.split(b"\0"):
+        if len(reg) < 4 or reg[2:3] != b" ":
+            continue
+        if len(itens) >= MAX_ENTRADAS:
+            cortado = True
+            break
+        xy = _txt(reg[:2])
+        itens.append({"caminho": _txt(reg[3:]), "x": xy[0], "y": xy[1]})
+    return itens, cortado
+
+
+def _numstat(pasta: str, head: str | None) -> dict[str, tuple[int | None, int | None]]:
+    """+/− por caminho, do HEAD até a árvore de trabalho (staged + não staged). Binário = (None, None)."""
+    if not head:
+        return {}
+    # diff-index (plumbing): o `git diff` de porcelana regrava o .git/index mesmo com --no-optional-locks
+    saida, _ = rodar(pasta, ["diff-index", "--numstat", "-z", *_DIFF, "HEAD"])
+    r: dict[str, tuple[int | None, int | None]] = {}
+    for reg in saida.split(b"\0"):
+        partes = reg.split(b"\t", 2)
+        if len(partes) != 3:
+            continue
+        a, d, caminho = partes
+        num = lambda x: int(x) if x.isdigit() else None  # noqa: E731
+        r[_txt(caminho)] = (num(a), num(d))
+    return r
+
+
+def _commits_desde(pasta: str, desde: datetime | None) -> list[dict[str, Any]]:
+    """Commits (de qualquer autor) com data de commit a partir de `desde`, com os arquivos de cada um."""
+    if desde is None:
+        return []
+    marca = "\x1e"
+    saida, _ = rodar(pasta, ["log", "--no-color", "--no-renames", f"--since={desde.isoformat(timespec='seconds')}",
+                             f"-n{MAX_COMMITS}", f"--format={marca}%h%x1f%cI%x1f%s", "--name-only", "HEAD"])
+    commits = []
+    for bloco in _txt(saida).split(marca):
+        linhas = bloco.strip("\n").split("\n")
+        if not linhas or "\x1f" not in linhas[0]:
+            continue
+        sha, quando, assunto = (linhas[0].split("\x1f", 2) + ["", ""])[:3]
+        arquivos = [x.strip().strip('"') for x in linhas[1:] if x.strip()]
+        commits.append({"sha": sha, "quando": quando, "assunto": assunto, "arquivos": arquivos})
+    return commits
+
+
+def instante(valor: Any) -> datetime | None:
+    """ISO do transcript/eventos (que o agente controla) → datetime UTC; inválido = None."""
+    if not isinstance(valor, str) or not valor.strip() or len(valor) > 40:
+        return None
+    try:
+        d = datetime.fromisoformat(valor.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if d.tzinfo is None:
+        d = d.replace(tzinfo=timezone.utc)
+    return d.astimezone(timezone.utc)
+
+
+def _chave(caminho: str) -> str:
+    return os.path.normcase(os.path.normpath(caminho))
+
+
+def conferir(pasta: str, tocados: list[str] | None = None, *, sessao_desde: datetime | None = None,
+             turno_desde: datetime | None = None) -> dict[str, Any]:
+    """Estado do git na pasta da aba cruzado com os arquivos que o agente tocou (caminhos absolutos).
+
+    `quando` de cada mudança vem do mtime do arquivo: "turno" (depois do último prompt), "sessao"
+    (depois do início da conversa) ou "antes" (já estava assim antes da conversa).
+    """
+    _prazo.fim = time.monotonic() + TIMEOUT_TOTAL_S
+    try:
+        return _conferir(pasta, tocados, sessao_desde, turno_desde)
+    finally:
+        _prazo.fim = None
+
+
+def _conferir(pasta: str, tocados: list[str] | None, sessao_desde: datetime | None,
+              turno_desde: datetime | None) -> dict[str, Any]:
+    r = raiz(pasta)
+    head = _head(r)
+    status, cortado = _status(r)
+    numstat = _numstat(r, head)
+    commits = _commits_desde(r, sessao_desde) if head else []
+    tocados_chave = {_chave(c): c for c in (tocados or [])}
+    raiz_chave = _chave(r)
+    mudados_chave: set[str] = set()
+    mudados = []
+    for it in status:
+        rel = it["caminho"]
+        abs_ = os.path.normpath(os.path.join(r, rel))
+        k = _chave(abs_)
+        mudados_chave.add(k)
+        x, y = it["x"], it["y"]
+        cod = "??" if x == "?" else ("U" if "U" in (x + y) or (x + y) in ("AA", "DD") else (y if y != " " else x))
+        a, d = numstat.get(rel, (None, None))
+        quando = None
+        if cod != "D" and (sessao_desde or turno_desde):
+            try:
+                mt = datetime.fromtimestamp(os.stat(abs_).st_mtime, timezone.utc)
+                quando = "turno" if turno_desde and mt >= turno_desde else "sessao" if sessao_desde and mt >= sessao_desde else "antes"
+            except OSError:
+                quando = None
+        mudados.append({
+            "caminho": rel, "status": cod, "staged": x not in (" ", "?"), "adicionadas": a, "removidas": d,
+            "binario": rel in numstat and a is None, "tocado": k in tocados_chave, "quando": quando,
+            "dir": rel.endswith("/") or os.path.isdir(abs_),  # repositório aninhado ou submódulo: sem diff de arquivo
+        })
+    em_commits = {_chave(os.path.join(r, f)) for c in commits for f in c["arquivos"]}
+    limpos, fora = [], 0
+    for k, original in tocados_chave.items():
+        if not (k == raiz_chave or k.startswith(raiz_chave.rstrip("\\/") + os.sep)):
+            fora += 1
+            continue
+        if k in mudados_chave:
+            continue
+        rel = os.path.relpath(original, r).replace("\\", "/")
+        limpos.append({"caminho": rel, "commitado": k in em_commits, "existe": os.path.exists(original)})
+    limpos.sort(key=lambda x: x["caminho"].lower())
+    # tocados primeiro (o que o agente fez), depois o resto; dentro de cada grupo, por caminho
+    mudados.sort(key=lambda x: (not x["tocado"], x["caminho"].lower()))
+    return {
+        "ok": True, "raiz": r, "branch": _branch(r), "head": head[:8] if head else None, "sem_commits": head is None,
+        "mudados": mudados, "tocados_limpos": limpos, "tocados_fora": fora, "truncado": cortado,
+        "commits": [{k: v for k, v in c.items() if k != "arquivos"} | {"n_arquivos": len(c["arquivos"])} for c in commits],
+        "sessao_desde": sessao_desde.isoformat(timespec="seconds") if sessao_desde else None,
+        "turno_desde": turno_desde.isoformat(timespec="seconds") if turno_desde else None,
+    }
+
+
+def caminho_seguro(r: str, caminho: Any) -> str:
+    """Caminho relativo à raiz, em barras, ou ErroGit("caminho_invalido"): nada absoluto, `..`, .git ou fora.
+
+    A validação vale para o caminho que o sistema de arquivos resolve, não para o texto recebido: no
+    Windows, `GIT~1/config` (nome curto 8.3), `.git./config` e `.git /config` abrem `.git/config`. O
+    caminho resolvido tem de ser o mesmo do texto (só caixa pode mudar); qualquer reescrita é recusada.
+    """
+    if not isinstance(caminho, str) or not caminho.strip() or len(caminho) > 1024 or "\0" in caminho:
+        raise ErroGit("caminho_invalido")
+    c = caminho.strip().replace("\\", "/")
+    if c.startswith("/") or os.path.isabs(c) or os.path.splitdrive(c)[0] or c.startswith("-") or c.startswith(":"):
+        raise ErroGit("caminho_invalido")
+    partes = [p for p in c.split("/") if p not in ("", ".")]
+    if not partes or any(p == ".." or ":" in p or p.lower() == ".git" for p in partes):  # ":" = fluxo alternativo (ADS)
+        raise ErroGit("caminho_invalido")
+    rel = "/".join(partes)
+    base = os.path.realpath(r)
+    bruto = os.path.join(base, *partes)
+    alvo = os.path.realpath(bruto)
+    try:
+        dentro = os.path.commonpath([os.path.normcase(base), os.path.normcase(alvo)]) == os.path.normcase(base)
+    except ValueError:  # outro drive
+        dentro = False
+    if not dentro or os.path.normcase(alvo) == os.path.normcase(base):
+        raise ErroGit("caminho_invalido")
+    # o próprio item pode ser um link (o git mostra o link, não o alvo): resolve só a pasta dele
+    resolvido = os.path.join(os.path.realpath(os.path.dirname(bruto)), os.path.basename(bruto)) if os.path.islink(bruto) else alvo
+    try:
+        rel_real = os.path.relpath(resolvido, base).replace("\\", "/")
+    except ValueError:
+        raise ErroGit("caminho_invalido") from None
+    if os.path.normcase(rel_real) != os.path.normcase(rel) or any(p.lower() == ".git" for p in rel_real.split("/")):
+        raise ErroGit("caminho_invalido")  # 8.3, ponto/espaço no fim, pasta que é link: o texto não é o caminho real
+    return rel_real
+
+
+def diff_arquivo(pasta: str, caminho: Any) -> dict[str, Any]:
+    """Diff de um arquivo contra o HEAD (staged + não staged); arquivo novo = conteúdo inteiro como adição.
+
+    Sem `git diff` de porcelana: ele atualiza o .git/index (refresh) mesmo com --no-optional-locks.
+    Pasta (repositório aninhado, submódulo) volta ok=false, motivo "diretorio": não há diff de arquivo.
+    """
+    _prazo.fim = time.monotonic() + TIMEOUT_TOTAL_S
+    try:
+        return _diff_arquivo(pasta, caminho)
+    finally:
+        _prazo.fim = None
+
+
+def _diff_arquivo(pasta: str, caminho: Any) -> dict[str, Any]:
+    r = raiz(pasta)
+    rel = caminho_seguro(r, caminho)
+    if os.path.isdir(os.path.join(r, rel)):
+        return {"ok": False, "motivo": "diretorio", "detalhe": None, "caminho": rel}
+    saida, _ = rodar(r, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", rel])
+    novo = saida.split(b"\0", 1)[0] == b"?? " + rel.encode("utf-8")  # só o próprio caminho, nada mais
+    head = None if novo else _head(r)
+    if not head and not novo:
+        return {"ok": True, "caminho": rel, "novo": False, "diff": "", "cortado": False, "limite": MAX_DIFF}  # limpo ou ignorado
+    if head:
+        # diff-index (plumbing) não regrava o índice; arquivo só com stat diferente sai vazio
+        texto, cortado = rodar(r, ["diff-index", "-p", *_DIFF, "HEAD", "--", rel], limite=MAX_DIFF)
+    elif os.path.isfile(os.path.join(r, rel)):
+        # não rastreado (ou repositório sem commits): o conteúdo inteiro como adição; rc 1 = há diferença
+        texto, cortado = rodar(r, ["diff", "--no-index", *_DIFF, "--", "/dev/null", rel], limite=MAX_DIFF, ok=(0, 1))
+    else:
+        texto, cortado = b"", False
+    return {"ok": True, "caminho": rel, "novo": novo, "diff": _txt(texto), "cortado": cortado, "limite": MAX_DIFF}

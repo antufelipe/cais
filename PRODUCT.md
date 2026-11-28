@@ -33,6 +33,7 @@ Not a terminal emulator and not an IDE: a session switchboard for AI agents. It 
 - Per conversation from the transcript: title, model, branch, cost, lines +/−, tool calls summarized.
 - Conversation reader by turn, timeline (checkpoints), duplicate from a turn, full-text search, topics (groups), archive, reopen tabs after restart, attachments/paste images into the terminal.
 - Removed on purpose (user decision): the PR board ("Esteira"), PDF export, git status/ahead-behind metrics dashboards.
+- Git, read-only and on demand only (user decision): the Bordo's "Conferir com o git" runs `git status`/`diff`/`log` in the tab's folder only when the developer clicks, crosses the result with the files the agent touched (changed by the agent, changed outside it, touched but clean, commits since the conversation started) and shows one file's diff on click. Never polling, never from a hook, never writing to the repository; short timeout; a folder without git or a missing `git` gets a plain message. `git` is an optional dependency.
 - Terminology: Projeto, conversa (history item), aba (open terminal), agente, Tópico, Duplicar, cópia de segurança. Internal code names (hub, hub_id, /api/hubs) stay.
 - Constraints: Windows only; no npm/build; fonts may be vendored into `static/`; keyboard-first (everything reachable by shortcut / command palette).
 

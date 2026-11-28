@@ -8524,7 +8524,7 @@ setInterval(() => {
 const BORDO_LARG = { min: 280, max: 440, padrao: 320 };
 const BORDO_SOBREPOR_ABAIXO = 1100;
 const BORDO_CICLO_MS = 4000;
-const BORDO_SECOES = ["agora", "tripulacao", "recap", "arquivos", "anexos", "contexto", "tunel"];
+const BORDO_SECOES = ["agora", "tripulacao", "recap", "arquivos", "git", "anexos", "contexto", "tunel"];
 // estado por janela: a destacada guarda o seu (o localStorage é o mesmo da principal)
 const chaveBordo = (k) => (MODO_JANELA ? `${k}:janela` : k);
 const fmtHoraCurta = formatadorIntl((l) => new Intl.DateTimeFormat(l, { hour: "2-digit", minute: "2-digit" }));
@@ -8875,6 +8875,192 @@ function secaoArquivos({ t, r }) {
   };
 }
 
+// ---- Conferir com o git: só quando o usuário pede (botão ou paleta); nunca no ciclo do Bordo ----------
+const GIT_MAX_LINHAS = 400; // linhas de diff desenhadas por arquivo (o servidor já corta em 256 KB)
+const gitDaAba = (t) => (t?.git && t.git.sid === (t.info.session_id || null) ? t.git : null);
+
+async function conferirGit(t) {
+  if (!t || gitDaAba(t)?.voo) return;
+  const ant = gitDaAba(t);
+  const sid = t.info.session_id || null;
+  t.git = { sid, voo: true, r: ant?.r || null, diffs: new Map(), ver: (ant?.ver || 0) + 1 };
+  renderBordo();
+  let r;
+  try {
+    r = await api("GET", `/api/terminais/${encodeURIComponent(t.info.tid)}/git`);
+  } catch (e) {
+    r = { ok: false, motivo: e.desconectado ? "desconectado" : "falha", detalhe: e.message || null };
+  }
+  if (estado.terminais.get(t.info.tid) !== t || (t.info.session_id || null) !== sid) return; // outra conversa: descarta
+  t.git = { sid, voo: false, r, diffs: new Map(), ver: t.git.ver + 1, em: Date.now() };
+  renderBordo();
+}
+
+async function alternarDiffGit(t, m, idx) {
+  const g = gitDaAba(t);
+  if (!g) return;
+  if (m.dir) return; // repositório aninhado ou submódulo: não há diff de arquivo
+  let atual = g.diffs.get(m.caminho);
+  if (atual && !atual.voo && atual.d?.ok === false && atual.d.motivo !== "diretorio") {
+    g.diffs.delete(m.caminho); // falhou (desconexão, tempo): o clique tenta de novo em vez de reabrir o erro
+    atual = null;
+  }
+  if (atual && !atual.voo) {
+    atual.aberto = !atual.aberto;
+  } else if (!atual) {
+    g.diffs.set(m.caminho, { voo: true, aberto: true });
+    g.ver++;
+    renderBordo();
+    let d;
+    try {
+      d = await api("GET", `/api/terminais/${encodeURIComponent(t.info.tid)}/git/diff?caminho=${encodeURIComponent(m.caminho)}`);
+    } catch (e) {
+      d = { ok: false, motivo: e.desconectado ? "desconectado" : "falha", detalhe: e.message || null };
+    }
+    if (gitDaAba(t) !== g) return;
+    g.diffs.set(m.caminho, { voo: false, aberto: true, d });
+  } else {
+    return; // diff ainda em voo
+  }
+  g.ver++;
+  renderBordo();
+  requestAnimationFrame(() => $(`#bo-sec-git .bo-git-arq[data-i="${idx}"]`)?.focus()); // a seção foi redesenhada
+}
+
+function motivoGit(r) {
+  const chave = { sem_git: "gitSemGit", nao_repo: "gitNaoRepo", sem_pasta: "gitSemPasta", tempo: "gitTempo", desconectado: "gitDesconectado", diretorio: "gitDiretorio" }[r?.motivo];
+  return chave ? tx(chave) : tx("gitFalha", { detalhe: r?.detalhe || "?" });
+}
+
+// cabeçalho ("m") só antes do primeiro @@ de cada bloco "diff --git": depois dele, uma linha de conteúdo
+// "-- comentário SQL" sai no diff como "--- comentário SQL" e é remoção, não cabeçalho
+function classesDiff(linhas) {
+  let cab = true;
+  return linhas.map((l) => {
+    if (l.startsWith("diff ")) { cab = true; return "m"; }
+    if (l.startsWith("@@")) { cab = false; return "h"; }
+    if (cab) return "m";
+    return l[0] === "+" ? "a" : l[0] === "-" ? "r" : "";
+  });
+}
+
+function linhasDiff(texto, cortadoServidor) {
+  const linhas = String(texto || "").replace(/\r\n?/g, "\n").replace(/\n$/, "").split("\n"); // CRLF do Windows
+  const mostrar = linhas.slice(0, GIT_MAX_LINHAS);
+  const pre = el("pre", { class: "bo-diff", tabindex: "0", "aria-label": tx("gitDiffRotulo") },
+    ...classesDiff(mostrar).map((c, i) =>
+      el("span", { class: c ? `bo-dl bo-dl-${c}` : "bo-dl" }, `${mostrar[i]}\n`))); // texto puro: o diff nunca vira HTML
+  const notas = [];
+  if (linhas.length > GIT_MAX_LINHAS) notas.push(tx("gitDiffMaisLinhas", { n: fmtInteiro.format(linhas.length - GIT_MAX_LINHAS) }));
+  if (cortadoServidor) notas.push(tx("gitDiffCortado"));
+  return [pre, notas.length ? el("p", { class: "bo-rodape bo-git-nota" }, notas.join(" ")) : null];
+}
+
+function linhaMudancaGit(t, g, m, idx) {
+  const st = g.diffs.get(m.caminho);
+  const aberto = !m.dir && !!st?.aberto;
+  const caminho = m.caminho.replace(/\/+$/, ""); // repositório aninhado vem como "sub/"
+  const corte = caminho.lastIndexOf("/");
+  const pasta = corte < 0 ? "" : caminho.slice(0, corte);
+  const nome = corte < 0 ? caminho : caminho.slice(corte + 1);
+  const cod = m.status === "??" ? tx("gitNovo") : m.status;
+  const dicaCod = { M: tx("gitStModificado"), T: tx("gitStModificado"), A: tx("gitStAdicionado"), D: tx("gitStApagado"), U: tx("gitStConflito") }[m.status]
+    || (m.status === "??" ? tx("gitStNaoRastreado") : m.status);
+  const nums = m.binario ? tx("gitBinario") : m.adicionadas != null ? `+${m.adicionadas} −${m.removidas}` : "";
+  const quando = m.quando === "turno" ? tx("bordoNesteTurno") : m.quando === "antes" ? tx("gitAntesDaConversa") : "";
+  const corpo = [];
+  if (aberto) {
+    if (st.voo) corpo.push(vazioBordo(tx("gitCarregandoDiff")));
+    else if (!st.d?.ok) corpo.push(vazioBordo(motivoGit(st.d)));
+    else if (!st.d.diff) corpo.push(vazioBordo(tx("gitDiffVazio")));
+    else {
+      // nós do diff guardados no estado: o split e os spans não se refazem a cada redesenho da seção
+      if (st.nosIdioma !== idiomaAtual()) { st.nos = linhasDiff(st.d.diff, st.d.cortado); st.nosIdioma = idiomaAtual(); }
+      corpo.push(...st.nos);
+    }
+  }
+  const dica = `${m.caminho}\n${dicaCod}${m.staged ? ` · ${tx("gitStaged")}` : ""}${quando ? ` · ${quando}` : ""}\n${tx(m.dir ? "gitDiretorio" : "gitCliqueDiff")}`;
+  return el("li", { class: "bo-git-li" },
+    el(m.dir ? "div" : "button", m.dir ? { class: "bo-git-arq bo-git-dir", title: dica } : {
+      class: "bo-git-arq", type: "button", "data-i": String(idx), "aria-expanded": aberto ? "true" : "false",
+      title: dica, onclick: () => alternarDiffGit(t, m, idx),
+    },
+      el("span", { class: "bo-git-st" + (m.status === "??" || m.status === "A" ? " novo" : "") }, cod),
+      el("span", { class: "bo-git-nome" }, nome, pasta ? el("span", { class: "bo-git-pasta" }, ` ${pastaCurta(pasta)}`) : null),
+      quando ? el("span", { class: "bo-git-quando" }, quando) : null,
+      el("span", { class: "bo-git-num" }, nums)),
+    ...corpo);
+}
+
+function grupoGit(titulo, dica, n, itens) {
+  if (!n) return null;
+  return el("section", { class: "bo-git-grupo" },
+    el("h4", { class: "bo-git-h", title: dica || undefined }, el("span", {}, titulo), el("span", { class: "contador" }, String(n))),
+    el("ul", { class: "bo-lista" }, ...itens));
+}
+
+// renderBordo roda a cada 4 s: a seção só se remonta quando a assinatura muda (até 500 linhas e diffs abertos)
+function secaoGit({ t }) {
+  if (!t) return null;
+  const g = gitDaAba(t);
+  const chave = JSON.stringify([idiomaAtual(), g?.ver ?? 0, !!g?.voo, t.info.tid, t.info.session_id, t.info.modo]);
+  if (g?.cache?.chave === chave) return g.cache.res;
+  const res = montarSecaoGit(t, g);
+  if (g) g.cache = { chave, res };
+  return res;
+}
+
+function montarSecaoGit(t, g) {
+  const r = g?.r || null;
+  const botao = (rotulo) => el("button", { class: "btn btn-sm", type: "button", disabled: g?.voo || undefined, onclick: () => conferirGit(t) },
+    icone(r ? "refresh" : "branch"), rotulo);
+  const nos = [];
+  if (!r) {
+    nos.push(el("p", { class: "bo-vazio" }, g?.voo ? tx("gitConferindo") : tx("gitExplica")));
+    if (!g?.voo) nos.push(el("div", { class: "bo-git-acoes" }, botao(tx("gitConferir"))));
+  } else if (!r.ok) {
+    nos.push(el("p", { class: "bo-vazio" }, motivoGit(r)));
+    nos.push(el("div", { class: "bo-git-acoes" }, botao(g.voo ? tx("gitConferindo") : tx("gitConferirDeNovo"))));
+  } else {
+    // ramo e "conferido às" empilhados à esquerda; o botão à direita (a 280 px não cabe tudo numa linha)
+    nos.push(el("div", { class: "bo-git-cab" },
+      el("span", { class: "bo-git-id" },
+        el("span", { class: "bo-git-ref bo-mono", title: r.raiz }, icone("branch"),
+          el("span", {}, r.branch || (r.head ? tx("gitHeadDestacado", { sha: r.head }) : tx("gitSemCommits")))),
+        el("span", { class: "bo-tempo" }, g.voo ? tx("gitConferindo") : tx("gitConferidoAs", { hora: horaDe(r.conferido_em) }))),
+      botao(tx("gitConferirDeNovo"))));
+    const mud = r.mudados || [];
+    const doAgente = r.cruzado ? mud.filter((m) => m.tocado) : [];
+    const porFora = r.cruzado ? mud.filter((m) => !m.tocado) : mud;
+    let i = 0;
+    const linhas = (lista) => lista.map((m) => linhaMudancaGit(t, g, m, i++));
+    if (!mud.length) nos.push(el("p", { class: "bo-vazio" }, r.sem_commits ? tx("gitSemCommits") : tx("gitNadaMudou")));
+    nos.push(grupoGit(tx("gitTocadoEMudou"), tx("gitTocadoEMudouDica"), doAgente.length, linhas(doAgente)));
+    nos.push(grupoGit(r.cruzado ? tx("gitMudouPorFora") : tx("gitMudancas"), r.cruzado ? tx("gitMudouPorForaDica") : "", porFora.length, linhas(porFora)));
+    const limpos = r.tocados_limpos || [];
+    nos.push(grupoGit(tx("gitTocadoSemMudanca"), tx("gitTocadoSemMudancaDica"), limpos.length, limpos.map((x) =>
+      el("li", { class: "bo-git-limpo", title: x.caminho },
+        el("span", { class: "bo-git-nome bo-mono" }, x.caminho),
+        el("span", { class: "bo-git-quando" }, x.commitado ? tx("gitCommitado") : x.existe ? tx("gitSemMudanca") : tx("gitNaoExiste"))))));
+    const commits = r.commits || [];
+    nos.push(grupoGit(tx("gitCommitsDesde"), r.sessao_desde ? tx("gitCommitsDesdeDica", { hora: horaDe(r.sessao_desde) }) : "", commits.length, commits.map((c) =>
+      el("li", { class: "bo-git-commit", title: `${c.sha} · ${c.quando}\n${c.assunto}` },
+        el("span", { class: "bo-git-sha bo-mono" }, c.sha),
+        el("span", { class: "bo-git-assunto" }, c.assunto),
+        el("span", { class: "bo-tempo" }, horaDe(c.quando))))));
+    const notas = [];
+    if (r.truncado) notas.push(tx("gitTruncado"));
+    if (r.tocados_fora) notas.push(txp("gitTocadosFora", r.tocados_fora));
+    if (!r.cruzado && t.info.modo !== "shell") notas.push(tx("gitSemCruzar"));
+    if (notas.length) nos.push(el("p", { class: "bo-rodape" }, notas.join(" ")));
+  }
+  nos.push(el("p", { class: "bo-rodape" }, tx("gitSoLeitura")));
+  return {
+    titulo: tx("gitTitulo"), contador: r?.ok ? String((r.mudados || []).length) : "", nos,
+    sig: [g?.ver ?? 0, !!g?.voo, t.info.tid, t.info.session_id],
+  };
+}
+
 const urlAnexo = (x) => `/api/anexos/${encodeURIComponent(x.id)}/arquivo?token=${encodeURIComponent(TOKEN)}`;
 
 function colarAnexoDeNovo(t, x) {
@@ -8998,7 +9184,7 @@ function secaoTunel({ t }) {
   };
 }
 
-const SECOES_BORDO = { agora: secaoAgora, tripulacao: secaoTripulacao, recap: secaoRecap, arquivos: secaoArquivos, anexos: secaoAnexos, contexto: secaoContexto, tunel: secaoTunel };
+const SECOES_BORDO = { agora: secaoAgora, tripulacao: secaoTripulacao, recap: secaoRecap, arquivos: secaoArquivos, git: secaoGit, anexos: secaoAnexos, contexto: secaoContexto, tunel: secaoTunel };
 
 function pintarCabBordo(t) {
   const k = t ? codigoPartida(t) : null;
@@ -10199,6 +10385,7 @@ function acoesPaleta() {
     { rotulo: gaveta.aberta ? tx("bordoOcultar") : tx("bordoMostrar"), icone: "files", atalho: "Ctrl Shift E", busca: tx("bordoBusca"), acao: () => alternarGaveta() },
     { rotulo: tx("bordoIrAnexos"), icone: "files", busca: tx("bordoBusca"), acao: () => abrirBordoEm("anexos") },
     { rotulo: tx("bordoIrRecap"), icone: "files", busca: tx("bordoBusca"), acao: () => abrirBordoEm("recap") },
+    { rotulo: tx("gitPaleta"), icone: "branch", busca: `${tx("bordoBusca")} git diff status`, acao: () => { const t = estado.terminais.get(estado.abaAtiva); abrirBordoEm("git"); if (t) conferirGit(t); } },
     { rotulo: tx("buscarConversas"), icone: "text-search", atalho: "Ctrl Shift F", busca: tx("procurarTexto"), acao: (q) => { if (q) campoBusca.value = q; abrirBusca(); } },
     { rotulo: tx("proximaAbaAguardandoVoce"), icone: "arrow-right", atalho: "Ctrl Shift A", busca: `${tx("filaEsperando")} ${tx("buscaAtencao")}`, acao: () => irParaProximaAguardando() },
     ...(contarEstados(estado.terminais.values()).pronto

@@ -65,7 +65,8 @@ Os perfis ficam em `co/clis/`: as capacidades (`caps`) de cada um decidem o que 
 - **Projeto sem duplicata**: pasta já cadastrada (sem diferenciar maiúsculas, com barra final ou `..`) responde 409 com o Projeto existente; caminho relativo é recusado. Opção de criar uma subpasta com o nome do Projeto (vários Projetos sob a mesma pasta-mãe). Nome de Tópico é único no Projeto sem diferenciar maiúsculas nem acentos.
 - **Agente padrão por Projeto** e **comandos personalizados** (nome + comando, com CRUD pela interface).
 - **Busca full-text** em prompts e respostas de conversas do app e externas, com o termo destacado. Índice SQLite FTS5 (LIKE de reserva), incremental, atualizado a cada fim de turno; nunca indexa saída de ferramenta nem subagente.
-- **Contexto por conversa**: branch, modelo, PR, custo estimado pelo CLI e linhas +/−, lidos do próprio arquivo da conversa (no mesmo passe incremental do título). O app não roda `git`.
+- **Contexto por conversa**: branch, modelo, PR, custo estimado pelo CLI e linhas +/−, lidos do próprio arquivo da conversa (no mesmo passe incremental do título). Nada disso roda `git`.
+- **Conferir com o git** (no Bordo): só quando você clica, o app roda `git` **só leitura** na pasta da aba (`status`, `diff`, `log`) e cruza com os Arquivos tocados pelo agente: o que o agente tocou e mudou, o que mudou por fora (comandos, você, outro agente), o que ele tocou e o git não vê mais (commitado, desfeito), os commits desde o início da conversa e o diff de um arquivo ao clicar. Nunca em polling nem em hook; timeout de 5 s; sem `git` ou fora de um repositório, uma mensagem diz isso.
 - **Título pelo assunto**: o título da conversa diz o assunto, não o começo do primeiro prompt, e acompanha quando o assunto muda (detalhes em "Título pelo assunto", abaixo).
 - **Colar no terminal**: Ctrl+V / Ctrl+Shift+V / Shift+Insert entregam o texto ao xterm com *bracketed paste* (texto de várias linhas vai para o prompt sem enviar). Sem texto e com imagem, manda `^V` para o agente anexar, como no Windows Terminal.
 - **Anexos**: arquivos copiados no Explorer, uma imagem copiada (print) ou arquivos soltos na aba vão para uma pasta no disco e o **caminho entra no prompt** (o Claude Code anexa imagem por caminho como `[Image #N]`).
@@ -206,7 +207,7 @@ Postas pelo próprio app no ambiente de cada aba (não definir à mão): ver a t
 
 ## O que saiu na V2
 
-A versão anterior trazia um quadro de PRs de um processo interno (lido pelo `gh`), a exportação desse quadro em PDF (Edge headless) e o status de git do Projeto (branch, arquivos sujos, ahead/behind). Os três saíram da V2, junto com as rotas, os módulos, as variáveis e as dependências deles (`gh`, Edge, `git` e `pyyaml` não são mais necessários). O que fica de git é só o que o próprio arquivo da conversa registra (branch, PR, linhas +/−). Tabelas e colunas legadas da v1 continuam no schema, sem uso, para não exigir migração destrutiva.
+A versão anterior trazia um quadro de PRs de um processo interno (lido pelo `gh`), a exportação desse quadro em PDF (Edge headless) e o status de git do Projeto (branch, arquivos sujos, ahead/behind). Os três saíram da V2, junto com as rotas, os módulos, as variáveis e as dependências deles (`gh`, Edge e `pyyaml` não são mais necessários). O que o app mostra de git sozinho é só o que o próprio arquivo da conversa registra (branch, PR, linhas +/−). Desde o lote Git, o `git` volta como dependência **opcional**: o Bordo roda `git` só leitura quando você pede ("Conferir com o git"); sem ele, só essa seção avisa. Tabelas e colunas legadas da v1 continuam no schema, sem uso, para não exigir migração destrutiva.
 
 ## Para desenvolvedores
 
@@ -279,10 +280,14 @@ Toda rota HTTP exige o token gerado na partida, no header `X-CO-Token` ou em `?t
 | `PUT /api/terminais/ordem`, `GET /api/terminais/anteriores`, `POST /api/terminais/reabrir`, `POST /api/terminais/anteriores/descartar` | ordem das abas e oferta de reabrir |
 | `POST /api/terminais/{tid}/anexos/area-de-transferencia`, `POST /api/terminais/{tid}/anexos?nome=` | anexos (bytes no corpo) |
 | `GET /api/area-de-transferencia` | `{texto, tem_imagem, tem_arquivos}`, só leitura |
+| `GET /api/terminais/{tid}/git` | "Conferir com o git": `status --porcelain -z`, `diff-index --numstat HEAD` e `log --since` (início da conversa) na pasta da aba, cruzados com os Arquivos tocados (`mudados[].tocado`, `tocados_limpos`, `commits`). Pasta sem git, git ausente ou lento: 200 com `ok: false` e `motivo` (`nao_repo`, `sem_git`, `sem_pasta`, `tempo`, `falha`) |
+| `GET /api/terminais/{tid}/git/diff?caminho=` | diff de um arquivo (relativo à raiz do repositório) contra o HEAD; arquivo novo = conteúdo inteiro; corta em 256 KB (`cortado`). Caminho absoluto, com `..`, em `.git`, começando por `-` ou `:` → 400 |
 | `DELETE /api/terminais/{tid}` | fechar aba |
 | `WS /ws/terminais/{tid}` | entrada (`{"t":"i"}`), resize (`{"t":"r", c, r}`) e saída do terminal |
 
-Rotas da v1 removidas: as do quadro de PRs, a de exportar PDF e `GET /api/hubs/{id}/git`.
+Rotas da v1 removidas: as do quadro de PRs, a de exportar PDF e `GET /api/hubs/{id}/git` (o status de git do Projeto, que rodava sozinho; o "Conferir com o git" do Bordo é outra coisa: por aba, só leitura e só quando você pede).
+
+**Git só leitura (`co/git_leitura.py`).** Cada comando é uma lista de argumentos (nunca shell) com `--no-pager --no-optional-locks --literal-pathspecs -c core.fsmonitor=false`; os diffs usam `--no-ext-diff --no-textconv` e o plumbing `diff-index`, porque o `git diff` de porcelana regrava o `.git/index` mesmo com `--no-optional-locks`. Variáveis que redirecionariam o git (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_EXTERNAL_DIFF`…) saem do ambiente; `GIT_TERMINAL_PROMPT=0`. A pasta vem do lançamento da aba (nunca do front); o caminho do diff passa por `caminho_seguro` (relativo, dentro da raiz, fora de `.git`) e vai depois de `--`. Saída limitada (2 MB, 500 entradas; 256 KB por diff) e timeout de 5 s por comando. Filtros `clean`/`smudge` definidos na config do próprio repositório continuam valendo, como em qualquer `git status`.
 
 ### Ambiente de cada aba
 

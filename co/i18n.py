@@ -66,6 +66,7 @@ PT_BR: dict[str, str] = {
     "externo.falha_abrir": "Não foi possível abrir {alvo}: {erro}",
     "repo.vscode_ausente": "VS Code (code) não encontrado no PATH.",
     "repo.tipo_invalido": "tipo inválido: {tipo}",
+    "git.caminho_invalido": "Caminho inválido: só arquivos dentro do repositório da aba, relativos à raiz.",
     # ---- Projetos
     "projeto.nao_encontrado": "Projeto não encontrado.",
     "projeto.pasta_sumiu": "Pasta do Projeto não existe mais: {pasta}",
@@ -277,6 +278,7 @@ EN: dict[str, str] = {
     "externo.falha_abrir": "Couldn't open {alvo}: {erro}",
     "repo.vscode_ausente": "VS Code (code) not found on PATH.",
     "repo.tipo_invalido": "invalid type: {tipo}",
+    "git.caminho_invalido": "Invalid path: only files inside the tab's repository, relative to its root.",
     "projeto.nao_encontrado": "Project not found.",
     "projeto.pasta_sumiu": "The Project folder no longer exists: {pasta}",
     "hub.nome_vazio": "Enter the Project's name.",
