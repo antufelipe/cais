@@ -793,9 +793,6 @@ def bifurcar_no_turno(origem: Path, destino: Path, turno: int, novo_id: str) -> 
 # os ids sem resultado ficam em `pendentes` até lá.
 
 FERRAMENTAS_DE_ARQUIVO = ("Edit", "Write", "MultiEdit", "NotebookEdit")
-_CACHE_ARQUIVOS: dict[str, dict[str, Any]] = {}
-_CACHE_ARQUIVOS_MAX = 32
-_TRAVA_ARQUIVOS = threading.Lock()
 
 
 def _arquivos_vazio() -> dict[str, Any]:
@@ -825,7 +822,7 @@ def aplicar_linha_arquivos(acc: dict[str, Any], d: Any) -> None:
             if not os.path.isabs(caminho) and d.get("cwd"):
                 caminho = os.path.join(str(d["cwd"]), caminho)
             caminho = os.path.normpath(caminho)
-            op = {"caminho": caminho, "ferramenta": b["name"], "ts": d.get("timestamp")}
+            op = {"caminho": caminho, "ferramenta": b["name"], "ts": d.get("timestamp"), "turno": acc.get("turno", 0)}
             if b.get("id"):
                 acc["pendentes"][b["id"]] = op
             else:  # sem id não há como casar o resultado: conta direto
@@ -849,6 +846,9 @@ def _confirmar_op(acc: dict[str, Any], op: dict[str, Any]) -> None:
         }
     item["edicoes"] += 1
     item["ultimo_em"] = op["ts"] or item["ultimo_em"]
+    item["turno"] = op.get("turno", 0)  # turno (nº do prompt humano) da última edição: filtro "neste turno"
+    if isinstance(acc.get("confirmados"), list):  # o passe do Bordo conta arquivos por turno
+        acc["confirmados"].append((chave, item["turno"]))
     if op["ferramenta"] not in item["ferramentas"]:
         item["ferramentas"].append(op["ferramenta"])
 
@@ -861,55 +861,23 @@ def extrair_arquivos(linhas: Any, acc: dict[str, Any] | None = None) -> dict[str
     return acc
 
 
-def _copiar_acc_arquivos(acc: dict[str, Any]) -> dict[str, Any]:
-    return {
-        "arquivos": {k: dict(v, ferramentas=list(v["ferramentas"])) for k, v in acc["arquivos"].items()},
-        "pendentes": dict(acc["pendentes"]),
-    }
-
-
-def _ler_arquivos_desde(transcript: Path, offset: int, acc: dict[str, Any]) -> int:
-    """Lê as linhas completas a partir de `offset`; devolve o novo offset (fim da última linha completa)."""
-    with open(caminho_longo(transcript), "rb") as fh:
-        fh.seek(offset)
-        for bruta in fh:
-            if not bruta.endswith(b"\n"):
-                break
-            offset += len(bruta)
-            if b'"tool_' not in bruta:  # só linhas com tool_use/tool_result importam
-                continue
-            aplicar_linha_arquivos(acc, _json_da_linha(bruta))
-    return offset
-
-
 def arquivos_tocados(transcript: Path, base: str | None = None) -> list[dict[str, Any]]:
     """Arquivos que o agente editou/criou na conversa, do mais recente ao mais antigo.
 
     Incremental como os metadados: o transcript só cresce; encolheu (reescrito) = relê do zero.
     `base` (pasta do Projeto) dá o caminho relativo e marca o que está fora dela.
     """
-    chave = str(transcript)
-    try:
-        tamanho = os.stat(caminho_longo(transcript)).st_size
-    except OSError:
+    from . import bordo  # o passe do Bordo (incremental, com estado no centro.db) é o único leitor
+
+    estado = bordo.ler(transcript, esperar=True)  # passe frio em outra thread: espera, não responde []
+    if estado is None:
         return []
-    with _trava_de("arquivos:" + chave):
-        est = _CACHE_ARQUIVOS.get(chave)
-        if est is None or tamanho < est["offset"]:
-            est = {"offset": 0, "acc": _arquivos_vazio()}
-        if tamanho > est["offset"]:
-            acc = _copiar_acc_arquivos(est["acc"])
-            try:
-                offset = _ler_arquivos_desde(transcript, est["offset"], acc)
-            except OSError:
-                return []
-            est = {"offset": offset, "acc": acc}
-        with _TRAVA_ARQUIVOS:
-            _CACHE_ARQUIVOS.pop(chave, None)
-            while len(_CACHE_ARQUIVOS) >= _CACHE_ARQUIVOS_MAX:
-                _CACHE_ARQUIVOS.pop(next(iter(_CACHE_ARQUIVOS)))
-            _CACHE_ARQUIVOS[chave] = est
-        itens = [dict(v, ferramentas=list(v["ferramentas"])) for v in est["acc"]["arquivos"].values()]
+    return formatar_arquivos(estado["arquivos"].values(), base)
+
+
+def formatar_arquivos(arquivos: Any, base: str | None = None) -> list[dict[str, Any]]:
+    """Itens do acumulador → lista para o front: relativo ao Projeto, pasta/nome, mais recente primeiro."""
+    itens = [dict(v, ferramentas=list(v["ferramentas"])) for v in arquivos]
     base_norm = _chave_arquivo(base) if base else None
     for it in itens:
         rel = _relativo(it["caminho"], base) if base else it["caminho"]

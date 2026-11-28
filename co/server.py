@@ -27,7 +27,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, anexos, area_transferencia, titulo, busca, clis, config, contexto, estado, hook, i18n, launcher, push, repo, sessions, tunel, tunel_registro, workspaces
+from . import __version__, anexos, area_transferencia, bordo, titulo, busca, clis, config, contexto, estado, hook, i18n, launcher, push, repo, sessions, tunel, tunel_registro, workspaces
 from .i18n import M
 from .pty_bridge import GerenciadorTerminais, ponte_async, sem_consultas
 from .store import (
@@ -49,6 +49,11 @@ from .store import (
 
 TOKEN_HEADER = "X-CO-Token"
 PRAZO_INDEXACAO_S = 1.5  # por chamada de /api/busca
+BORDO_LIMIAR_FRIO = 8 * 1024 * 1024  # bytes a ler sem estado guardado: acima disso o passe do Bordo vai para uma thread
+BORDO_SUBAGENTES = 50  # histórico de invocações no Bordo
+MINIATURA_MAX_BYTES = 8 * 1024 * 1024  # acima disso o Bordo mostra ícone em vez de miniatura
+TIPOS_IMAGEM = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
+                ".webp": "image/webp", ".bmp": "image/bmp"}  # só raster: .svg/.html servidos na mesma origem rodariam script
 OTIMISTA_TUNEL_S = 600.0  # Stop do túnel continuou o turno: "trabalhando" até o próximo evento (teto)
 OTIMISTA_S = 15.0  # "trabalhando" otimista sem nenhum hook depois volta ao estado anterior
 # Headers do hook HTTP (contrato C1) → campos do hook.Contexto.
@@ -385,6 +390,7 @@ def criar_app(
     app.state.abridor = repo.abrir  # trocado nos testes: nada abre de verdade
     app.state.pdfs_gerados = set()  # só estes o abrir-externo aceita como "arquivo" (anexos do terminal)
     app.state.prazo_indexacao = PRAZO_INDEXACAO_S
+    app.state.bordo_limiar_frio = BORDO_LIMIAR_FRIO  # testes: None = sempre síncrono
     app.state.inicio = agora()
     app.state.porta = porta
     # Hook HTTP: o agente manda X-CO-Token=$CO_HOOK_TOKEN; o launcher põe o token do app no ambiente da aba.
@@ -1115,11 +1121,14 @@ def criar_app(
             if u.scheme not in ("http", "https") or not u.netloc or any(c.isspace() or ord(c) < 32 for c in alvo):
                 raise HTTPException(400, M("externo.so_http"))
         elif body.tipo in ("arquivo", "pasta_do_arquivo"):
-            # Só arquivos que o próprio app gerou nesta execução: anexos do terminal.
+            # Só arquivos que o próprio app gerou nesta execução: anexos do terminal. O registro
+            # persistente de anexos (o "mostrar na pasta" do Bordo) vale só para abrir a pasta:
+            # abrir o arquivo com o app padrão continua restrito ao que foi gerado nesta execução.
             if not os.path.isabs(alvo):
                 raise HTTPException(400, M("externo.arquivo_absoluto"))
             alvo = os.path.abspath(alvo)
-            if os.path.normcase(alvo) not in app.state.pdfs_gerados:
+            registrado = body.tipo == "pasta_do_arquivo" and st().anexo_registrado(alvo)
+            if os.path.normcase(alvo) not in app.state.pdfs_gerados and not registrado:
                 raise HTTPException(403, M("externo.so_anexos"))
             if not os.path.isfile(alvo):
                 raise HTTPException(404, M("externo.arquivo_sumiu", alvo=alvo))
@@ -1748,6 +1757,111 @@ def criar_app(
              "motivo_fim": x["motivo_fim"], "ativo": x["fim"] is None}
             for x in linhas
         ]
+
+    # ---- Bordo: o painel à direita do terminal (uma chamada, um passe do transcript) --------------
+
+    def _anexo_dto(a: dict[str, Any]) -> dict[str, Any]:
+        caminho = a["caminho"]
+        try:
+            existe = os.path.isfile(caminho)
+        except (OSError, ValueError):
+            existe = False
+        imagem = os.path.splitext(caminho)[1].lower() in TIPOS_IMAGEM
+        return {
+            "id": a["id"], "nome": a.get("nome") or os.path.basename(caminho), "caminho": caminho, "tipo": a.get("tipo"),
+            "bytes": a.get("bytes"), "criado_em": a.get("criado_em"), "existe": existe, "imagem": imagem,
+            "miniatura": existe and imagem and (a.get("bytes") or 0) <= MINIATURA_MAX_BYTES,
+            "texto": anexos.texto_para_o_prompt([{"caminho": caminho}]),
+        }
+
+    @app.get("/api/terminais/{tid}/bordo")
+    def bordo_da_aba(tid: str) -> dict[str, Any]:
+        """Tudo que o Bordo mostra da aba numa resposta: agora (último prompt, última resposta, última ação),
+        tripulação (histórico de subagentes), recap local, arquivos (com o turno), anexos e contexto/custo.
+
+        Estado, subagentes ativos e 2º plano o front já tem de GET /api/terminais. Sem transcript (Codex,
+        Cursor, Gemini, Terminal simples, conversa recém-aberta) as seções do transcript vêm vazias.
+        """
+        term = app.state.terminais.obter(tid)
+        if term is None:
+            raise HTTPException(404, M("aba.nao_encontrada"))
+        shell = term.lancamento.modo == "shell"
+        if not shell:
+            _sincronizar_sessao(term)
+        perfil = _perfil_do_terminal(term)
+        sid = None if shell else term.lancamento.session_id
+        r: dict[str, Any] = {
+            "tid": tid, "session_id": sid, "modo": term.lancamento.modo, "cli": perfil.id,
+            "transcript": False, "lendo": False,
+            "agora": {"ultimo_prompt": None, "ultimo_prompt_em": None, "ultima_resposta": None, "ultima_resposta_em": None,
+                      "ultima_acao": None, "turno": None},
+            "tripulacao": [], "recap": None, "arquivos": None, "contexto": None,
+            "anexos": [_anexo_dto(a) for a in st().anexos_da_aba(tid, sid)],
+            "card": None,
+        }
+        if shell:
+            return r
+        desde = term.partida_evento_id
+        p = st().ultimo_evento_do_tipo(tid, "UserPromptSubmit", desde)
+        if p:
+            pl = p["payload"]
+            texto = pl.get("resumo") if pl.get("origem") == "task_notification" else pl.get("prompt")
+            r["agora"].update(ultimo_prompt=texto or None, ultimo_prompt_em=p["ts"])
+        fim = st().ultimo_evento_do_tipo(tid, "Stop", desde)
+        if fim and fim["payload"].get("last_assistant_message"):
+            r["agora"].update(ultima_resposta=fim["payload"]["last_assistant_message"], ultima_resposta_em=fim["ts"])
+        if perfil.caps.hooks == "completo":
+            hub = st().hub(term.hub_id) if term.hub_id else None
+            mapa = _mapa_pastas(hub)
+            r["tripulacao"] = [
+                {**_subagente_dto(x, mapa), "id": x["id"], "fim": x["fim"], "motivo_fim": x["motivo_fim"], "ativo": x["fim"] is None}
+                for x in st().subagentes_do_terminal(tid, limite=BORDO_SUBAGENTES)
+            ]
+        s = st().sessao(sid) if sid else None
+        caminho, fonte = None, None
+        if s is not None and perfil.caps.ler_conversa:
+            try:  # a mesma resolução do /arquivos (registrado, esperado na pasta do Projeto, espelho)
+                _, caminho, fonte = _localizar_conversa(sid, None)
+            except HTTPException:
+                caminho = None
+        if caminho is None:
+            return r
+        r["transcript"] = True
+        acc = bordo.ler(caminho, app.state.bordo_limiar_frio)
+        if acc is None:  # passe frio numa thread (ou arquivo que sumiu no meio): o painel diz "Lendo a conversa…"
+            r["lendo"] = True
+            return r
+        dono = st().hub(s["hub_id"]) if s.get("hub_id") else None
+        base = _pasta_da_sessao(dono, sid) if dono else None
+        itens = sessions.formatar_arquivos(acc["arquivos"].values(), base)
+        r["agora"].update(ultima_acao=acc.get("ultima_acao"), turno=acc.get("turno"))
+        r["recap"] = bordo.recap(acc)
+        r["arquivos"] = {"turno": acc.get("turno"), "base": base, "itens": itens}
+        inicio = st().ultimo_evento_do_tipo(tid, "SessionStart")
+        modelo_sessao = (inicio or {}).get("payload", {}).get("model")
+        r["contexto"] = bordo.contexto(acc, modelo_sessao if isinstance(modelo_sessao, str) else None)
+        meta = sessions.ler_metadados(caminho)
+        # o cartão da aba lê daqui enquanto o Bordo está aberto (uma requisição por ciclo, não duas)
+        r["card"] = {"session_id": sid, "fonte": fonte, "base": base, "arquivos": itens,
+                     "contexto": sessions.contexto(meta), "inicio": meta.get("inicio")}
+        return r
+
+    @app.get("/api/anexos/{anexo_id}/arquivo")
+    def arquivo_do_anexo(anexo_id: int) -> FileResponse:
+        """A miniatura do Bordo: o próprio arquivo, só para ids do registro e só imagem raster."""
+        a = st().anexo(anexo_id)
+        if a is None:
+            raise HTTPException(404, M("anexo.nao_registrado"))
+        caminho = a["caminho"]
+        tipo = TIPOS_IMAGEM.get(os.path.splitext(caminho)[1].lower())
+        if tipo is None:
+            raise HTTPException(415, M("anexo.nao_e_imagem"))
+        if not os.path.isfile(caminho):
+            raise HTTPException(404, M("anexo.sumiu"))
+        return FileResponse(caminho, media_type=tipo, headers={
+            "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
+            "Content-Security-Policy": "default-src 'none'",
+        })
 
     def _otimista_valido(term) -> float | None:
         """Quando o front marcou "trabalhando" (POST /estado), se ainda vale.
@@ -2428,10 +2542,21 @@ def criar_app(
         hub = st().hub(term.hub_id) if term.hub_id else None
         return hub["nome"] if hub else None
 
-    def _resposta_anexos(r: dict[str, Any], idioma: str) -> dict[str, Any]:
+    def _resposta_anexos(tid: str, r: dict[str, Any], idioma: str) -> dict[str, Any]:
         for a in r["arquivos"]:
             if a["tipo"] in ("arquivo", "imagem"):
                 app.state.pdfs_gerados.add(os.path.normcase(a["caminho"]))  # "Mostrar na pasta"
+        term = app.state.terminais.obter(tid)
+        if term is not None and r["arquivos"]:
+            # registro por aba e por conversa: o Bordo lista, mostra a miniatura e cola de novo
+            shell = term.lancamento.modo == "shell"
+            if not shell:
+                _sincronizar_sessao(term)
+            try:
+                st().registrar_anexos(tid, None if shell else term.lancamento.session_id, term.hub_id,
+                                      [a for a in r["arquivos"] if a.get("tipo") != "pasta"])
+            except Exception:  # noqa: BLE001 — o registro é acessório: o anexo já foi colado
+                pass
         avisos = [i18n.traduzir(a, idioma) for a in r.get("avisos") or []]  # co/anexos.py escreve em pt-BR
         return {**r, "avisos": avisos, "ok": bool(r["arquivos"]), "texto": anexos.texto_para_o_prompt(r["arquivos"])}
 
@@ -2440,7 +2565,7 @@ def criar_app(
         """Ctrl+V com arquivos copiados no Explorer (cópias) ou com imagem (PNG) → caminhos para o prompt."""
         hub_nome = _hub_do_terminal(tid)
         try:
-            return _resposta_anexos(anexos.da_area_de_transferencia(hub_nome), _idioma(request))
+            return _resposta_anexos(tid, anexos.da_area_de_transferencia(hub_nome), _idioma(request))
         except OSError as exc:
             raise HTTPException(500, M("anexo.falha_salvar", erro=i18n.de_excecao(exc))) from exc
 
@@ -2455,7 +2580,7 @@ def criar_app(
             r = await asyncio.to_thread(anexos.salvar_bytes, nome, dados, hub_nome)
         except (OSError, ValueError) as exc:
             raise HTTPException(500, M("anexo.falha_salvar_nome", nome=nome, erro=i18n.de_excecao(exc))) from exc
-        return _resposta_anexos(r, _idioma(request))
+        return _resposta_anexos(tid, r, _idioma(request))
 
     @app.delete("/api/terminais/{tid}")
     def fechar_terminal(tid: str) -> dict[str, bool]:

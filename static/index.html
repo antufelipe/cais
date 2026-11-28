@@ -24,11 +24,11 @@
     })();
   </script>
   <link rel="stylesheet" href="/static/vendor/xterm.css">
-  <link rel="stylesheet" href="/static/app.css?v=4.2-splash">
-  <link rel="stylesheet" href="/static/splash.css?v=4.2-splash">
+  <link rel="stylesheet" href="/static/app.css?v=4.3.1-bordo">
+  <link rel="stylesheet" href="/static/splash.css?v=4.3.1-bordo">
 </head>
 <body>
-<script src="/static/splash.js?v=4.2-splash"></script>
+<script src="/static/splash.js?v=4.3.1-bordo"></script>
   <!-- ícones (sprite inline; 24x24, traço definido no CSS: 1,5 em 14–16px) -->
   <svg class="sprite" aria-hidden="true" focusable="false">
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
@@ -396,54 +396,74 @@
       </aside>
     </section>
 
-    <!-- gaveta: arquivos que o agente da aba editou ou criou (Ctrl+Shift+E) -->
-    <aside class="gaveta" id="gaveta-arquivos" aria-labelledby="ga-titulo" hidden>
-      <header class="ga-cab">
-        <div class="ga-id">
-          <h2 id="ga-titulo" data-i18n="arquivosTocados">Arquivos tocados</h2>
-          <p class="ga-sub" id="ga-sub"></p>
-        </div>
-        <button class="btn-icone btn-icone-sm" type="button" id="ga-fechar" aria-label="Fechar painel de arquivos (Ctrl+Shift+E)" data-i18n-aria-label="fecharPainelArquivosCtrlShift" title="Fechar (Ctrl+Shift+E)" data-i18n-title="fecharCtrlShift">
-          <svg class="ic"><use href="#i-x"/></svg>
-        </button>
-      </header>
-      <div class="ga-corpo" id="ga-corpo"></div>
-    </aside>
-
-    <!-- gaveta: Túnel — a conversa de um canal entre abas (Ctrl+Shift+U) -->
-    <aside class="gaveta gaveta-tunel" id="gaveta-tunel" aria-labelledby="tu-titulo" hidden>
-      <header class="ga-cab tu-cab">
-        <span class="tu-marca" id="tu-marca" aria-hidden="true"></span>
-        <div class="ga-id">
-          <h2 id="tu-titulo" data-i18n="tunel">Túnel</h2>
-          <p class="ga-sub" id="tu-sub"></p>
-        </div>
-        <button class="btn-icone btn-icone-sm" type="button" id="tu-pausar" aria-pressed="false"></button>
-        <button class="btn-icone btn-icone-sm" type="button" id="tu-mais" aria-label="Mais ações do canal" data-i18n-aria-label="tunelMaisAcoesCanal" title="Mais ações do canal" data-i18n-title="tunelMaisAcoesCanal">
-          <svg class="ic"><use href="#i-more"/></svg>
-        </button>
-        <button class="btn-icone btn-icone-sm" type="button" id="tu-fechar" aria-label="Fechar o Túnel (Ctrl+Shift+U)" data-i18n-aria-label="tunelFecharGaveta" title="Fechar (Ctrl+Shift+U)" data-i18n-title="tunelFecharGavetaCurto">
-          <svg class="ic"><use href="#i-x"/></svg>
-        </button>
-      </header>
-      <div class="tu-canais" id="tu-canais" role="tablist" aria-label="Canais do túnel" data-i18n-aria-label="tunelCanais" hidden></div>
-      <p class="tu-pausado" id="tu-pausado" hidden><svg class="ic" aria-hidden="true"><use href="#i-pause"/></svg> <span data-i18n="tunelPausadoAviso">Túnel pausado: os agentes deste canal não conseguem mandar mensagens. As suas ainda vão.</span></p>
-      <ol class="tu-thread" id="tu-thread" aria-live="polite" aria-label="Mensagens do canal" data-i18n-aria-label="tunelMensagensCanal"></ol>
-      <form class="tu-escrever" id="tu-form" novalidate>
-        <label class="tu-para">
-          <span data-i18n="tunelPara">Para</span>
-          <select id="tu-para" name="para"></select>
-        </label>
-        <textarea id="tu-texto" name="texto" rows="3" placeholder="Escreva para um agente ou para todos do canal" data-i18n-placeholder="tunelEscrevaPlaceholder" aria-label="Mensagem" data-i18n-aria-label="tunelMensagem"></textarea>
-        <p class="tu-erro" id="tu-erro" role="alert" hidden></p>
-        <div class="tu-rodape">
-          <span class="tu-dica"><kbd>Enter</kbd> <span data-i18n="tunelEnviaDica">envia ·</span> <kbd>Shift Enter</kbd> <span data-i18n="tunelQuebraLinha">quebra a linha</span></span>
-          <button class="btn btn-sm primario escrita" type="submit" id="tu-enviar"><svg class="ic"><use href="#i-send"/></svg> <span data-i18n="tunelEnviar">Enviar</span></button>
-        </div>
-      </form>
-    </aside>
+    <!-- Bordo: o painel à direita do terminal (Ctrl+Shift+E), da aba ativa ou do painel em foco da grade.
+         A vista Túnel (Ctrl+Shift+U) mora no mesmo contêiner: trocar de vista não muda a largura do terminal. -->
+    <div class="bordo" id="bordo" hidden>
+      <div class="bordo-alca" id="bordo-alca" role="separator" aria-orientation="vertical" tabindex="0"
+           aria-label="Largura do Bordo (setas)" data-i18n-aria-label="bordoLarguraAria" aria-valuemin="280" aria-valuemax="440"></div>
+      <aside class="bordo-vista" id="bordo-vista" aria-labelledby="bo-titulo">
+        <header class="bo-cab">
+          <span class="bo-cel" id="bo-cel"></span>
+          <span class="bo-ag" id="bo-ag" aria-hidden="true"></span>
+          <h2 class="bo-titulo" id="bo-titulo"><span class="bo-nome" data-i18n="bordo">Bordo</span><span class="bo-de" id="bo-de"></span></h2>
+          <span class="bo-desat" id="bo-desat" hidden data-i18n="bordoDesatualizado">desatualizado</span>
+          <span class="bo-perf" aria-hidden="true"></span>
+          <button class="btn-icone btn-icone-sm" type="button" id="bo-fechar" aria-label="Fechar o Bordo (Ctrl+Shift+E)" data-i18n-aria-label="bordoFecharAria" title="Fechar (Ctrl+Shift+E)" data-i18n-title="fecharCtrlShift">
+            <svg class="ic"><use href="#i-x"/></svg>
+          </button>
+        </header>
+        <div class="bo-corpo" id="bo-corpo"></div>
+      </aside>
+      <!-- vista Túnel: a conversa de um canal entre abas (Ctrl+Shift+U) -->
+      <aside class="gaveta gaveta-tunel" id="gaveta-tunel" aria-labelledby="tu-titulo" hidden>
+        <header class="ga-cab tu-cab">
+          <button class="btn-icone btn-icone-sm" type="button" id="tu-voltar" aria-label="Voltar ao Bordo (Ctrl+Shift+E)" data-i18n-aria-label="bordoVoltarAria" title="Voltar ao Bordo (Ctrl+Shift+E)" data-i18n-title="bordoVoltarAria">
+            <svg class="ic ic-voltar"><use href="#i-arrow-right"/></svg>
+          </button>
+          <span class="tu-marca" id="tu-marca" aria-hidden="true"></span>
+          <div class="ga-id">
+            <h2 id="tu-titulo" data-i18n="tunel">Túnel</h2>
+            <p class="ga-sub" id="tu-sub"></p>
+          </div>
+          <button class="btn-icone btn-icone-sm" type="button" id="tu-pausar" aria-pressed="false"></button>
+          <button class="btn-icone btn-icone-sm" type="button" id="tu-mais" aria-label="Mais ações do canal" data-i18n-aria-label="tunelMaisAcoesCanal" title="Mais ações do canal" data-i18n-title="tunelMaisAcoesCanal">
+            <svg class="ic"><use href="#i-more"/></svg>
+          </button>
+          <button class="btn-icone btn-icone-sm" type="button" id="tu-fechar" aria-label="Fechar o Túnel (Ctrl+Shift+U)" data-i18n-aria-label="tunelFecharGaveta" title="Fechar (Ctrl+Shift+U)" data-i18n-title="tunelFecharGavetaCurto">
+            <svg class="ic"><use href="#i-x"/></svg>
+          </button>
+        </header>
+        <div class="tu-canais" id="tu-canais" role="tablist" aria-label="Canais do túnel" data-i18n-aria-label="tunelCanais" hidden></div>
+        <p class="tu-pausado" id="tu-pausado" hidden><svg class="ic" aria-hidden="true"><use href="#i-pause"/></svg> <span data-i18n="tunelPausadoAviso">Túnel pausado: os agentes deste canal não conseguem mandar mensagens. As suas ainda vão.</span></p>
+        <ol class="tu-thread" id="tu-thread" aria-live="polite" aria-label="Mensagens do canal" data-i18n-aria-label="tunelMensagensCanal"></ol>
+        <form class="tu-escrever" id="tu-form" novalidate>
+          <label class="tu-para">
+            <span data-i18n="tunelPara">Para</span>
+            <select id="tu-para" name="para"></select>
+          </label>
+          <textarea id="tu-texto" name="texto" rows="3" placeholder="Escreva para um agente ou para todos do canal" data-i18n-placeholder="tunelEscrevaPlaceholder" aria-label="Mensagem" data-i18n-aria-label="tunelMensagem"></textarea>
+          <p class="tu-erro" id="tu-erro" role="alert" hidden></p>
+          <div class="tu-rodape">
+            <span class="tu-dica"><kbd>Enter</kbd> <span data-i18n="tunelEnviaDica">envia ·</span> <kbd>Shift Enter</kbd> <span data-i18n="tunelQuebraLinha">quebra a linha</span></span>
+            <button class="btn btn-sm primario escrita" type="submit" id="tu-enviar"><svg class="ic"><use href="#i-send"/></svg> <span data-i18n="tunelEnviar">Enviar</span></button>
+          </div>
+        </form>
+      </aside>
+    </div>
     </div>
   </main>
+
+  <!-- Bordo: anexo em tamanho maior -->
+  <dialog id="dlg-anexo" class="dlg-anexo" aria-labelledby="dlg-anexo-nome">
+    <header class="dlg-anexo-cab">
+      <h2 id="dlg-anexo-nome" class="mono"></h2>
+      <button class="btn-icone btn-icone-sm" type="button" id="dlg-anexo-fechar" aria-label="Fechar (Esc)" data-i18n-aria-label="fecharEsc" title="Fechar (Esc)" data-i18n-title="fecharEsc">
+        <svg class="ic"><use href="#i-x"/></svg>
+      </button>
+    </header>
+    <div class="dlg-anexo-img"><img id="dlg-anexo-img" alt=""></div>
+    <footer class="dlg-anexo-pe" id="dlg-anexo-acoes"></footer>
+  </dialog>
 
   <!-- diálogo: Projeto (hub no código) -->
   <dialog id="dlg-hub" aria-labelledby="dlg-hub-titulo">
@@ -733,7 +753,7 @@
         <dt><kbd>Ctrl Shift \</kbd></dt><dd data-i18n="grade22CriaGrupo">Grupo em grade 2×2 (de novo: desagrupa)</dd>
         <dt><kbd>Ctrl 1</kbd> … <kbd>Ctrl 6</kbd></dt><dd data-i18n="focaPainelNGrade">Foca o painel N da grade</dd>
         <dt><kbd>Ctrl Shift D</kbd></dt><dd data-i18n="destacaGrupoJanela">Destaca o grupo (ou a aba) em nova janela; na janela destacada, traz de volta</dd>
-        <dt><kbd>Ctrl Shift E</kbd></dt><dd data-i18n="mostraOuEscondeArquivosAgente">Mostra ou esconde os arquivos que o agente tocou</dd>
+        <dt><kbd>Ctrl Shift E</kbd></dt><dd data-i18n="mostraOuEscondeArquivosAgente">Mostra ou esconde o Bordo (o painel à direita da aba)</dd>
         <dt><kbd>Ctrl Shift U</kbd></dt><dd data-i18n="tunelAtalhoGaveta">Mostra ou esconde o Túnel: a conversa entre as abas do canal</dd>
       </dl>
       <h3 class="atalhos-secao" data-i18n="terminal">Terminal</h3>
@@ -801,8 +821,8 @@
   <script src="/static/vendor/xterm.js"></script>
   <script src="/static/vendor/addon-fit.js"></script>
   <script src="/static/vendor/addon-webgl.js"></script>
-  <script src="/static/i18n/index.js?v=4.2-splash"></script>
-  <script src="/static/i18n/pt-BR.js?v=4.2-splash"></script>
-  <script src="/static/app.js?v=4.2-splash"></script>
+  <script src="/static/i18n/index.js?v=4.3.1-bordo"></script>
+  <script src="/static/i18n/pt-BR.js?v=4.3.1-bordo"></script>
+  <script src="/static/app.js?v=4.3.1-bordo"></script>
 </body>
 </html>

@@ -139,6 +139,20 @@ Abas de agente básico mostram o selo **estado básico**: ficam "aberto" até o 
 
 O título da janela mostra `(N)` com as abas que precisam de você, e a lateral destaca o Projeto correspondente. Se o app fechar ou cair com conversas do Claude Code abertas, na próxima partida ele oferece **Reabrir**.
 
+### Bordo (o painel à direita)
+
+**Ctrl+Shift+E** (ou o botão de arquivos no cartão da aba) abre o **Bordo**: um painel que segue a aba ativa (ou o painel em foco da grade) e responde, sem abrir o leitor nem rolar o terminal, ao que importa naquela conversa:
+
+- **Agora**: o estado, há quanto tempo, o pedido inteiro quando a aba aguarda você ("Ir para o terminal"), a última ação registrada enquanto ela trabalha, o começo da última resposta e o seu último prompt.
+- **Tripulação**: subagentes rodando, comandos em segundo plano e o histórico de invocações.
+- **Recap**: os últimos turnos ("prompt → resposta · arquivos · comandos") e, quando o Claude Code gravou, o recap dele e o resumo da compactação. É montado só com o que está no arquivo da conversa; nenhum modelo é chamado.
+- **Arquivos**: o que o agente editou ou criou, **neste turno** ou **na conversa**; clique abre no VS Code. Arquivos alterados por comandos (Bash) não aparecem.
+- **Anexos**: as imagens e arquivos que você mandou para esta conversa (Ctrl+V, arrastar), com miniatura; **colar de novo** põe o caminho no prompt sem enviar. Só aparecem anexos feitos a partir desta versão.
+- **Contexto e custo**: quanto da janela de contexto a última resposta usou (estimado pelo modelo, por isso o "~"), custo estimado, modelo e compactações.
+- **Túnel**: os canais da aba; clique abre a vista Túnel (Ctrl+Shift+U), no mesmo lugar.
+
+Fechado por padrão; a largura se ajusta arrastando a borda esquerda. Em janela estreita ele abre por cima do terminal, sem apertá-lo. Codex, Cursor, Gemini e o Terminal mostram só o que dá (estado, anexos, túnel).
+
 ## 10. Atalhos
 
 | Atalho | Ação |
@@ -150,6 +164,8 @@ O título da janela mostra `(N)` com as abas que precisam de você, e a lateral 
 | Ctrl+Shift+T / W / K | o mesmo que Ctrl+T/W/K, também de dentro do terminal |
 | Alt+Shift+← / → | mover a aba |
 | Ctrl+Shift+F | busca em todas as conversas |
+| Ctrl+Shift+E | mostra/oculta o **Bordo** (o painel à direita da aba) |
+| Ctrl+Shift+U | abre o Bordo na vista **Túnel** |
 | F2 | renomear a conversa ou o Tópico em foco |
 | Ctrl+Z / Ctrl+Shift+Z | desfazer / refazer |
 | Shift+F10 | menu de contexto da linha em foco |

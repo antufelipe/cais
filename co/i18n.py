@@ -173,6 +173,9 @@ PT_BR: dict[str, str] = {
     "anexo.aviso_nao_encontrado": "{nome}: não encontrado",
     "anexo.aviso_grande_original": "{nome}: maior que {mb} MB — vai o caminho original",
     "anexo.aviso_vazio": "A área de transferência não tem arquivos nem imagem.",
+    "anexo.nao_registrado": "Anexo não encontrado no registro.",
+    "anexo.nao_e_imagem": "Este anexo não é uma imagem.",
+    "anexo.sumiu": "O arquivo do anexo não existe mais.",
     # ---- Continuar em nova sessão (co/contexto.py)
     "ctx.titulo": "# Contexto do Tópico: {nome}",
     "ctx.gerado": "Projeto **{projeto}** · gerado em {quando} pelo {produto}.",
@@ -373,6 +376,9 @@ EN: dict[str, str] = {
     "anexo.aviso_nao_encontrado": "{nome}: not found",
     "anexo.aviso_grande_original": "{nome}: larger than {mb} MB — using the original path",
     "anexo.aviso_vazio": "The clipboard has no files or image.",
+    "anexo.nao_registrado": "Attachment not found in the registry.",
+    "anexo.nao_e_imagem": "This attachment is not an image.",
+    "anexo.sumiu": "The attachment file no longer exists.",
     "ctx.titulo": "# Topic context: {nome}",
     "ctx.gerado": "Project **{projeto}** · generated {quando} by {produto}.",
     "ctx.intro": (

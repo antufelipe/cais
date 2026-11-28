@@ -169,6 +169,17 @@ CREATE TABLE IF NOT EXISTS tunel_entregas (
     lida_em     TEXT,
     PRIMARY KEY (mensagem_id, tid)
 );
+CREATE TABLE IF NOT EXISTS anexos (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    tid        TEXT,
+    session_id TEXT,
+    hub_id     INTEGER,
+    caminho    TEXT NOT NULL,
+    nome       TEXT,
+    tipo       TEXT,
+    bytes      INTEGER,
+    criado_em  TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS ix_sessoes_hub ON sessoes(hub_id);
 CREATE INDEX IF NOT EXISTS ix_terminais_sessao ON terminais_abertos(session_id);
 CREATE INDEX IF NOT EXISTS ix_checkpoints_sessao ON checkpoints(session_id);
@@ -236,6 +247,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_tunel_canal_do_grupo ON tunel_canais(grupo_
 CREATE INDEX IF NOT EXISTS ix_tunel_membros_tid ON tunel_membros(tid);
 CREATE INDEX IF NOT EXISTS ix_tunel_mensagens_canal ON tunel_mensagens(canal_id, id);
 CREATE INDEX IF NOT EXISTS ix_tunel_entregas_tid ON tunel_entregas(tid, lida_em, entregue_em);
+CREATE INDEX IF NOT EXISTS ix_anexos_tid ON anexos(tid, id);
+CREATE INDEX IF NOT EXISTS ix_anexos_sessao ON anexos(session_id, id);
 """
 
 # Layouts da grade de um grupo de abas: 1 painel, 2 lado a lado, 2x2, 3 colunas, 2x3.
@@ -1102,6 +1115,56 @@ class Store:
         claude na mesma aba e o ciclo anterior deixa de contar).
         """
         return self._eventos("tid", tid, limite, desde_id)
+
+    def ultimo_evento_do_tipo(self, tid: str, tipo: str, desde_id: int = 0) -> dict[str, Any] | None:
+        """O evento mais recente da aba com este tipo (UserPromptSubmit, Stop…), com o payload lido."""
+        e = self._one(
+            "SELECT id, session_id, tipo, ts, payload_json FROM eventos WHERE tid = ? AND tipo = ? AND id > ? "
+            "ORDER BY id DESC LIMIT 1",
+            (tid, tipo, desde_id),
+        )
+        if e is not None:
+            try:
+                e["payload"] = json.loads(e.pop("payload_json") or "{}") or {}
+            except ValueError:
+                e["payload"] = {}
+        return e
+
+    # ---- anexos (registro por aba: o Bordo lista, mostra a miniatura e cola de novo) ----------
+
+    def registrar_anexos(self, tid: str | None, session_id: str | None, hub_id: int | None,
+                         itens: list[dict[str, Any]]) -> list[int]:
+        ids = []
+        for a in itens:
+            if not a.get("caminho"):
+                continue
+            cur = self.conn.execute(
+                "INSERT INTO anexos (tid, session_id, hub_id, caminho, nome, tipo, bytes, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (tid, session_id, hub_id, str(a["caminho"]), a.get("nome"), a.get("tipo"), a.get("tamanho"), agora()),
+            )
+            ids.append(int(cur.lastrowid))
+        self.conn.commit()
+        return ids
+
+    def anexos_da_aba(self, tid: str | None, session_id: str | None, limite: int = 60) -> list[dict[str, Any]]:
+        """Anexos desta aba ou desta conversa (o tid morre com o processo; a conversa reaberta continua), mais recentes primeiro."""
+        if not tid and not session_id:
+            return []
+        return self._all(
+            "SELECT * FROM anexos WHERE (tid = ? AND ? IS NOT NULL) OR (session_id = ? AND ? IS NOT NULL) ORDER BY id DESC LIMIT ?",
+            (tid, tid, session_id, session_id, limite),
+        )
+
+    def anexo(self, anexo_id: int) -> dict[str, Any] | None:
+        return self._one("SELECT * FROM anexos WHERE id = ?", (anexo_id,))
+
+    def anexo_registrado(self, caminho: str) -> bool:
+        """O caminho é de um anexo do registro? (abrir-externo aceita "Mostrar na pasta" de qualquer execução)."""
+        alvo = os.path.normcase(os.path.abspath(caminho))
+        for (c,) in self.conn.execute("SELECT caminho FROM anexos WHERE caminho = ? COLLATE NOCASE", (caminho,)):
+            if os.path.normcase(os.path.abspath(c)) == alvo:
+                return True
+        return False
 
     def ultimo_evento_id(self, tid: str) -> int:
         """Id do evento mais recente da aba (0 se nenhum): marca de "algo chegou depois"."""

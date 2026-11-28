@@ -1446,7 +1446,7 @@ mark.lt-marca.atual { background: var(--acento); color: var(--sobre-acento); box
 
 /* =========================================================================
    Cais — painel de portões e cartão de embarque
-   Partidas (lateral), cartão da aba, grade de agentes, arquivos tocados, paleta.
+   Partidas (lateral), cartão da aba, grade de agentes, Bordo, paleta.
    Âmbar (--alerta) só para "mudou / precisa de você"; o resto é tinta neutra e marcas pequenas.
    ========================================================================= */
 ::selection { background: var(--selecao); color: var(--texto); }
@@ -1636,7 +1636,7 @@ body.arrastando-aba-grade .terminal-host.ativo, body.arrastando-aba-grade .grade
 .grade-vazio.foco, .grade-vazio:focus-visible { outline: 1px solid var(--foco); outline-offset: -1px; }
 .grade-vazio.alvo-aba, .terminal-host.alvo-aba { outline: var(--regua-forte) dashed var(--acento) !important; outline-offset: -4px; }
 
-/* ---- arquivos tocados (gaveta direita) ---- */
+/* ---- linhas de arquivo (seção Arquivos do Bordo) e gaveta do Túnel ---- */
 .gaveta { flex: none; width: 300px; display: flex; flex-direction: column; min-height: 0; background: var(--sup-1); border-left: 1px solid var(--borda); }
 .ga-cab { display: flex; align-items: flex-start; gap: 8px; padding: 10px 8px 10px 14px; border-bottom: 1px solid var(--borda); }
 .ga-id { flex: 1; min-width: 0; }
@@ -1662,6 +1662,157 @@ body.arrastando-aba-grade .terminal-host.ativo, body.arrastando-aba-grade .grade
 .ga-novo { flex: none; padding: 2px 4px; border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent); border-radius: var(--raio-xs); color: var(--ok); font-size: var(--fs-xs); line-height: 1; }
 .ga-meta { flex: none; display: inline-flex; gap: 8px; font: var(--fs-xs)/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--texto-3); }
 .ga-n { min-width: 3ch; text-align: right; }
+
+/* ---- Bordo: o painel à direita do terminal (Ctrl+Shift+E) ----
+   Uma largura só para as duas vistas (Bordo e Túnel): trocar de vista não redimensiona o terminal.
+   Panel (sup-1) com filete à esquerda e sem sombra em repouso; sobreposição (área < 1100 px) ganha a sombra de modal. */
+.area { position: relative; }
+.bordo { --bordo-w: 320px; position: relative; flex: none; display: flex; width: var(--bordo-w); min-height: 0; background: var(--sup-1); border-left: 1px solid var(--borda); }
+.bordo[hidden] { display: none; }
+.bordo.sobreposto { position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; box-shadow: var(--sombra-3); }
+.bordo > .gaveta, .bordo > .bordo-vista { flex: 1; width: auto; min-width: 0; border-left: 0; }
+.bordo > [hidden] { display: none; }
+.bordo-alca { position: absolute; top: 0; bottom: 0; left: -3px; width: 6px; z-index: 2; cursor: col-resize; touch-action: none; }
+.bordo-alca:hover, .bordo-alca:focus-visible { background: color-mix(in srgb, var(--foco) 35%, transparent); outline: none; }
+.bordo-vista { display: flex; flex-direction: column; min-height: 0; }
+.tu-cab .ic-voltar { transform: scaleX(-1); }
+
+/* cabeçalho = canhoto do cartão: 40 px, célula de status (apagada), glifo, título; picote antes das ações */
+.bo-cab { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--borda); }
+.bo-cel { flex: none; display: inline-flex; }
+.bo-cel .cod-cel { width: auto; min-width: 64px; }
+.bo-cel .cod-cel[data-k="aguarda"] { color: var(--texto-2); --marca: var(--texto-2); } /* One Lamp: o âmbar do Bordo fica no Agora */
+.bo-ag { flex: none; display: inline-flex; color: var(--texto-3); }
+.bo-ag .ic { width: 15px; height: 15px; }
+.bo-titulo { flex: 1; min-width: 0; margin: 0; font-size: var(--fs-md); font-weight: 600; letter-spacing: 0; color: var(--texto); }
+.bo-nome { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.bo-de { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bo-desat { flex: none; font: var(--fs-xs)/1 var(--mono); color: var(--texto-3); }
+.bo-desat[hidden] { display: none; }
+.bo-perf { flex: none; align-self: stretch; width: 0; margin: 8px 2px; border-left: 1px dashed var(--borda-forte); }
+.bo-corpo { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; font-size: var(--fs-md); }
+.bo-nota { margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--borda); color: var(--texto-2); font-size: var(--fs-sm); line-height: 1.5; }
+.bo-nota[hidden], .bo-dica[hidden] { display: none; }
+.bo-dica { margin: 12px 14px 0; color: var(--texto-3); font-size: var(--fs-sm); line-height: 1.5; }
+
+/* seções: título em Label (600, 12 px, frase normal), contador mono à direita; recolhe com clique ou Enter */
+.bo-sec { border-bottom: 1px solid var(--borda); }
+.bo-sec[hidden] { display: none; }
+.bo-sec-cab { display: flex; align-items: center; gap: 6px; min-height: 32px; margin: 0; padding: 0 12px 0 4px; font: 600 var(--fs-sm)/1.2 var(--fonte); color: var(--texto); }
+.bo-sec-h { flex: 1; display: flex; min-width: 0; margin: 0; font: inherit; }
+.bo-sec-btn { flex: 1; display: flex; align-items: center; gap: 6px; min-width: 0; height: 28px; padding: 0 6px; background: none; border: 0; border-radius: var(--raio-xs); color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.bo-sec-btn:hover { background: var(--sup-3); }
+.bo-sec-btn:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+.bo-sec-seta { flex: none; width: 12px; height: 12px; color: var(--texto-3); transform: rotate(90deg); }
+.bo-sec-btn[aria-expanded="false"] .bo-sec-seta { transform: none; }
+.bo-sec-titulo { flex: none; }
+.bo-sec-sub { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 400; color: var(--texto-3); }
+.bo-sec-n { flex: none; font: var(--fs-xs)/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--texto-3); }
+.bo-sec-extra:empty { display: none; }
+.bo-sec-corpo { padding: 0 12px 10px 14px; }
+.bo-sec-corpo[hidden] { display: none; }
+.bo-vazio { margin: 2px 0; color: var(--texto-3); font-size: var(--fs-sm); line-height: 1.5; }
+.bo-rot { color: var(--texto-3); font-size: var(--fs-sm); }
+.bo-mono { font: var(--fs-sm)/1.4 var(--mono); }
+.bo-tempo, .bo-hora { flex: none; font: var(--fs-xs)/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--texto-3); }
+.bo-linha { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 6px 0 0; }
+.bo-linha .bo-mono { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto); }
+.bo-lista { list-style: none; margin: 0; padding: 0; }
+
+/* Agora */
+.bo-estado { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+.bo-estado-rot { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-2); font-size: var(--fs-sm); }
+.bo-pedido { margin-top: 6px; padding: 8px 10px; border-radius: var(--raio-xs); background: var(--alerta-suave); }
+.bo-pedido-txt { margin: 0 0 8px; color: var(--texto); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bo-pedido-acoes { display: flex; flex-wrap: wrap; gap: 6px; }
+.bo-resposta { margin: 6px 0 0; color: var(--texto-2); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; }
+.bo-voce { margin: 8px 0 0; color: var(--texto-2); font-size: var(--fs-sm); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+
+/* Tripulação */
+.bo-trip { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr) auto; align-items: center; gap: 8px; min-height: 28px; }
+.bo-trip .sub-chip { max-width: 100%; }
+.bo-trip-desc { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-3); font-size: var(--fs-sm); }
+.bo-plano-ic { color: var(--texto-2); font: var(--fs-sm)/1 var(--mono); }
+.bo-hist { margin-top: 4px; }
+.bo-hist > summary { cursor: pointer; min-height: 28px; display: flex; align-items: center; color: var(--texto-3); font-size: var(--fs-sm); }
+.bo-hist > summary:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+.bo-hist .bo-trip:not(.ativo) .sub-chip { opacity: .85; }
+
+/* Recap: camada 1 (o que o Claude Code escreveu) acima do fio da conversa */
+.bo-camada { margin: 2px 0 8px; padding: 8px 10px; border: 1px solid var(--borda); border-radius: var(--raio-xs); background: var(--bg); }
+.bo-origem { margin: 0 0 4px; font: 600 var(--fs-rotulo)/1.3 var(--fonte); letter-spacing: .06em; text-transform: uppercase; color: var(--texto-3); }
+summary.bo-origem { margin: 0; cursor: pointer; }
+.bo-compact[open] summary.bo-origem { margin-bottom: 6px; }
+.bo-camada-txt { margin: 0; color: var(--texto-2); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 240px; overflow: auto; }
+.bo-fio { list-style: none; margin: 0; padding: 0; }
+.bo-fio-l { display: grid; grid-template-columns: 3ch minmax(0, 1fr); column-gap: 8px; padding: 5px 0; }
+.bo-fio-l + .bo-fio-l { border-top: 1px dashed var(--borda); }
+.bo-fio-n { font: var(--fs-xs)/1.5 var(--mono); font-variant-numeric: tabular-nums; color: var(--texto-3); text-align: right; }
+.bo-fio-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-2); font-size: var(--fs-sm); line-height: 1.5; }
+.bo-fio-p { color: var(--texto); }
+.bo-fio-seta { color: var(--texto-3); }
+.bo-fio-meta { grid-column: 2; font: var(--fs-xs)/1.4 var(--mono); color: var(--texto-3); }
+.bo-ver-todos { margin-top: 6px; }
+
+/* Arquivos: as linhas da antiga gaveta (.ga-*), com o filtro "neste turno / na conversa" */
+.bo-sec[data-sec="arquivos"] .bo-sec-corpo { padding-left: 0; padding-right: 0; }
+.bo-sec[data-sec="arquivos"] .ga-pasta { padding-top: 6px; }
+.bo-sec[data-sec="arquivos"] .bo-vazio, .bo-rodape { padding: 0 12px 0 14px; }
+.bo-rodape { margin: 8px 0 0; color: var(--texto-3); font-size: var(--fs-xs); line-height: 1.45; }
+.bo-filtro { display: inline-flex; border: 1px solid var(--borda-forte); border-radius: var(--raio-xs); overflow: hidden; }
+.bo-filtro button { height: 22px; padding: 0 7px; background: none; border: 0; color: var(--texto-3); font: 400 var(--fs-xs)/1 var(--fonte); cursor: pointer; }
+.bo-filtro button + button { border-left: 1px solid var(--borda-forte); }
+.bo-filtro button[aria-pressed="true"] { background: var(--sup-4); color: var(--texto); font-weight: 600; }
+.bo-filtro button:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+
+/* Anexos: miniaturas de 56 px (cantos de 4 px, filete, fundo bg, sem sombra) e linha com ícone para o resto */
+.bo-minis { list-style: none; display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 6px; padding: 0; }
+.bo-mini { display: block; width: 56px; height: 56px; padding: 0; border: 1px solid var(--borda); border-radius: var(--raio-xs); background: var(--bg); overflow: hidden; cursor: zoom-in; }
+.bo-mini img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.bo-mini:hover { border-color: var(--borda-forte); }
+.bo-mini:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px; }
+.bo-anexo { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto auto; align-items: center; gap: 8px; min-height: 28px; }
+.bo-anexo > .ic { width: 14px; height: 14px; color: var(--texto-3); }
+.bo-anexo-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto); }
+.bo-anexo.sumiu .bo-anexo-nome { color: var(--texto-3); text-decoration: line-through; }
+.bo-anexo-acoes { display: inline-flex; gap: 2px; }
+.dlg-anexo { width: min(900px, calc(100vw - 48px)); padding: 0; }
+.dlg-anexo-cab { display: flex; align-items: center; gap: 8px; padding: 8px 8px 8px 14px; border-bottom: 1px solid var(--borda); }
+.dlg-anexo-cab h2 { flex: 1; min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 600 var(--fs-md)/1.3 var(--mono); }
+.dlg-anexo-img { display: grid; place-items: center; max-height: 70vh; padding: 12px; background: var(--bg); overflow: auto; }
+.dlg-anexo-img img { max-width: 100%; max-height: calc(70vh - 24px); border: 1px solid var(--borda); border-radius: var(--raio-xs); }
+.dlg-anexo-pe { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 14px; border-top: 1px solid var(--borda); }
+.dlg-anexo-meta { margin-right: auto; font: var(--fs-xs)/1 var(--mono); color: var(--texto-3); }
+
+/* Contexto e custo: rótulo sobre valor; o medidor não anima; a partir de 85% os segmentos passam a tinta
+   e entra o triângulo com texto (nunca âmbar nem vermelho: Neutral Warning) */
+.bo-campos { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px 12px; }
+.bo-campo { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.bo-campo-ctx, .bo-campo-comp { grid-column: 1 / -1; }
+.bo-campo-comp .bo-campo-val { white-space: normal; }
+.bo-campo-rot { font: 600 var(--fs-rotulo)/1.2 var(--fonte); letter-spacing: .06em; text-transform: uppercase; color: var(--texto-3); }
+.bo-campo-val { display: flex; align-items: center; gap: 8px; min-width: 0; font: var(--fs-md)/1.3 var(--mono); font-variant-numeric: tabular-nums; color: var(--texto); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bo-medidor { flex: none; display: inline-grid; grid-template-columns: repeat(10, 8px); gap: 2px; }
+.bo-seg { height: 10px; border-radius: var(--raio-celula); background: var(--sup-4); }
+.bo-seg.cheio { background: var(--texto-2); }
+.bo-medidor.alto .bo-seg.cheio { background: var(--texto); }
+.bo-tokens { margin-top: 10px; }
+.bo-aviso { display: flex; align-items: center; gap: 6px; margin: 8px 0 0; color: var(--texto); font-size: var(--fs-sm); }
+.bo-aviso .ic { flex: none; width: 14px; height: 14px; }
+
+/* Túnel: lavanda só na marca (6–10 px) e na borda; texto em tinta */
+.bo-tun { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto auto; align-items: center; column-gap: 8px; width: 100%; min-height: 28px; padding: 3px 6px; background: none; border: 1px solid transparent; border-radius: var(--raio-xs); color: var(--texto); font: inherit; text-align: left; cursor: pointer; }
+.bo-tun.tem-cor-canal { --tc: var(--tc-e); }
+:root[data-tema="claro"] .bo-tun.tem-cor-canal { --tc: var(--tc-c); }
+.bo-tun:hover { background: var(--sup-3); border-color: color-mix(in srgb, var(--tc, var(--tunel)) 45%, transparent); }
+.bo-tun:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+.bo-tun-marca { width: 8px; height: 8px; border-radius: var(--raio-celula); background: var(--tc, var(--tunel)); }
+.bo-tun.pausado .bo-tun-marca { background: transparent; box-shadow: inset 0 0 0 1px var(--tc, var(--tunel)); }
+.bo-tun-nome { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
+.bo-tun .ic { width: 12px; height: 12px; color: var(--texto-3); }
+.bo-tun-ult { grid-column: 2 / -1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-3); font-size: var(--fs-sm); }
+.ps-arquivos { cursor: pointer; border-radius: var(--raio-xs); }
+.ps-arquivos:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px; }
 
 /* ---- paleta de comandos ---- */
 dialog.dlg-paleta { width: min(640px, calc(100vw - 32px)); max-height: min(560px, calc(100vh - 120px)); margin: 72px auto auto; }
@@ -2430,4 +2581,13 @@ body.tun-ligando, body.tun-ligando * { cursor: crosshair !important; user-select
   .partida.acesa .pt-cod .pt-marca, .cod-cel.acesa .pt-marca { --marca: HighlightText; }
   .pt-cod[data-k="pronto"], .cod-cel[data-k="pronto"] { border: 2px solid CanvasText; box-shadow: none; }
   .pt-cod[data-k="fim"], .cod-cel[data-k="fim"] { border: 1px dashed CanvasText; box-shadow: none; }
+}
+
+/* Bordo em cores do sistema: medidor e miniaturas legíveis sem cor (forma + texto) */
+@media (forced-colors: active) {
+  .bo-seg { background: Canvas; border: 1px solid CanvasText; }
+  .bo-seg.cheio, .bo-medidor.alto .bo-seg.cheio { background: CanvasText; }
+  .bo-pedido { border: 1px solid CanvasText; }
+  .bo-filtro button[aria-pressed="true"] { background: Highlight; color: HighlightText; }
+  .bo-mini, .bo-camada { border-color: CanvasText; }
 }
