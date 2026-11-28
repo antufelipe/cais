@@ -11,6 +11,18 @@
     claude.exe sumiu sem SessionEnd          → claude_saiu, motivo "processo_encerrado"
     processo da aba morto                    → encerrado (vence tudo)
 
+Redes de segurança (sem hook que as dispare):
+    aguardando_subagentes sem evento nenhum há > SUBAG_TETO_S e nenhum
+      <sessão>/subagents/*.jsonl mexido nesse tempo  → concluido, detalhe "subagentes_sem_atividade"
+      (tarefa de fundo morta sem task-notification: o último Stop diria "running" para sempre)
+    trabalhando (do hook, não otimista), transcript parado há > ESC_PARADO_S e a
+      cauda do JSONL terminando em "[Request interrupted by user"  → concluido, detalhe "interrompido"
+      (Esc no meio do turno não gera Stop)
+
+`detalhe_codigo`: quando o detalhe é um código (não texto do agente), o mesmo
+valor vai neste campo e o front traduz: task_notification (reinvocado por
+tarefa de fundo sem <summary>), interrompido, subagentes_sem_atividade.
+
 Ignorados: SessionStart source=compact (dispara no meio do turno), SessionEnd
 reason=clear e reason=resume (o /clear e o /resume trocam de sessão no mesmo
 processo e vêm seguidos do SessionStart da sessão nova na mesma aba) e
@@ -34,8 +46,12 @@ quando o `claude` retorna ao PowerShell e do vigia de processos
 
 from __future__ import annotations
 
+import json
+import os
+import time
 from datetime import datetime, timezone
-from typing import Any
+from pathlib import Path
+from typing import Any, Callable
 
 ESTADOS = ("trabalhando", "aguardando_subagentes", "concluido", "aguardando_permissao", "ocioso", "erro", "claude_saiu", "encerrado")
 NOTIF_BLOQUEIO = {"permission_prompt", "elicitation_dialog", "agent_needs_input"}
@@ -48,6 +64,15 @@ FOLGA_PERMISSAO_S = 3.0
 FIM_SEM_SAIDA = {"clear", "resume"}
 MOTIVO_PROCESSO = "processo_encerrado"  # claude.exe sumiu sem SessionEnd (crash, kill, não abriu)
 MOTIVO_TERMINAL = "terminal_encerrado"  # o PowerShell da aba morreu
+SUBAG_TETO_S = 15 * 60.0  # aguardando_subagentes sem sinal de vida por mais que isso = tarefa de fundo morta
+ESC_PARADO_S = 20.0  # trabalhando com o transcript parado há mais que isso: confere se foi Esc
+CAUDA_BYTES = 8192
+MARCA_INTERRUPCAO = "[Request interrupted by user"
+# Detalhes que são códigos (o front traduz), não texto do agente.
+DET_TASK_NOTIFICATION = "task_notification"
+DET_INTERROMPIDO = "interrompido"
+DET_SUBAG_SEM_ATIVIDADE = "subagentes_sem_atividade"
+CODIGOS_DETALHE = {DET_TASK_NOTIFICATION, DET_INTERROMPIDO, DET_SUBAG_SEM_ATIVIDADE}
 
 
 def _res(estado: str, ev: dict[str, Any] | None, detalhe: Any = None, desde: str | None = None) -> dict[str, Any]:
@@ -65,7 +90,7 @@ def de_eventos(eventos: list[dict[str, Any]]) -> dict[str, Any] | None:
         tipo, p = ev.get("tipo"), ev.get("payload") or {}
         if tipo == "UserPromptSubmit":
             if p.get("origem") == "task_notification":  # reinvocado por tarefa de fundo que terminou
-                return _res("trabalhando", ev, p.get("resumo") or "task_notification")
+                return _res("trabalhando", ev, p.get("resumo") or DET_TASK_NOTIFICATION)
             return _res("trabalhando", ev, p.get("prompt"))
         if tipo == "Stop":
             # Só o background_tasks do Stop decide (o do SubagentStop vem defasado e nem entra aqui).
@@ -150,6 +175,83 @@ def iso(epoch: float) -> str:
     return datetime.fromtimestamp(epoch, tz=timezone.utc).isoformat(timespec="seconds")
 
 
+def _textos_mensagem(conteudo: Any) -> list[str]:
+    if isinstance(conteudo, str):
+        return [conteudo]
+    if isinstance(conteudo, list):
+        return [b["text"] for b in conteudo
+                if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)]
+    return []
+
+
+def cauda_interrompida(caminho: str | os.PathLike | None, nbytes: int = CAUDA_BYTES) -> bool:
+    """A última mensagem (user/assistant) do transcript é o "[Request interrupted by user…]" do Esc?"""
+    return marca_interrupcao(caminho, nbytes) is not False
+
+
+def marca_interrupcao(caminho: str | os.PathLike | None, nbytes: int = CAUDA_BYTES) -> float | bool:
+    """Como cauda_interrompida, mas devolve o instante (epoch) da linha da marca, pelo campo "timestamp"
+    do JSON: False = a cauda não termina no Esc; True = termina, mas a linha não tem timestamp legível.
+
+    O instante da própria marca é o estado_desde estável do "terminou (interrompido)": o mtime do arquivo
+    anda com qualquer gravação tardia (título, resumo, metadado) e trocaria o estado_desde, perdendo o visto.
+
+    Lê só os últimos `nbytes` (seek), descarta a 1ª linha (pode vir cortada) e anda para trás pulando
+    as linhas que não são mensagem (attachment, last-prompt, api-request…, que o Claude grava depois)."""
+    if not caminho:
+        return False
+    try:
+        with open(caminho, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            tamanho = fh.tell()
+            inicio = max(0, tamanho - nbytes)
+            fh.seek(inicio)
+            bloco = fh.read()
+    except OSError:
+        return False
+    linhas = bloco.decode("utf-8", errors="replace").splitlines()
+    if inicio > 0 and linhas:
+        linhas = linhas[1:]
+    for linha in reversed(linhas):
+        if not linha.strip():
+            continue
+        try:
+            obj = json.loads(linha)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict) or obj.get("type") not in ("user", "assistant"):
+            continue
+        if obj.get("type") != "user":
+            return False
+        msg = obj.get("message")
+        textos = _textos_mensagem(msg.get("content") if isinstance(msg, dict) else None)
+        if not any(t.lstrip().startswith(MARCA_INTERRUPCAO) for t in textos):
+            return False
+        ts = _ts(obj.get("timestamp")) if isinstance(obj.get("timestamp"), str) else None
+        return ts if ts is not None else True
+    return False
+
+
+def mtime_subagentes(transcript: str | os.PathLike | None, session_id: str | None) -> float | None:
+    """Maior mtime de <pasta do transcript>/<session_id>/subagents/*.jsonl (None se não há nenhum)."""
+    if not transcript or not session_id:
+        return None
+    pasta = Path(transcript).parent / session_id / "subagents"
+    maior = None
+    try:
+        with os.scandir(pasta) as it:
+            for e in it:
+                if e.name.endswith(".jsonl"):
+                    try:
+                        m = e.stat().st_mtime
+                    except OSError:
+                        continue
+                    maior = m if maior is None or m > maior else maior
+    except OSError:
+        return None
+    return maior
+
+
 def calcular(
     eventos: list[dict[str, Any]],
     vivo: bool,
@@ -159,6 +261,9 @@ def calcular(
     claude: dict[str, Any] | None = None,
     otimista_desde: float | None = None,
     hooks: str = "completo",
+    agora: float | None = None,
+    subagentes_mtime: Callable[[], float | None] | None = None,
+    interrompido: Callable[[], float | bool] | None = None,
 ) -> dict[str, Any]:
     """Estado final da aba de Claude, com `precisa_de_voce`, `claude_ativo` e `saida`.
 
@@ -168,6 +273,10 @@ def calcular(
     nenhum hook chegou depois — já validado pelo servidor (co/server.py).
     `hooks="basico"` (CLI sem hooks de turno, co/clis): só o ciclo de vida
     (ocioso / claude_saiu / encerrado); eventos de turno e o otimista não contam.
+    Redes de segurança (só leem arquivo quando o estado pede, por isso callables):
+    `subagentes_mtime()` = maior mtime dos transcripts de subagentes (SUBAG preso);
+    `interrompido()` = a cauda do transcript termina no Esc (trabalhando preso): False, True ou o instante
+    (epoch) da linha da marca, que vira o estado_desde (sem ele, o mtime do transcript). `agora`: testes.
     """
     if hooks != "completo":
         eventos = [ev for ev in eventos if ev.get("tipo") in ("SessionStart", "SessionEnd")]
@@ -194,11 +303,43 @@ def calcular(
             and mtime_transcript > desde + FOLGA_PERMISSAO_S
         ):
             res = {"estado": "trabalhando", "estado_desde": iso(mtime_transcript), "detalhe": None, "evento": "transcript"}
+            desde = mtime_transcript
+        momento = time.time() if agora is None else agora
+        if res["estado"] == "aguardando_subagentes" and desde is not None:
+            sinais = [desde, _ts(eventos[0].get("ts")) if eventos else None, mtime_transcript]
+            ultimo = max(x for x in sinais if x is not None)
+            # o scandir dos subagentes só quando os sinais baratos já passaram do teto (só ele pode adiar)
+            if momento - ultimo > SUBAG_TETO_S and subagentes_mtime is not None:
+                sub = subagentes_mtime()
+                if sub is not None and sub > ultimo:
+                    ultimo = sub
+            if momento - ultimo > SUBAG_TETO_S:
+                # estado_desde estável (não "agora"): senão o front veria um "terminou" novo a cada consulta
+                itens = (res.get("segundo_plano") or {}).get("itens") or []
+                shells = [x for x in itens if x.get("type") != "subagent"]
+                res = {"estado": "concluido", "estado_desde": iso(ultimo + SUBAG_TETO_S),
+                       "detalhe": DET_SUBAG_SEM_ATIVIDADE, "evento": "subagentes_sem_atividade",
+                       "segundo_plano": {"subagentes": 0, "shells": len(shells), "itens": shells} if shells else None}
+        if (
+            res["estado"] == "trabalhando"
+            and res.get("evento") in ("UserPromptSubmit", "transcript")
+            and mtime_transcript is not None
+            and desde is not None
+            and mtime_transcript + 2 >= desde  # o ts do banco é truncado no segundo
+            and momento - mtime_transcript > ESC_PARADO_S
+            and interrompido is not None
+            and (marca := interrompido())
+        ):
+            # o instante da linha da marca, não o mtime: gravação tardia no JSONL não troca o estado_desde
+            quando = marca if isinstance(marca, (int, float)) and not isinstance(marca, bool) else mtime_transcript
+            res = {"estado": "concluido", "estado_desde": iso(quando), "detalhe": DET_INTERROMPIDO,
+                   "evento": "interrompido"}
         if otimista_desde is not None:
             res = {"estado": "trabalhando", "estado_desde": iso(otimista_desde), "detalhe": None, "evento": "otimista"}
     res.setdefault("segundo_plano", None)
     if res["estado"] not in ("aguardando_subagentes", "concluido"):
         res["segundo_plano"] = None  # vale só enquanto o estado vem daquele Stop
+    res["detalhe_codigo"] = res["detalhe"] if res.get("detalhe") in CODIGOS_DETALHE else None
     res["precisa_de_voce"] = res["estado"] in PRECISA_DE_VOCE
     res["claude_ativo"] = saida is None
     res["saida"] = {k: saida[k] for k in ("motivo", "em", "codigo")} if saida else None

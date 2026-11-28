@@ -82,9 +82,10 @@ const armazenamento = {
   apagar(chave) { try { localStorage.removeItem(chave); } catch {} },
 };
 
-// "Dispensar" (tid -> chaveErro) e "saiu no meio do turno" (tid -> saida.em): no localStorage, que a janela
-// principal e as destacadas dividem (mesma origem) e que sobrevive ao reload. Sem storage: só esta janela.
-const CHAVE_DISPENSADOS = "cais-dispensados";
+// "Saiu no meio do turno" (tid -> saida.em): no localStorage, que a janela principal e as destacadas dividem
+// (mesma origem) e que sobrevive ao reload. Sem storage: só esta janela. ("Dispensar" e "visto" moram no
+// servidor: POST /api/terminais/{tid}/dispensado|visto; a chave antiga do localStorage é apagada na partida.)
+const CHAVE_DISPENSADOS_ANTIGA = "cais-dispensados";
 const CHAVE_SAIU_NO_TURNO = "cais-saiu-no-turno";
 /** O mapa gravado; storage bloqueado ou conteúdo inválido devolve `atual` (o que esta janela já sabe). */
 function lerMapaLocal(chave, atual = new Map()) {
@@ -539,6 +540,7 @@ function itensPreferencias() {
       rotulo: x.nome, local: true, marcado: x.codigo === idiomaAtual(), lang: x.codigo,
       acao: () => definirIdioma(x.codigo),
     })),
+    ...itensSomPreferencias(),
     ...itensTunelPreferencias(),
   ];
 }
@@ -629,7 +631,8 @@ const estado = {
   sessoesCarregadas: false,
   reqSessoes: 0,
   terminais: new Map(), // tid -> {info, term, fit, ws, host, aba}
-  vistos: new Map(),    // tid -> estado_desde que o usuário já viu ("não lido" é só do front)
+  vistos: new Map(),    // tid -> estado_desde que o usuário já viu nesta janela (otimista até o servidor confirmar)
+  vistosEnviados: new Set(), // "tid|estado_desde" cujo POST /visto esta janela já mandou (não repete)
   digitado: new Map(),  // tid -> estado_desde em que o usuário digitou por último (fila: "sua vez" some ao digitar)
   assinaturaFila: "",
   cacheSessoes: new Map(), // session_id -> última linha do histórico vista (barra de estado de abas de outros Projetos)
@@ -653,7 +656,7 @@ const estado = {
   clis: [],                   // [{id, nome, comando, disponivel, personalizado, modos, caps}]
   // Cais — Partidas
   // (não há mais "acesas": aceso = nível 1 da tabela ESTADOS, derivado do estado, enquanto ele durar)
-  dispensados: new Map(),     // tid -> chaveErro(t) do erro que o usuário dispensou ("Dispensar": a aba vira LIVRE/FIM); espelho de CHAVE_DISPENSADOS
+  dispensados: new Map(),     // tid -> chaveErro(t) dispensado nesta janela até o servidor confirmar (info.dispensado)
   saiuNoTurno: new Map(),     // tid -> saida.em de uma saída no meio do turno (ERRO, não FIM); espelho de CHAVE_SAIU_NO_TURNO
   avisoN1: new Map(),         // tid -> chave da entrada em N1 que ainda não foi visitada (toast único de "precisa de você")
   assinaturaPartidas: "",
@@ -1411,12 +1414,24 @@ function saidaInesperada(t) {
   return !!noTurno && noTurno === (s.em || "?") && !["prompt_input_exit", "clear", "logout"].includes(s.motivo);
 }
 
+/**
+ * Detalhe do estado para exibir: o backend manda `detalhe_codigo` quando o detalhe não é texto do agente
+ * (task_notification sem <summary>, interrompido pelo Esc, subagentes sem atividade) — traduzido aqui.
+ */
+const DETALHE_CODIGO = { task_notification: "retomandoAposTarefa", interrompido: "detalheInterrompido", subagentes_sem_atividade: "subagentesSemAtividade" };
+function detalheDe(i) {
+  const c = i?.detalhe_codigo;
+  if (c && DETALHE_CODIGO[c]) return tx(DETALHE_CODIGO[c]);
+  return i?.detalhe || "";
+}
+
 /** Chave do erro atual (para "Dispensar"): muda quando chega outro erro, e o dispensado deixa de valer. */
 function chaveErro(t) {
   const i = t.info;
   return claudeSaiu(t) ? `saida|${i.saida?.em || ""}` : `erro|${i.estado_desde || ""}`;
 }
-const erroDispensado = (t) => estado.dispensados.get(t.info.tid) === chaveErro(t);
+/** Servidor (info.dispensado: vale para todas as janelas) ou o otimista desta janela, até a próxima sincronização. */
+const erroDispensado = (t) => !!t.info.dispensado || estado.dispensados.get(t.info.tid) === chaveErro(t);
 
 /** Código sem a carência: a classificação pura do estado da aba. */
 function codigoBruto(t) {
@@ -1558,7 +1573,7 @@ function pintarPartida(li, t, k) {
   const painel = painelDe(i.tid);
   const g = grupoDaAba(i.tid);
   const cor = corDaAba(t);
-  const sig = JSON.stringify([k, rotulo, titulo, i.hub_nome, tempo, i.cli, i.modo, i.cli_nome, estado.abaAtiva === i.tid, painel, i.detalhe, g?.nome ?? null, g?.destacado ?? null, cor.e, cor.c, sigSubagentes(t), sigTunel(t), i.segundo_plano?.shells || 0, idiomaAtual()]);
+  const sig = JSON.stringify([k, rotulo, titulo, i.hub_nome, tempo, i.cli, i.modo, i.cli_nome, estado.abaAtiva === i.tid, painel, detalheDe(i), g?.nome ?? null, g?.destacado ?? null, cor.e, cor.c, sigSubagentes(t), sigTunel(t), i.segundo_plano?.shells || 0, idiomaAtual()]);
   if (b.dataset.sig === sig) return;
   pintarCorProjeto(b, cor);
   pintarTunelPartida(li, t);
@@ -1590,7 +1605,7 @@ function pintarPartida(li, t, k) {
   const noGrupo = g ? tx("noGrupo", { nome: g.nome }) : "";
   const subTxt = textoSubagentes(t);
   const planoTxt = textoSegundoPlano(t);
-  b.title = `${titulo}\n${p.codigo} — ${rotulo}${tempo ? ` · ${tempo}` : ""}\n${agente}${i.hub_nome ? ` · ${i.hub_nome}` : ""}${noGrupo ? ` · ${noGrupo}` : ""}${subTxt ? `\n${subTxt}` : ""}${planoTxt ? `\n${planoTxt}` : ""}${i.detalhe ? `\n${i.detalhe}` : ""}`;
+  b.title = `${titulo}\n${p.codigo} — ${rotulo}${tempo ? ` · ${tempo}` : ""}\n${agente}${i.hub_nome ? ` · ${i.hub_nome}` : ""}${noGrupo ? ` · ${noGrupo}` : ""}${subTxt ? `\n${subTxt}` : ""}${planoTxt ? `\n${planoTxt}` : ""}${detalheDe(i) ? `\n${detalheDe(i)}` : ""}`;
   b.setAttribute("aria-label", `${titulo}, ${rotulo}${tempo && tempo !== tx("agora") ? ` ${tx("haTempo", { tempo })}` : ""}, ${agente}${i.hub_nome ? `, ${i.hub_nome}` : ""}${noGrupo ? `, ${noGrupo}` : ""}${subTxt ? `, ${subTxt}` : ""}${planoTxt ? `, ${planoTxt}` : ""}${painel >= 0 ? tx("painel", { v: painel + 1 }) : ""}`);
 }
 
@@ -1599,7 +1614,7 @@ function renderPartidas() {
   if (!ul) return;
   const itens = partidasOrdenadas();
   const sig = JSON.stringify([estado.abaAtiva, grade.modo, grade.paineis, assinaturaGrupos(), idiomaAtual(),
-    itens.map(({ t, k }) => [t.info.tid, k, rotuloEstado(t, k), tituloPartida(t), t.info.hub_nome, tempoCurto(desdeDaAba(t)), t.info.cli, t.info.modo, t.info.detalhe, corDaAba(t).e, sigSubagentes(t), sigTunel(t), t.info.segundo_plano?.shells || 0])]);
+    itens.map(({ t, k }) => [t.info.tid, k, rotuloEstado(t, k), tituloPartida(t), t.info.hub_nome, tempoCurto(desdeDaAba(t)), t.info.cli, t.info.modo, detalheDe(t.info), corDaAba(t).e, sigSubagentes(t), sigTunel(t), t.info.segundo_plano?.shells || 0])]);
   if (sig === estado.assinaturaPartidas) return;
   estado.assinaturaPartidas = sig;
   $("#partidas-vazia").hidden = itens.length > 0;
@@ -2053,7 +2068,7 @@ function statusSessao(s, aberta) {
   if (aberta) {
     const i = aberta.info;
     const desde = i.estado_desde ? tx("desde", { dataAbsoluta: dataAbsoluta(i.estado_desde) }) : "";
-    const det = i.detalhe ? `\n${i.detalhe}` : "";
+    const det = detalheDe(i) ? `\n${detalheDe(i)}` : "";
     // da tabela única: o mesmo código e rótulo da célula (os badges st-* foram aposentados; só a dica é usada)
     const k = codigoPartida(aberta);
     const rotulo = rotuloEstado(aberta, k);
@@ -2083,7 +2098,7 @@ function assinaturaSessao(s, aberta) {
     s.pai_session_id, i?.tid || null, quando(s.ultimo_evento_em || s.iniciada_em), !!s.arquivada,
     s.git_branch, s.detached, s.modelo, s.pr_url, s.pr_numero, s.custo_usd, s.linhas_mais, s.linhas_menos, s.cli || null,
     // estado vivo da aba e "encerrando…" (sem isso a linha não se redesenha)
-    i ? [i.estado, i.estado_desde, quando(i.estado_desde), i.precisa_de_voce, i.detalhe, i.vivo, abaNaoVista(aberta), i.claude_ativo, i.saida?.motivo, i.saida?.em, codigoPartida(aberta), i.segundo_plano?.shells || 0] : null,
+    i ? [i.estado, i.estado_desde, quando(i.estado_desde), i.precisa_de_voce, detalheDe(i), i.vivo, abaNaoVista(aberta), i.claude_ativo, i.saida?.motivo, i.saida?.em, codigoPartida(aberta), i.segundo_plano?.shells || 0] : null,
     sessaoEncerrando(s),
   ]);
 }
@@ -3687,6 +3702,7 @@ function atualizarTituloJanela() {
   const n1 = n.aguarda + n.erro;
   const titulo = (n1 ? `(${n1}) ` : n.pronto ? "• " : "") + base;
   if (document.title !== titulo) document.title = titulo;
+  nativo.titulo(titulo); // janela nativa: o pywebview não espelha document.title (só envia quando muda)
 }
 
 /**
@@ -3731,10 +3747,25 @@ function textoEstado(t) {
   return rotuloEstado(t, k);
 }
 
-/** "Não visto" é só do front: concluído com estado_desde mais novo que o último visto, em aba de fundo. */
+/** "Não visto": concluído cujo estado_desde nenhuma janela marcou como visto (info.visto, do servidor) nem esta
+ * janela acabou de ver (estado.vistos: o otimista até o push/sincronização trazer o visto). */
 function abaNaoVista(t) {
   const i = t.info;
-  return estadoDaAba(t) === "concluido" && !!i.estado_desde && estado.vistos.get(i.tid) !== i.estado_desde;
+  return estadoDaAba(t) === "concluido" && !!i.estado_desde && !i.visto && estado.vistos.get(i.tid) !== i.estado_desde;
+}
+
+/** Marca o estado atual como visto aqui e, se for um concluído que o servidor ainda não sabe, lá (uma vez por
+ * estado_desde: o push "visto" que volta não gera outro POST). */
+function registrarVisto(info) {
+  const desde = info.estado_desde || null;
+  estado.vistos.set(info.tid, desde);
+  // "já mandei" num conjunto próprio, não em estado.vistos: o otimista local não pode impedir o POST (senão o
+  // servidor nunca sabe e as outras janelas seguem com PRONTO)
+  const chave = `${info.tid}|${desde}`;
+  if (!desde || info.visto || info.estado !== "concluido" || info.claude_ativo === false || estado.vistosEnviados.has(chave)) return;
+  estado.vistosEnviados.add(chave);
+  api("POST", `/api/terminais/${encodeURIComponent(info.tid)}/visto`, { estado_desde: desde })
+    .catch(() => { estado.vistosEnviados.delete(chave); });
 }
 
 const abaEmFoco = (tid) => estado.abaAtiva === tid && document.visibilityState === "visible" && document.hasFocus();
@@ -3751,7 +3782,7 @@ function marcarPaineisAVista() {
 }
 
 function marcarVisto(t) {
-  estado.vistos.set(t.info.tid, t.info.estado_desde || null);
+  registrarVisto(t.info);
   // visitar NÃO apaga AGUARDA/ERRO (ficam acesos enquanto durarem); só tira o toast de N1 desta aba
   estado.avisoN1.delete(t.info.tid);
   atualizarAba(t);
@@ -3766,13 +3797,22 @@ function repintarEstados() {
   atualizarAbasOcultas();
 }
 
-/** "Dispensar" (ERRO): o erro conhecido deixa de acender; a aba vira LIVRE (ou FIM, se o agente saiu). Vale em
- * todas as janelas e depois do reload (localStorage); as outras janelas repintam no evento storage ou na sincronização. */
+/** "Dispensar" (ERRO): o erro conhecido deixa de acender; a aba vira LIVRE (ou FIM, se o agente saiu). O servidor
+ * guarda o estado_desde dispensado (vale em todas as janelas e no reload; as outras repintam pelo push); aqui
+ * fica o otimista até a resposta. Falhou: volta a acender e avisa. */
 function dispensarErro(t) {
   if (!t || codigoPartida(t) !== "erro") return;
-  estado.dispensados = lerMapaLocal(CHAVE_DISPENSADOS, estado.dispensados);
-  estado.dispensados.set(t.info.tid, chaveErro(t));
-  gravarMapaLocal(CHAVE_DISPENSADOS, estado.dispensados);
+  const tid = t.info.tid;
+  const chave = chaveErro(t);
+  estado.dispensados.set(tid, chave);
+  api("POST", `/api/terminais/${encodeURIComponent(tid)}/dispensado`, { estado_desde: t.info.estado_desde || null })
+    .then(() => sincronizarTerminais())
+    .catch((e) => {
+      if (estado.dispensados.get(tid) === chave) estado.dispensados.delete(tid);
+      if (e.status !== 404) toast(e.message, "erro");
+      atualizarAba(t);
+      repintarEstados();
+    });
   estado.avisoN1.delete(t.info.tid);
   t.kUlt = codigoPartida(t);
   t.chaveUlt = chaveAvisoN1(t);
@@ -3794,7 +3834,7 @@ function fraseN1(t) {
   return `“${rot}” ${t.info.estado === "aguardando_permissao" ? tx("pedeSuaPermissao") : tx("precisaVoce")}`;
 }
 const detalheCurto = (t, max = 90) => {
-  const d = String(t.info.detalhe || "").replace(/\s+/g, " ").trim();
+  const d = String(detalheDe(t.info) || "").replace(/\s+/g, " ").trim();
   return d.length > max ? `${d.slice(0, max - 1)}…` : d;
 };
 
@@ -3869,6 +3909,8 @@ function anunciarPronto(t) {
 function notificarTransicao(t, kAntes, chaveAntes) {
   const i = t.info;
   const k = codigoPartida(t);
+  // saiu de N1/PRONTO: o aviso nativo ainda na fila (junção/agrupamento) não sai mais
+  if ((ehN1(kAntes) || kAntes === "pronto") && !ehN1(k) && k !== "pronto") nativo.chamar("esquecer", i.tid);
   if (!i.vivo) return;
   // a janela que hospeda a aba avisa: na principal, aba destacada (sozinha ou membro de grupo destacado)
   // fica para a janela dela
@@ -3879,8 +3921,10 @@ function notificarTransicao(t, kAntes, chaveAntes) {
     if (olhandoAba(i.tid)) return; // você está vendo
     estado.avisoN1.set(i.tid, chave);
     anunciarN1(t);
+    avisarFora(t, "n1"); // som, notificação do Windows/navegador e flash (só com o app sem foco)
   } else if (k === "pronto" && kAntes !== "pronto" && !olhandoAba(i.tid)) {
     anunciarPronto(t);
+    avisarFora(t, "pronto");
   }
 }
 
@@ -4562,8 +4606,9 @@ function montarTerminal(info, nova = false) {
   ligarPainelDaGrade(t);           // clique foca o painel; uma linha das Partidas solta aqui ocupa o painel
   if (carregando) setTimeout(() => tirarCarregando(t), 15000);
   estado.terminais.set(info.tid, t);
-  // o estado com que a aba nasce (ou volta, num reload/reabrir) conta como visto
-  estado.vistos.set(info.tid, info.estado_desde || null);
+  // o estado com que a aba nasce (ou volta, num reload/reabrir) conta como visto, menos o concluído: esse é o
+  // info.visto do servidor que decide (PRONTO que ninguém viu segue PRONTO no reload e na janela destacada)
+  if (info.estado !== "concluido") estado.vistos.set(info.tid, info.estado_desde || null);
   estado.digitado.set(info.tid, info.estado_desde || null);
   atualizarAba(t);
   conectar(t);
@@ -4797,7 +4842,7 @@ function atualizarAba(t) {
   const txt = textoEstado(t);
   const desde = i.estado_desde ? ` ${quando(i.estado_desde)}` : "";
   // no claude_saiu o backend põe o motivo cru em `detalhe`: a aba mostra a versão legível
-  const extra = saiu ? `\n${motivoSaida(i.saida?.motivo, i.saida?.codigo)}` : i.detalhe ? `\n${i.detalhe}` : "";
+  const extra = saiu ? `\n${motivoSaida(i.saida?.motivo, i.saida?.codigo)}` : detalheDe(i) ? `\n${detalheDe(i)}` : "";
   const subTxt = textoSubagentes(t);
   const planoTxt = textoSegundoPlano(t);
   t.aba.title = `${rot} — ${txt}${desde}${extra}${subTxt ? `\n${subTxt}` : ""}${planoTxt ? `\n${planoTxt}` : ""}${i.session_id ? `\n${i.session_id}` : ""}`;
@@ -4927,6 +4972,7 @@ function conectar(t) {
   ws.onclose = () => {
     if (t.ws !== ws) return;
     if (estado.terminais.get(t.info.tid) !== t || !t.info.vivo) return;
+    sincronizarTerminais(); // o terminal caiu: o estado da aba muda já, não no próximo polling
     // sem spam: espera crescente, e nada enquanto o servidor estiver fora (a recuperação reconecta)
     t.tentativas++;
     if (t.tentativas >= 2) conexao.verificar();
@@ -4970,8 +5016,9 @@ async function fecharTerminal(tid, { confirmar: pedirConfirmacao = true } = {}) 
 
   estado.terminais.delete(tid);
   estado.vistos.delete(tid);
+  for (const k of estado.vistosEnviados) if (k.startsWith(`${tid}|`)) estado.vistosEnviados.delete(k);
   estado.digitado.delete(tid);
-  if (estado.dispensados.delete(tid)) gravarMapaLocal(CHAVE_DISPENSADOS, estado.dispensados);
+  estado.dispensados.delete(tid);
   if (estado.saiuNoTurno.delete(tid)) gravarMapaLocal(CHAVE_SAIU_NO_TURNO, estado.saiuNoTurno);
   estado.avisoN1.delete(tid);
   atualizarAvisoN1();
@@ -5038,11 +5085,10 @@ async function sincronizarTerminaisAgora() {
     verificarJanelaViva(lista);
   }
   const noServidor = new Set();
-  // o que outra janela dispensou (ou viu sair no meio do turno) desde a última sincronização
-  estado.dispensados = lerMapaLocal(CHAVE_DISPENSADOS, estado.dispensados);
+  // o que outra janela viu sair no meio do turno desde a última sincronização
   estado.saiuNoTurno = lerMapaLocal(CHAVE_SAIU_NO_TURNO, estado.saiuNoTurno);
   let janelaMudou = false; // aba solta destacada/devolvida em outro lugar: a vista (aviso x terminal) muda
-  const CAMPOS = ["vivo", "titulo", "titulo_sessao", "session_id", "estado", "estado_desde", "detalhe", "precisa_de_voce", "claude_ativo", "cli_nome",
+  const CAMPOS = ["vivo", "titulo", "titulo_sessao", "session_id", "estado", "estado_desde", "detalhe", "precisa_de_voce", "claude_ativo", "cli_nome", "visto", "dispensado", "detalhe_codigo",
     "hub_cor", "hub_cor_claro", "janela_id", "hub_nome"];
   for (let info of lista) {
     noServidor.add(info.tid);
@@ -5076,7 +5122,7 @@ async function sincronizarTerminaisAgora() {
     }
     registrarSubagentes(t, !existente || estado.primeiraSinc);
     confirmarAbertura(t);
-    if (olhandoAba(info.tid)) estado.vistos.set(info.tid, info.estado_desde || null); // ativa ou painel da grade à vista
+    if (olhandoAba(info.tid)) registrarVisto(info); // ativa ou painel da grade à vista
     // carência de 3 s ao virar PRONTO vindo de ATIVO/SUBAG (relógio local: o polling é de 5/15 s)
     if (codigoBruto(t) !== "pronto") t.carencia = null;
     else if (acompanha && !t.carencia && ehN3(kAntes)) {
@@ -5097,11 +5143,10 @@ async function sincronizarTerminaisAgora() {
     if (!noServidor.has(t.info.tid) && t.info.vivo) { t.info = { ...t.info, vivo: false, precisa_de_voce: false }; atualizarAba(t); }
   }
   if (!MODO_JANELA) { // abas que já não existem no servidor saem do localStorage (a destacada só vê as dela)
-    for (const [chave, mapa] of [[CHAVE_DISPENSADOS, estado.dispensados], [CHAVE_SAIU_NO_TURNO, estado.saiuNoTurno]]) {
-      let podou = false;
-      for (const tid of [...mapa.keys()]) if (!noServidor.has(tid)) { mapa.delete(tid); podou = true; }
-      if (podou) gravarMapaLocal(chave, mapa);
-    }
+    let podou = false;
+    for (const tid of [...estado.saiuNoTurno.keys()]) if (!noServidor.has(tid)) { estado.saiuNoTurno.delete(tid); podou = true; }
+    if (podou) gravarMapaLocal(CHAVE_SAIU_NO_TURNO, estado.saiuNoTurno);
+    for (const tid of [...estado.dispensados.keys()]) if (!noServidor.has(tid)) estado.dispensados.delete(tid);
   }
   estado.primeiraSinc = false;
   if (janelaMudou) aplicarGrade();
@@ -5123,16 +5168,16 @@ async function sincronizarTerminaisAgora() {
 
 // janela voltou ao foco: a aba ativa e os painéis da grade à vista contam como vistos
 window.addEventListener("focus", () => {
+  nativo.chamar("focou"); // o app voltou ao foco: nenhuma janela do Cais segue piscando na barra de tarefas
   const t = estado.terminais.get(estado.abaAtiva);
   if (t) marcarVisto(t);
   marcarPaineisAVista();
   repintarEstados(); // PRONTO visto vira LIVRE em todas as superfícies; o toast de N1 da aba à vista sai
 });
 
-// outra janela (principal ou destacada) dispensou um erro ou viu uma saída no meio do turno
+// outra janela (principal ou destacada) viu uma saída no meio do turno (Dispensar e visto chegam pelo push)
 window.addEventListener("storage", (e) => {
-  if (e.key !== CHAVE_DISPENSADOS && e.key !== CHAVE_SAIU_NO_TURNO && e.key !== null) return;
-  estado.dispensados = lerMapaLocal(CHAVE_DISPENSADOS, estado.dispensados);
+  if (e.key !== CHAVE_SAIU_NO_TURNO && e.key !== null) return;
   estado.saiuNoTurno = lerMapaLocal(CHAVE_SAIU_NO_TURNO, estado.saiuNoTurno);
   for (const t of estado.terminais.values()) { t.kUlt = codigoPartida(t); t.chaveUlt = chaveAvisoN1(t); atualizarAba(t); }
   repintarEstados();
@@ -8423,7 +8468,7 @@ function pintarPasse(t) {
     el("span", { class: "ps-rot" }, rotulo), el("span", { class: "ps-val" + (mono ? " mono" : "") }, valor));
   // N1: o que pedem, ao lado do código (num grid de seis painéis, sem precisar focar o painel); ERRO ganha "Dispensar"
   const segN1 = ehN1(k) && (detN1 || k === "erro")
-    ? el("span", { class: "ps-seg ps-pedido", title: i.detalhe || rotEst },
+    ? el("span", { class: "ps-seg ps-pedido", title: detalheDe(i) || rotEst },
       detN1 ? el("span", { class: "ps-pedido-txt" }, detN1) : null,
       k === "erro" ? el("button", { class: "btn btn-sm ps-dispensar", type: "button", title: tx("dispensarErroDica"), onclick: () => dispensarErro(estado.terminais.get(i.tid)) }, tx("dispensar")) : null)
     : null;
@@ -9664,6 +9709,8 @@ function acoesPaleta() {
     { rotulo: gaveta.aberta ? tx("esconderArquivosTocados") : tx("mostrarArquivosTocados"), icone: "files", atalho: "Ctrl Shift E", busca: tx("painelArquivosGaveta"), acao: () => alternarGaveta() },
     { rotulo: tx("buscarConversas"), icone: "text-search", atalho: "Ctrl Shift F", busca: tx("procurarTexto"), acao: (q) => { if (q) campoBusca.value = q; abrirBusca(); } },
     { rotulo: tx("proximaAbaAguardandoVoce"), icone: "arrow-right", atalho: "Ctrl Shift A", busca: `${tx("filaEsperando")} ${tx("buscaAtencao")}`, acao: () => irParaProximaAguardando() },
+    ...(contarEstados(estado.terminais.values()).pronto
+      ? [{ rotulo: tx("marcarTodasVistas"), icone: "check-circle", busca: tx("marcarTodasVistasBusca"), acao: () => marcarTodasVistas() }] : []),
     ...(estado.terminais.has(estado.abaAtiva) && codigoPartida(estado.terminais.get(estado.abaAtiva)) === "erro"
       ? [{ rotulo: tx("dispensarErro"), icone: "check", busca: tx("dispensarErroDica"), acao: () => dispensarErro(estado.terminais.get(estado.abaAtiva)) }] : []),
     { rotulo: temaAtual() === "claro" ? tx("temaEscuro") : tx("temaClaro"), icone: temaAtual() === "claro" ? "moon" : "sun", busca: tx("alternarTemaAparencia"), acao: () => aplicarTema(temaAtual() === "claro" ? "escuro" : "claro", true) },
@@ -9830,16 +9877,359 @@ $("#btn-preferencias").addEventListener("pointerenter", () => carregarRegistrosT
 $("#btn-preferencias").addEventListener("focus", () => carregarRegistrosTunel());
 $("#conexao-tentar").addEventListener("click", () => { conexao.tentativa = 0; conexao.verificar(); });
 
+// =========================================================================
+// avisos fora do app: ponte nativa (pywebview js_api), notificação do navegador e som próprio
+//   fable-estados §4. A janela que HOSPEDA a aba relata a transição (notificarTransicao); quem decide
+//   se avisa é o Python (co/avisos.py: foco em qualquer janela do Cais, flash da barra de tarefas, toast
+//   agrupado). No modo navegador, a Notification API (se o usuário permitiu) faz o papel do toast.
+// =========================================================================
+const nativo = {
+  tituloEnviado: "",
+  api() { return window.pywebview?.api || null; },
+  /** Chamada à ponte sem nunca lançar (método ausente, janela fechando, ponte ainda não pronta). */
+  chamar(metodo, ...args) {
+    const a = this.api();
+    if (!a || typeof a[metodo] !== "function") return null;
+    try {
+      const r = a[metodo](...args);
+      return r && typeof r.then === "function" ? r.catch(() => null) : Promise.resolve(r);
+    } catch { return null; }
+  },
+  /** O pywebview não espelha document.title na janela nativa: vai por set_title (título, Alt+Tab, barra). */
+  titulo(texto) {
+    if (!texto || texto === this.tituloEnviado) return;
+    if (this.chamar("titulo", texto)) this.tituloEnviado = texto;
+  },
+};
+window.addEventListener("pywebviewready", () => { nativo.tituloEnviado = ""; nativo.titulo(document.title); });
+
+/** Alguma janela do Cais em primeiro plano? Nativo: pergunta ao Python (vale para as destacadas também). */
+async function appEmFoco() {
+  const r = nativo.chamar("foco");
+  if (r) {
+    const v = await Promise.race([r, new Promise((ok) => setTimeout(() => ok(null), 400))]);
+    if (typeof v === "boolean") return v;
+  }
+  return document.hasFocus();
+}
+
+/** Forma plural "other" crua de uma chave ("{n} conversas terminaram"): o Python troca o {n} ao agrupar. */
+function modeloPlural(chave) {
+  const d = I18N.dicionario(idiomaAtual())?.[chave] ?? I18N.dicionario(I18N.PADRAO)?.[chave];
+  return d && typeof d === "object" ? (d.other ?? Object.values(d).pop()) : (d || "");
+}
+
+function dadosAviso(t, tipo) {
+  const rot = tituloPartida(t);
+  const det = detalheCurto(t, 160);
+  return {
+    tipo, tid: t.info.tid, chave: chaveAvisoN1(t),
+    titulo: tipo === "n1" ? fraseN1(t) : tx("terminouAnuncio", { rot }),
+    corpo: [t.info.hub_nome, tipo === "n1" ? det : ""].filter(Boolean).join(" · "),
+    varios: modeloPlural(tipo === "n1" ? "conversasAguardamVoce" : "conversasTerminaram"),
+  };
+}
+
+/** Transição relatada por notificarTransicao (a aba não está à vista). Som e aviso fora do app. */
+function avisarFora(t, tipo) {
+  som.aoTransitar(tipo === "n1" ? "precisa" : "terminou");
+  const dados = dadosAviso(t, tipo);
+  if (nativo.chamar("avisar", dados)) return; // janela nativa: o Python decide (foco, junção, teto)
+  notificacaoNavegador.avisar(dados);
+}
+
+// ---- modo navegador: Notification API (só com permissão dada num gesto, nas preferências) ------------
+const notificacaoNavegador = {
+  pronto: [], timer: 0, ult: 0,
+  disponivel: () => typeof window.Notification === "function" && !window.pywebview,
+  permitida() { return this.disponivel() && Notification.permission === "granted"; },
+  async pedir() {
+    if (!this.disponivel()) return;
+    try { await Notification.requestPermission(); } catch { /* bloqueado pelo navegador */ }
+    toast(this.permitida() ? tx("notifNavegadorLigadas") : tx("notifNavegadorNegadas"), this.permitida() ? "ok" : "aviso", { duracao: 4000 });
+  },
+  mostrar(titulo, corpo, tag) {
+    try {
+      const n = new Notification(titulo, { body: corpo || "", tag, silent: true });
+      n.onclick = () => { window.focus(); if (this.alvo && estado.terminais.has(this.alvo)) ativarAba(this.alvo); n.close(); };
+    } catch { /* sem suporte */ }
+  },
+  avisar(d) {
+    if (!this.permitida() || document.hasFocus()) return;
+    if (d.tipo === "n1") { this.alvo = d.tid; this.mostrar(d.titulo, d.corpo, "cais-n1"); return; }
+    // PRONTO: agrupa 10 s, no máximo uma a cada 30 s (fable-estados §4.4)
+    this.pronto.push(d);
+    if (this.timer) return;
+    const espera = Math.max(10000, this.ult + 30000 - Date.now());
+    this.timer = setTimeout(() => {
+      this.timer = 0;
+      const itens = this.pronto.filter((x) => codigoPartida(estado.terminais.get(x.tid) || { info: {} }) === "pronto");
+      this.pronto = [];
+      if (!itens.length || document.hasFocus()) return;
+      this.ult = Date.now();
+      this.alvo = itens[0].tid;
+      if (itens.length === 1) this.mostrar(itens[0].titulo, itens[0].corpo, "cais-pronto");
+      else this.mostrar(txp("conversasTerminaram", itens.length), itens.map((x) => tituloPartida(estado.terminais.get(x.tid))).join(" · "), "cais-pronto");
+    }, espera);
+  },
+};
+
+// ---- som próprio (WebAudio, sintetizado; nenhum arquivo) ------------------------------------------------
+//   Identidade: cais/porto — o sino de embarque de um painel de portões, tocado de leve. Desenho em
+//   DESIGN.md (seção Som). Parciais = [razão da frequência, ganho relativo, fração do decaimento].
+//   (a) "Precisa de você": duas batidas de sino suave subindo uma quinta justa (Mi5 → Si5). Os parciais
+//       2,76 e 5,40 são os de uma barra/sino livre (inarmônicos leves: dão o "metal" sem estridência) e
+//       somem antes da fundamental; um passa-baixa a 3,2 kHz tira o brilho. Ataque 8 ms, cauda ~0,6 s.
+//   (b) "Terminou": um "toc" só, uma oitava abaixo da 1ª nota do sino (Mi4), curto como uma tecla de
+//       marimba: parcial 3,93 (o da barra de madeira afinada) que morre em ~40 ms, ataque 4 ms, cauda 0,22 s.
+const SOM_PRECISA = Object.freeze({
+  notas: [{ f: 659.25, em: 0 }, { f: 987.77, em: 0.15 }], // Mi5 → Si5 (quinta justa ascendente)
+  parciais: [[1, 1, 1], [2.756, 0.22, 0.45], [5.404, 0.07, 0.25]],
+  ataque: 0.008, decaimento: 0.6, ganho: 0.30, passaBaixa: 3200,
+});
+const SOM_TERMINOU = Object.freeze({
+  notas: [{ f: 329.63, em: 0 }], // Mi4
+  parciais: [[1, 1, 1], [3.932, 0.28, 0.18], [9.538, 0.05, 0.08]],
+  ataque: 0.004, decaimento: 0.22, ganho: 0.34, passaBaixa: 2400,
+});
+const SOM_INTERVALO_MS = 4000;          // anti-spam: no máximo 1 som a cada 4 s (entre janelas: localStorage)
+const SOM_VOLUMES = { baixo: 0.35, medio: 0.6, alto: 0.9 };
+const CHAVE_SOM = "cais-som";           // preferências (por aparelho): {precisa, terminou, volume}
+const CHAVE_SOM_ULT = "cais-som-ult";   // instante do último som tocado por qualquer janela
+
+const som = {
+  ctx: null, pendente: null, timer: 0, ult: 0,
+  // fonte: o servidor (GET/PUT /api/preferencias/som). A janela nativa roda em modo privado e muda de porta
+  // a cada início, então o localStorage é só o espelho entre as janelas abertas desta execução.
+  prefs() {
+    let p = {};
+    try { p = JSON.parse(armazenamento.ler(CHAVE_SOM) || "{}") || {}; } catch {}
+    const modo = (v, padrao) => (["desligado", "semFoco", "sempre"].includes(v) ? v : padrao);
+    // padrão: "precisa de você" só com o app sem foco; "terminou" desligado
+    return { precisa: modo(p.precisa, "semFoco"), terminou: modo(p.terminou, "desligado"), volume: SOM_VOLUMES[p.volume] ? p.volume : "medio" };
+  },
+  definir(campo, valor) {
+    const p = this.prefs();
+    p[campo] = valor;
+    armazenamento.gravar(CHAVE_SOM, JSON.stringify(p));
+    api("PUT", "/api/preferencias/som", { [campo]: valor }).catch((e) => toast(e.message, "erro"));
+  },
+  async carregar() {
+    try {
+      const r = await api("GET", "/api/preferencias/som");
+      if (r && typeof r === "object") armazenamento.gravar(CHAVE_SOM, JSON.stringify(r));
+    } catch { /* backend antigo: fica o local */ }
+  },
+  contexto() {
+    const C = window.AudioContext || window.webkitAudioContext;
+    if (!C) return null;
+    if (!this.ctx) { try { this.ctx = new C(); } catch { return null; } }
+    if (this.ctx.state === "suspended") this.ctx.resume().catch(() => {});
+    return this.ctx;
+  },
+  /** Desenha um som (SOM_PRECISA/SOM_TERMINOU) agora. */
+  tocar(desenho) {
+    const ctx = this.contexto();
+    // ainda "suspended" (nenhum gesto desde que abriu): agendar agora empilharia tudo para o primeiro clique
+    if (!ctx || ctx.state !== "running") return false;
+    const vol = SOM_VOLUMES[this.prefs().volume];
+    const t0 = ctx.currentTime + 0.02;
+    const filtro = ctx.createBiquadFilter();
+    filtro.type = "lowpass";
+    filtro.frequency.value = desenho.passaBaixa;
+    filtro.Q.value = 0.5;
+    filtro.connect(ctx.destination);
+    let fim = t0;
+    for (const nota of desenho.notas) {
+      for (const [razao, ganho, fracao] of desenho.parciais) {
+        const ini = t0 + nota.em;
+        const dur = desenho.decaimento * fracao;
+        const osc = ctx.createOscillator();
+        const g = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.value = nota.f * razao;
+        g.gain.setValueAtTime(0.0001, ini);
+        g.gain.linearRampToValueAtTime(desenho.ganho * ganho * vol, ini + desenho.ataque);
+        g.gain.exponentialRampToValueAtTime(0.0001, ini + desenho.ataque + dur);
+        osc.connect(g).connect(filtro);
+        osc.start(ini);
+        osc.stop(ini + desenho.ataque + dur + 0.05);
+        fim = Math.max(fim, ini + desenho.ataque + dur + 0.05);
+      }
+    }
+    setTimeout(() => { try { filtro.disconnect(); } catch {} }, (fim - ctx.currentTime + 0.2) * 1000);
+    return true;
+  },
+  /** Prévia ("Ouvir"): ignora preferências e anti-spam. */
+  ouvir(qual) { this.tocar(qual === "terminou" ? SOM_TERMINOU : SOM_PRECISA); },
+  /** Transição relatada: respeita a preferência, o foco e o intervalo mínimo (o mais urgente espera a vez). */
+  async aoTransitar(qual) {
+    const modo = this.prefs()[qual];
+    if (modo === "desligado") return;
+    if (modo === "semFoco" && await appEmFoco()) return;
+    // daqui até o disparo é síncrono: numa rajada, as chamadas que voltaram do await passam aqui uma de cada
+    // vez, e a primeira que toca já deixa this.ult (e o storage) marcado para as seguintes
+    const falta = this.falta();
+    if (falta <= 0) { this.disparar(qual); return; }
+    // agrupa: dentro do intervalo, um só toca depois — "precisa de você" vence "terminou"
+    if (this.pendente !== "precisa") this.pendente = qual;
+    this.agendarPendente(falta);
+  },
+  /** ms até poder tocar de novo: o último som desta janela (memória: vale sem storage) ou de qualquer outra. */
+  falta() {
+    const ult = Math.max(Number(armazenamento.ler(CHAVE_SOM_ULT)) || 0, this.ult || 0);
+    return ult + SOM_INTERVALO_MS - Date.now();
+  },
+  agendarPendente(falta) {
+    if (this.timer) return;
+    this.timer = setTimeout(() => {
+      this.timer = 0;
+      const resta = this.falta(); // outra janela pode ter tocado no intervalo: espera de novo
+      if (resta > 0) { this.agendarPendente(resta); return; }
+      const q = this.pendente;
+      this.pendente = null;
+      if (q) this.disparar(q);
+    }, falta + 30);
+  },
+  disparar(qual) {
+    if (!this.tocar(qual === "terminou" ? SOM_TERMINOU : SOM_PRECISA)) return;
+    this.ult = Date.now();
+    armazenamento.gravar(CHAVE_SOM_ULT, String(this.ult));
+  },
+};
+// o AudioContext só sai de "suspended" num gesto: o primeiro clique ou tecla destrava (depois, toca sem gesto)
+for (const ev of ["pointerdown", "keydown"]) window.addEventListener(ev, () => som.contexto(), { once: true, capture: true });
+
+function itensSomPreferencias() {
+  const p = som.prefs();
+  const modos = (campo, qual) => [
+    ...[["desligado", tx("somDesligado")], ["semFoco", tx("somSemFoco")], ["sempre", tx("somSempre")]].map(([v, r]) => ({
+      rotulo: r, local: true, marcado: p[campo] === v, acao: () => som.definir(campo, v),
+    })),
+    { separador: true },
+    { rotulo: tx("somOuvir"), icone: "play", local: true, acao: () => som.ouvir(qual) },
+  ];
+  const rotModo = (v) => ({ desligado: tx("somDesligado"), semFoco: tx("somSemFoco"), sempre: tx("somSempre") })[v];
+  const itens = [
+    { separador: true },
+    { titulo: tx("somEAvisos") },
+    { rotulo: tx("somPrecisa"), icone: "bell", local: true, dica: tx("somPrecisaDica"), selo: { texto: rotModo(p.precisa) }, filhos: modos("precisa", "precisa") },
+    { rotulo: tx("somTerminou"), icone: "check", local: true, dica: tx("somTerminouDica"), selo: { texto: rotModo(p.terminou) }, filhos: modos("terminou", "terminou") },
+    {
+      rotulo: tx("somVolume"), icone: "volume", local: true, selo: { texto: tx(`somVolume_${p.volume}`) },
+      filhos: Object.keys(SOM_VOLUMES).map((v) => ({
+        rotulo: tx(`somVolume_${v}`), local: true, marcado: p.volume === v, acao: () => { som.definir("volume", v); som.ouvir("precisa"); },
+      })),
+    },
+  ];
+  if (notificacaoNavegador.disponivel() && estado.janelaNativa === false) {
+    const st = Notification.permission;
+    itens.push({
+      rotulo: tx("notifNavegador"), icone: "monitor", local: true, dica: tx("notifNavegadorDica"),
+      selo: { texto: st === "granted" ? tx("ligado") : st === "denied" ? tx("notifNavegadorBloqueadas") : tx("desligado"), tom: st === "granted" ? "ok" : undefined },
+      desabilitado: st !== "default", acao: () => notificacaoNavegador.pedir(),
+    });
+  }
+  return itens;
+}
+
+// ---- push (WebSocket): /ws/eventos → sincroniza na hora; o polling vira rede de segurança ----------------
+//   Qualquer mensagem (evento, subagente, aba aberta/fechada, visto, dispensado, túnel, ressincronizar, olá)
+//   → /api/terminais com debounce de 150 ms. Janela oculta: sincroniza direto (o WebView estrangula
+//   setTimeout em janela minimizada — exatamente o caso do N1 sem foco). Sem mensagem por 45 s (o ping vem
+//   a cada ~20 s), erro ou fechamento: o polling volta ao ritmo normal e o socket é refeito com espera crescente.
+//   WebSocket e não SSE: todas as janelas do app dividem o mesmo perfil do WebView2, e um EventSource aberto
+//   por janela come o limite de 6 conexões HTTP/1.1 por host (com 6 janelas, todo fetch ficaria pendente).
+//   WebSocket não entra nessa conta. /api/eventos/stream (SSE) continua no servidor só como alternativa.
+const PUSH_DEBOUNCE_MS = 150;
+const PUSH_SILENCIO_MS = 45000;
+const POLLING_COM_PUSH_MS = 20000;
+const POLLING_COM_PUSH_TRABALHANDO_MS = 8000; // transições só por tempo (Esc, teto do SUBAG) e queda do agente não vêm pelo push
+const push = { es: null, ok: false, timer: 0, vigia: 0, tentativas: 0, religar: 0, sessoes: false };
+
+function ligarPush() {
+  if (typeof window.WebSocket !== "function" || !TOKEN || push.es) return;
+  let es;
+  const proto = location.protocol === "https:" ? "wss" : "ws";
+  try { es = new WebSocket(`${proto}://${location.host}/ws/eventos?token=${encodeURIComponent(TOKEN)}`); } catch { return; }
+  push.es = es;
+  es.onmessage = (ev) => {
+    let m = null;
+    try { m = JSON.parse(ev.data); } catch { return; }
+    const voltou = !push.ok;
+    push.ok = true;
+    push.tentativas = 0;
+    vigiarPush();
+    if (voltou) agendarPolling(); // ritmo de rede de segurança
+    if (!m || m.tipo === "ping") return;
+    if (["aba_aberta", "aba_fechada", "ola", "ressincronizar"].includes(m.tipo)
+      || (m.tipo === "evento" && ["SessionStart", "SessionEnd", "Stop", "UserPromptSubmit"].includes(m.evento))) push.sessoes = true;
+    sincronizarPeloPush();
+  };
+  // erro sempre vem seguido de close; o close (token recusado, servidor caiu ou reiniciou) refaz com espera
+  es.onclose = () => { if (push.es === es) derrubarPush(); };
+}
+
+function derrubarPush() {
+  const estava = push.ok;
+  const velho = push.es;
+  push.es = null; // antes do close: o onclose do socket velho não derruba de novo
+  try { velho?.close(); } catch {}
+  push.es = null;
+  push.ok = false;
+  clearTimeout(push.vigia);
+  if (estava) agendarPolling();
+  clearTimeout(push.religar);
+  push.tentativas++;
+  push.religar = setTimeout(ligarPush, Math.min(60000, 3000 * 2 ** Math.min(push.tentativas - 1, 4)));
+}
+
+function vigiarPush() {
+  clearTimeout(push.vigia);
+  push.vigia = setTimeout(() => derrubarPush(), PUSH_SILENCIO_MS);
+}
+
+function sincronizarPeloPush() {
+  const rodar = () => {
+    push.timer = 0;
+    const sessoes = push.sessoes;
+    push.sessoes = false;
+    sincronizarTerminais().then(() => {
+      if (sessoes && !MODO_JANELA && document.visibilityState === "visible" && estado.abaAtiva === "painel" && estado.hubAtual) carregarSessoes();
+    }).catch(() => {});
+  };
+  if (document.visibilityState !== "visible") { clearTimeout(push.timer); rodar(); return; } // sincronizarTerminais já junta chamadas
+  if (!push.timer) push.timer = setTimeout(rodar, PUSH_DEBOUNCE_MS);
+}
+
+/** "Marcar todas como vistas" (paleta): o servidor marca todas as abertas no estado atual. */
+async function marcarTodasVistas() {
+  for (const t of estado.terminais.values()) estado.vistos.set(t.info.tid, t.info.estado_desde || null);
+  repintarEstados();
+  try { await api("POST", "/api/terminais/vistos", {}); } catch (e) { toast(e.message, "erro"); }
+  sincronizarTerminais();
+}
+
 // ---- polling: setTimeout encadeado (nunca duas rodadas em voo) e pausa com a janela oculta ------------
 //   Com a janela oculta as conversas param; as abas continuam num ritmo lento (o título "(N)" da janela e
 //   os avisos de transição dependem delas). Ao voltar a ficar visível, roda na hora.
+//   Com o push (SSE) de pé, o polling é só rede de segurança: 20 s (8 s com alguma aba trabalhando, porque
+//   Esc, teto do SUBAG e queda do agente dependem de tempo e não passam pelo push).
 const POLLING_MS = 5000;
 const POLLING_OCULTO_MS = 15000;
 const polling = { timer: null, emVoo: false };
 
+function intervaloPolling() {
+  if (push.ok) {
+    const trabalhando = [...estado.terminais.values()].some((t) => ehN3(codigoPartida(t)));
+    return trabalhando ? POLLING_COM_PUSH_TRABALHANDO_MS : POLLING_COM_PUSH_MS;
+  }
+  return document.visibilityState === "visible" ? POLLING_MS : POLLING_OCULTO_MS;
+}
+
 function agendarPolling(ms = null) {
   clearTimeout(polling.timer);
-  polling.timer = setTimeout(rodadaPolling, ms ?? (document.visibilityState === "visible" ? POLLING_MS : POLLING_OCULTO_MS));
+  polling.timer = setTimeout(rodadaPolling, ms ?? intervaloPolling());
 }
 
 async function rodadaPolling() {
@@ -9864,12 +10254,13 @@ document.addEventListener("visibilitychange", () => {
     if (polling.emVoo) return;
     rodadaPolling(); // voltou: atualiza já
   } else if (!polling.emVoo) {
-    agendarPolling(POLLING_OCULTO_MS);
+    agendarPolling(push.ok ? null : POLLING_OCULTO_MS);
   }
 });
 
 (async function iniciar() {
   await I18N.pronto;
+  armazenamento.apagar(CHAVE_DISPENSADOS_ANTIGA); // "Dispensar" passou para o servidor
   iniciarTema();
   aplicarLarguraJanela();
   $("#chk-arquivadas").checked = armazenamento.ler("co-arquivadas") === "1";
@@ -9891,11 +10282,13 @@ document.addEventListener("visibilitychange", () => {
   api("GET", "/api/saude").then((s) => { if (s?.inicio) conexao.inicio = s.inicio; }).catch(() => {});
   idiomas.iniciado = true;
   await sincronizarIdiomaServidor();
+  som.carregar(); // preferências de som (servidor: o localStorage da janela nativa não sobrevive a reabrir)
   await carregarClis().catch(() => {}); // agentes antes das abas: selo e capacidades já na primeira pintura
   carregarRegistrosTunel().catch(() => {});
   api("GET", "/api/janelas").then((r) => { estado.janelaNativa = !!r?.nativo; }).catch(() => {});
   renderPainel();
   await sincronizarTerminais();
+  ligarPush(); // push (WebSocket): mudanças de estado chegam na hora (o polling vira rede de segurança)
   // janela destacada: só a grade do grupo (ou a aba); nada de Início, reabrir ou Projeto selecionado
   if (MODO_JANELA) {
     const primeira = primeiraAbaDaJanela();

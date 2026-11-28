@@ -104,6 +104,10 @@ def main() -> int:
         return escolha[0] if escolha else None
 
     destacadas: list = []  # janelas de snap-out vivas (fecham junto com a principal)
+    # avisos nativos (foco, flash, toast) — um para o processo; cada janela ganha a sua ponte js_api
+    from co.avisos import ApiJanela, Avisos
+
+    avisos = Avisos()
 
     def abrir_janela(titulo: str, url: str, ao_fechar):
         """Snap-out: janela nativa nova com o mesmo app (?janela=&grupo=|&aba=).
@@ -115,7 +119,11 @@ def main() -> int:
 
         from co import icone
 
-        w = webview.create_window(titulo, url, width=1200, height=800, min_size=(640, 400))
+        ref: dict = {"w": None}
+        w = webview.create_window(
+            titulo, url, width=1200, height=800, min_size=(640, 400), js_api=ApiJanela(avisos, lambda: ref["w"])
+        )
+        ref["w"] = w
         if w is None:
             return None
         icone.registrar_icone(w)
@@ -160,7 +168,8 @@ def main() -> int:
             # Antes da primeira janela: o botão da barra de tarefas vira "Cais", não "Python".
             icone.definir_app_id()
             janela["w"] = webview.create_window(
-                config.NOME_PRODUTO, url, width=1400, height=900, min_size=(900, 600)
+                config.NOME_PRODUTO, url, width=1400, height=900, min_size=(900, 600),
+                js_api=ApiJanela(avisos, lambda: janela["w"]),
             )
             # Toda janela criada pelo app passa por registrar_icone (WM_SETICON ao ser mostrada).
             icone.registrar_icone(janela["w"])

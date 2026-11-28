@@ -22,11 +22,12 @@ from typing import Any, Callable
 from urllib.parse import urlencode, urlparse
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, anexos, area_transferencia, titulo, busca, clis, config, contexto, estado, hook, i18n, launcher, repo, sessions, tunel, tunel_registro, workspaces
+from . import __version__, anexos, area_transferencia, titulo, busca, clis, config, contexto, estado, hook, i18n, launcher, push, repo, sessions, tunel, tunel_registro, workspaces
 from .i18n import M
 from .pty_bridge import GerenciadorTerminais, ponte_async, sem_consultas
 from .store import (
@@ -59,6 +60,11 @@ HEADERS_CONTEXTO = {
     "cli": "X-CO-Cli",
 }
 EVENTOS_PESADOS = ("Stop", "SessionEnd")
+# Push (GET /api/eventos/stream): heartbeat e intervalo da conferência de eventos novos no banco
+# (os do hook exec — SessionStart, Notification, StopFailure — não passam por /api/hook).
+SSE_HEARTBEAT_S = 20.0
+SSE_TICK_S = 1.0
+CUTUCAR = "_cutucar"  # item interno do barramento: "confira o banco já" (não vai para o front)
 
 
 def valor_header(valor: str | None) -> str | None:
@@ -250,6 +256,15 @@ class TerminalIn(BaseModel):
     cli: str | None = None  # perfil do agente (co/clis); ausente = o padrão do Projeto, senão claude
     comando: str | None = None  # comando avulso (agente personalizado sem cadastro)
     pasta_principal: str | None = None  # workspace: alias da pasta que vira o cwd desta conversa
+    prompt: str | None = None  # mensagem inicial (só modo novo, agente que aceita): vai como argumento do CLI
+
+
+class VistoIn(BaseModel):
+    estado_desde: str | None = None  # o estado_desde que o front viu; ausente = o atual da aba
+
+
+class VistosIn(BaseModel):
+    tids: list[str] | None = None  # None = todas as abas abertas ("marcar todas como vistas")
 
 
 class ArquivarIn(BaseModel):
@@ -296,6 +311,18 @@ class AbrirExternoIn(BaseModel):
 
 class IdiomaIn(BaseModel):
     idioma: str
+
+
+PREF_SOM = "som_avisos"
+SOM_MODOS = ("desligado", "semFoco", "sempre")
+SOM_VALIDOS = {"precisa": SOM_MODOS, "terminou": SOM_MODOS, "volume": ("baixo", "medio", "alto")}
+SOM_PADRAO = {"precisa": "semFoco", "terminou": "desligado", "volume": "medio"}
+
+
+class SomIn(BaseModel):
+    precisa: str | None = None
+    terminou: str | None = None
+    volume: str | None = None
 
 
 class CliPersonalizadoIn(BaseModel):
@@ -363,6 +390,20 @@ def criar_app(
     # Hook HTTP: o agente manda X-CO-Token=$CO_HOOK_TOKEN; o launcher põe o token do app no ambiente da aba.
     launcher.definir_token_hook(app.state.token)
     app.state.hook_settings = launcher.escrever_hook_settings(config.data_dir(), porta=porta)
+    # Nenhuma aba existe nesta partida: json MCP de túnel que sobrou (crash) leva um token morto.
+    try:
+        launcher.limpar_configs_tunel_orfas(set(), porta_propria=porta)
+    except Exception:  # noqa: BLE001 — limpeza nunca impede o app de subir
+        pass
+    # Push para o front (SSE) e "visto"/"dispensado" por aba, em memória (tids morrem com o processo).
+    app.state.push = push.Barramento()
+    app.state.sse_heartbeat_s = SSE_HEARTBEAT_S
+    app.state.sse_tick_s = SSE_TICK_S
+    app.state.sse_limite = None  # testes: encerra o stream depois de N mensagens
+    app.state.sse_prazo_s = None  # testes: encerra o stream depois de N s (nunca pendura a suíte)
+    app.state.marcas: dict[str, dict[str, Any]] = {}  # tid → {visto_*, dispensado_*}
+    app.state.marcas_trava = threading.Lock()
+    app.state.cauda_cache: dict[str, tuple[tuple[int, int], float | bool]] = {}  # transcript → ((size, mtime_ns), Esc?)
     app.state.pos_hook = FilaPosHook(lambda: app.state.store)
     app.state.perfis: dict[str, clis.PerfilCLI] = {}  # tid → perfil resolvido na abertura da aba
     # Título pelo assunto: a thread chama o modelo leve (só no app de verdade; testes e previews não).
@@ -416,6 +457,18 @@ def criar_app(
             detail = str(i18n.traduzir(detail, _idioma(request)))
         return JSONResponse({"detail": detail}, status_code=exc.status_code, headers=getattr(exc, "headers", None))
 
+    @app.exception_handler(RequestValidationError)
+    async def traduzir_validacao(request: Request, exc: RequestValidationError) -> JSONResponse:
+        """422 do FastAPI: uma frase curta no idioma da requisição (os campos vão em `campos`)."""
+        campos = []
+        for e in exc.errors()[:8]:
+            loc = [str(p) for p in (e.get("loc") or ()) if p not in ("body", "query", "path")]
+            nome = ".".join(loc) or "body"
+            if nome not in campos:
+                campos.append(nome)
+        texto = i18n.t("api.requisicao_invalida", _idioma(request), campos=", ".join(campos) or "?")
+        return JSONResponse({"detail": texto, "campos": campos}, status_code=422)
+
     @app.get("/api/saude")
     def saude(request: Request) -> dict[str, Any]:
         """O front consulta para saber se o servidor voltou (banner de desconexão).
@@ -444,6 +497,36 @@ def criar_app(
         st().definir_preferencia(i18n.PREF_IDIOMA, codigo)
         return _idioma_dto(codigo, True)
 
+    # ---- som dos avisos (preferência persistida: a janela nativa roda em modo privado e muda de porta a
+    #      cada início, então o localStorage do front não sobrevive a reabrir o app) ----------------------
+
+    def _som_dto() -> dict[str, Any]:
+        try:
+            salvo = json.loads(st().preferencia(PREF_SOM) or "{}")
+        except ValueError:
+            salvo = {}
+        salvo = salvo if isinstance(salvo, dict) else {}
+        dto = dict(SOM_PADRAO)
+        for campo, validos in SOM_VALIDOS.items():
+            if salvo.get(campo) in validos:
+                dto[campo] = salvo[campo]
+        return dto
+
+    @app.get("/api/preferencias/som")
+    def obter_som() -> dict[str, Any]:
+        """{precisa, terminou: desligado|semFoco|sempre, volume: baixo|medio|alto} (padrão: semFoco, desligado, medio)."""
+        return _som_dto()
+
+    @app.put("/api/preferencias/som")
+    def definir_som(body: SomIn) -> dict[str, Any]:
+        dto = _som_dto()
+        for campo, valor in body.model_dump(exclude_none=True).items():
+            if valor not in SOM_VALIDOS[campo]:
+                raise HTTPException(400, M("api.requisicao_invalida", campos=campo))
+            dto[campo] = valor
+        st().definir_preferencia(PREF_SOM, json.dumps(dto))
+        return dto
+
     # ---- hook HTTP do agente (CO_HOOK_MODO=http) ------------------------------
 
     @app.post("/api/hook")
@@ -471,12 +554,20 @@ def criar_app(
         tipo = hook.normalizar_evento(evento, ctx.cli).get("hook_event_name")
         if tipo in EVENTOS_PESADOS:
             app.state.pos_hook.enfileirar(evento, ctx)
-        if ctx.cli == hook.CLI_PADRAO and ctx.tid and tipo in ("Stop", "UserPromptSubmit") and launcher.tunel_ligado():
+        tunel_no_hook = ctx.cli == hook.CLI_PADRAO and ctx.tid and tipo in ("Stop", "UserPromptSubmit") and launcher.tunel_ligado()
+        extra = None
+        if tunel_no_hook:
             try:
                 extra = await asyncio.to_thread(_tunel_no_hook, tipo, ctx.tid, request)
             except Exception:  # noqa: BLE001 — o túnel nunca atrapalha o hook
                 hook._log_excecao()
                 extra = None
+        # Push depois do túnel: um Stop que o túnel continua já tem o otimista quando o front reconsultar.
+        if tipo in hook.EVENTOS_SUBAGENTE:  # não entram em `eventos`: o push avisa direto (chips)
+            app.state.push.publicar("subagente", ctx.tid, evento=tipo)
+        else:  # gravado em `eventos`: o stream confere o banco já (o mesmo caminho dos eventos do hook exec)
+            app.state.push.publicar(CUTUCAR)
+        if tunel_no_hook:
             if tipo == "Stop" and extra:
                 return extra
             if tipo == "UserPromptSubmit" and extra:
@@ -617,6 +708,9 @@ def criar_app(
         idioma_app = _idioma_do_app(request)
         for d in m.get("destinos") or []:
             _agendar_auto_entrega(m["id"], d["tid"], idioma_app)
+            app.state.push.publicar("tunel", d["tid"], canal=m.get("canal_id"))
+        if de != tunel.VOCE:
+            app.state.push.publicar("tunel", de, canal=m.get("canal_id"))
         return _mensagem_dto(m, _idioma(request))
 
     def _linha_entrega(m: dict[str, Any], idioma_app: str) -> str:
@@ -685,6 +779,7 @@ def criar_app(
                     _agendar_auto_entrega(mid, tid, idioma_app, tentativa + 1, reagendar)
                 return
             _escrever_no_terminal(term, _linha_entrega(m, idioma_app), automatico=True)
+            app.state.push.publicar("tunel", tid)
         except Exception:  # noqa: BLE001 — a entrega automática nunca derruba nada
             hook._log_excecao()
         finally:
@@ -740,6 +835,7 @@ def criar_app(
             if ganhou:
                 _escrever_no_terminal(app.state.terminais.obter(tid), linha)
                 entregues.append(tid)
+                app.state.push.publicar("tunel", tid)
         if not entregues:
             raise HTTPException(409, M("tunel.agente_parado"))
         return {"entregues": entregues, "na_fila": fila, "mensagem": _mensagem_dto(t.mensagem(mensagem_id), _idioma(request))}
@@ -777,6 +873,8 @@ def criar_app(
         t = _tun()
         linhas = t.ler(tid)
         app.state.tunel_bloqueios.pop(tid, None)
+        if linhas:
+            app.state.push.publicar("tunel", tid)
         idioma = _idioma(request)
         nomes = {}
         saida = []
@@ -1516,10 +1614,10 @@ def criar_app(
             r.update(
                 estado="encerrado" if term.encerrado else None,
                 estado_desde=estado.iso(term.encerrado_em) if term.encerrado_em else None,
-                detalhe=None, evento=None, precisa_de_voce=False, titulo_sessao=None,
+                detalhe=None, detalhe_codigo=None, evento=None, precisa_de_voce=False, titulo_sessao=None,
                 claude_ativo=None, saida=None, subagentes_ativos=[],
             )
-            return r
+            return _com_marcas(term.tid, r)
         sid = term.lancamento.session_id
         s = st().sessao(sid) if sid else None
         caminho = _transcript_de(s) if s else None
@@ -1537,14 +1635,81 @@ def criar_app(
                 claude=term.estado_claude(),
                 otimista_desde=_otimista_valido(term) if perfil.caps.hooks == "completo" else None,
                 hooks=perfil.caps.hooks,
+                subagentes_mtime=(lambda: estado.mtime_subagentes(caminho, sid)) if caminho else None,
+                interrompido=(lambda: _cauda_interrompida(caminho)) if caminho else None,
             )
         )
         r["titulo_sessao"] = _enriquecer(s, caminho)["titulo"] if s else None
         ativos = r.get("claude_ativo") and not term.encerrado and perfil.caps.hooks == "completo"
         linhas = st().subagentes_do_terminal(term.tid, ativos=True) if ativos else []
+        if linhas and r.get("evento") == "subagentes_sem_atividade":
+            # rede de segurança: os de fundo morreram sem SubagentStop; os chips não podem ficar "rodando"
+            st().encerrar_subagentes_da_aba(term.tid, motivo="sem_atividade")
+            linhas = []
         mapa = _mapa_pastas(hub) if linhas else {}
         r["subagentes_ativos"] = [_subagente_dto(x, mapa) for x in linhas]
+        return _com_marcas(term.tid, r)
+
+    def _cauda_interrompida(caminho: Path) -> float | bool:
+        """estado.marca_interrupcao (False | True | instante da marca) com cache por (tamanho, mtime_ns): aba
+        "trabalhando" parada é consultada a cada poll."""
+        try:
+            info = os.stat(caminho)
+        except OSError:
+            return False
+        chave, cache = (info.st_size, info.st_mtime_ns), app.state.cauda_cache
+        guardado = cache.get(str(caminho))
+        if guardado is not None and guardado[0] == chave:
+            return guardado[1]
+        valor = estado.marca_interrupcao(caminho)
+        if len(cache) > 256:
+            cache.clear()
+        cache[str(caminho)] = (chave, valor)
+        return valor
+
+    def _com_marcas(tid: str, r: dict[str, Any]) -> dict[str, Any]:
+        """Campos de "visto" e "dispensado" (servidor, valem para todas as janelas).
+
+        visto = o estado_desde atual é o que o front marcou como visto; erro_dispensado = o mesmo para o
+        Dispensar do erro (só conta com estado "erro"). Estado novo (outro estado_desde) zera os dois."""
+        with app.state.marcas_trava:
+            m = dict(app.state.marcas.get(tid) or {})
+        desde = r.get("estado_desde")
+        r["visto_em"] = m.get("visto_em")
+        r["visto_estado_desde"] = m.get("visto_estado_desde")
+        r["visto"] = bool(desde) and m.get("visto_estado_desde") == desde
+        r["dispensado_em"] = m.get("dispensado_em")
+        r["dispensado_estado_desde"] = m.get("dispensado_estado_desde")
+        # dispensado: vale para o estado atual qualquer que seja (o front também dispensa "saiu no meio do turno",
+        # cujo estado_desde é saida.em); erro_dispensado: o mesmo, só com estado "erro".
+        r["dispensado"] = bool(desde) and m.get("dispensado_estado_desde") == desde
+        r["erro_dispensado"] = r.get("estado") == "erro" and r["dispensado"]
         return r
+
+    def _gravar_marca(tid: str, tipo: str, desde: str | None) -> bool:
+        """Grava a marca (visto|dispensado) só para a frente: um POST atrasado com estado_desde mais velho
+        que a marca atual não desfaz a mais nova (janela B manda visto(W), atrasa; A manda visto(X>W); o de
+        B chega depois). Devolve se gravou. Marca ou valor sem data legível: grava (como antes)."""
+        with app.state.marcas_trava:
+            m = app.state.marcas.setdefault(tid, {})
+            atual_ts = estado._ts(m.get(f"{tipo}_estado_desde"))
+            novo_ts = estado._ts(desde)
+            if atual_ts is not None and novo_ts is not None and novo_ts < atual_ts:
+                return False
+            m[f"{tipo}_estado_desde"] = desde
+            m[f"{tipo}_em"] = agora()
+            return True
+
+    def _marcar(tid: str, tipo: str, estado_desde: str | None) -> dict[str, Any]:
+        """tipo = "visto" | "dispensado". Guarda o estado_desde que o front viu (não o atual: se o estado
+        mudou entre o front ver e o POST chegar, o estado novo continua não visto)."""
+        term = app.state.terminais.obter(tid)
+        if term is None:
+            raise HTTPException(404, M("aba.nao_encontrada"))
+        desde = (estado_desde or "").strip() or _resumo_terminal(term).get("estado_desde")
+        if _gravar_marca(tid, tipo, desde):
+            app.state.push.publicar(tipo, tid)
+        return _resumo_terminal(term)
 
     def _mapa_pastas(hub: dict[str, Any] | None) -> dict[str, dict[str, Any]]:
         if not _eh_workspace(hub):
@@ -1562,6 +1727,7 @@ def criar_app(
             "alias": prefixo, "nome": nome, "subagent_type": linha.get("subagent_type"),
             "cor": cor.get("cor"), "cor_claro": cor.get("cor_claro"), "pasta": p["pasta"] if p else None,
             "desde": linha.get("inicio"), "tool_use_id": linha.get("tool_use_id"), "descricao": linha.get("descricao"),
+            "agent_id": linha.get("agent_id"), "background": bool(linha.get("background")),
         }
 
     @app.get("/api/terminais/{tid}/subagentes")
@@ -1725,6 +1891,7 @@ def criar_app(
             term.tid, app.state.execucao, hub_id, lanc.modo, lanc.session_id, lanc.extra.get("alvo"), cli=lanc.cli
         )
         st().tocar_hub(hub_id)
+        app.state.push.publicar("aba_aberta", term.tid)
         return term
 
     @app.get("/api/terminais")
@@ -1761,8 +1928,9 @@ def criar_app(
             alvo = st().sessao(body.session_id or "") if body.modo == "resume" else None
             if alvo is not None and alvo["hub_id"] not in (None, hub_id):
                 raise HTTPException(400, M("conversa.de_outro_projeto", session_id=body.session_id))
-        term = _abrir(hub, body.modo, body.session_id, body.cols, body.rows, perfil=perfil, idioma=_idioma(request),
-                      pasta_principal=pasta_principal)
+        prompt = (body.prompt or "").strip() or None  # montar() recusa fora do modo novo / agente sem prompt (400)
+        term = _abrir(hub, body.modo, body.session_id, body.cols, body.rows, prompt=prompt, perfil=perfil,
+                      idioma=_idioma(request), pasta_principal=pasta_principal)
         if body.grupo_id is not None:
             if term.lancamento.session_id:
                 st().mover_sessoes(hub_id, [term.lancamento.session_id], body.grupo_id)
@@ -1810,6 +1978,140 @@ def criar_app(
             raise HTTPException(409, M("estado.agente_parado"))
         term.otimista = (time.time(), st().ultimo_evento_id(tid))
         return _resumo_terminal(term)
+
+    # ---- visto / dispensado (servidor: vale para todas as janelas e sobrevive ao recarregar) ----
+
+    @app.post("/api/terminais/{tid}/visto")
+    def marcar_visto(tid: str, body: VistoIn | None = None) -> dict[str, Any]:
+        """O front viu a aba no estado `estado_desde` (ausente = o atual). Resumo da aba com visto=true."""
+        return _marcar(tid, "visto", body.estado_desde if body else None)
+
+    @app.post("/api/terminais/{tid}/dispensado")
+    def marcar_dispensado(tid: str, body: VistoIn | None = None) -> dict[str, Any]:
+        """Dispensar o erro do estado `estado_desde` (ausente = o atual): erro_dispensado=true até o estado mudar."""
+        return _marcar(tid, "dispensado", body.estado_desde if body else None)
+
+    @app.post("/api/terminais/vistos")
+    def marcar_vistos(body: VistosIn | None = None) -> dict[str, Any]:
+        """"Marcar todas como vistas": cada aba (tids ausente = todas as abertas) no estado atual."""
+        alvo = body.tids if body and body.tids is not None else [t.tid for t in app.state.terminais.listar()]
+        marcadas = []
+        for tid in alvo:
+            term = app.state.terminais.obter(tid)
+            if term is None:
+                continue
+            # um resumo por aba (para o estado_desde atual) e um push só no fim, não um por aba
+            _gravar_marca(tid, "visto", _resumo_terminal(term).get("estado_desde"))
+            marcadas.append(tid)
+        if marcadas:
+            app.state.push.publicar("visto", None)
+        return {"marcadas": marcadas}
+
+    # ---- push (WebSocket /ws/eventos; SSE /api/eventos/stream como alternativa) -----------
+
+    async def _itens_push(desconectou):
+        """Itens do push ({tipo, tid[, ...]}) de um assinante, do "ola" até o limite/prazo/desconexão.
+
+        Comum ao WebSocket e ao SSE. `desconectou` é uma corrotina sem argumentos que diz se o cliente saiu."""
+        barramento: push.Barramento = app.state.push
+        sub = barramento.assinar()
+        enviados = 0
+        limite = app.state.sse_limite
+        prazo = app.state.sse_prazo_s
+        inicio = time.monotonic()
+        try:
+            ultimo_id = await asyncio.to_thread(st().ultimo_evento_global)
+            yield {"tipo": "ola"}
+            enviados += 1
+            ultimo_envio = time.monotonic()
+            while limite is None or enviados < limite:
+                if await desconectou():
+                    break
+                if prazo is not None and time.monotonic() - inicio > prazo:
+                    break
+                item = await sub.proximo(float(app.state.sse_tick_s))
+                saida = []
+                if item is not None and item.get("tipo") != CUTUCAR:
+                    saida.append(item)
+                novos = await asyncio.to_thread(st().eventos_desde, ultimo_id)
+                vistos: dict[Any, dict[str, Any]] = {}
+                for ev in novos:
+                    ultimo_id = max(ultimo_id, int(ev["id"]))
+                    vistos[ev["tid"]] = {"tipo": "evento", "tid": ev["tid"], "evento": ev["tipo"]}  # o último por aba
+                saida.extend(vistos.values())
+                if not saida and time.monotonic() - ultimo_envio >= float(app.state.sse_heartbeat_s):
+                    saida.append({"tipo": "ping"})
+                for x in saida:
+                    yield x
+                    enviados += 1
+                    if limite is not None and enviados >= limite:
+                        break
+                if saida:
+                    ultimo_envio = time.monotonic()
+        finally:
+            barramento.cancelar(sub)
+
+    @app.get("/api/eventos/stream")
+    async def eventos_stream(request: Request) -> StreamingResponse:
+        """text/event-stream com {tipo, tid[, ...]} a cada mudança; o front busca /api/terminais em seguida.
+
+        tipos: ola (abriu: ressincronize), evento (o hook gravou evento da aba; `evento` = o tipo do hook),
+        subagente, aba_aberta, aba_fechada, visto, dispensado, tunel, ressincronizar (o assinante ficou para
+        trás e perdeu itens) e ping (heartbeat a cada ~20 s). Token por ?token= (EventSource não manda header).
+        Eventos gravados pelo hook exec (SessionStart, Notification, StopFailure) entram pela conferência do
+        banco a cada SSE_TICK_S; os do hook http cutucam o stream e saem na hora.
+
+        O front usa /ws/eventos (mesmo conteúdo): um SSE por janela conta no limite de 6 conexões HTTP/1.1
+        por host do WebView2/Chromium, que todas as janelas do app dividem; WebSocket não conta. Este
+        endpoint fica como alternativa (cliente sem WebSocket) e para os testes."""
+
+        async def gerar():
+            primeiro = True
+            async for x in _itens_push(request.is_disconnected):
+                yield ("retry: 3000\n" if primeiro else "") + push.formatar(x)
+                primeiro = False
+
+        return StreamingResponse(
+            gerar(), media_type="text/event-stream",
+            headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
+        )
+
+    @app.websocket("/ws/eventos")
+    async def ws_eventos(ws: WebSocket):
+        """O push do front: as mesmas mensagens do SSE, uma por frame de texto (JSON). Token por ?token=.
+
+        WebSocket não entra no limite de 6 conexões HTTP/1.1 por host do Chromium; com um SSE por janela,
+        6 janelas do Cais esgotariam o pool e todo fetch ficaria pendente. O cliente não manda nada: o
+        receive em segundo plano só serve para notar a desconexão na hora."""
+        enviado = ws.query_params.get("token") or ""
+        origem = ws.headers.get("origin") or ""
+        host = ws.headers.get("host") or ""
+        if not secrets.compare_digest(enviado, app.state.token) or (origem and origem != f"http://{host}"):
+            await ws.close(code=4401)
+            return
+        await ws.accept()
+        leitor = asyncio.create_task(ws.receive())
+
+        async def desconectou() -> bool:
+            if not leitor.done():
+                return False
+            try:
+                msg = leitor.result()
+            except BaseException:  # noqa: BLE001
+                return True
+            return msg.get("type") == "websocket.disconnect"
+
+        try:
+            async for x in _itens_push(desconectou):
+                await ws.send_text(json.dumps(x, ensure_ascii=False, separators=(",", ":")))
+        except Exception:  # noqa: BLE001 (o cliente saiu no meio do envio)
+            pass
+        finally:
+            leitor.cancel()
+            try:
+                await ws.close()
+            except Exception:  # noqa: BLE001
+                pass
 
     @app.put("/api/terminais/ordem")
     def reordenar_terminais(body: OrdemTerminaisIn) -> dict[str, bool]:
@@ -2165,6 +2467,9 @@ def criar_app(
         app.state.perfis.pop(tid, None)
         app.state.tunel_bloqueios.pop(tid, None)
         launcher.remover_config_tunel(tid)
+        with app.state.marcas_trava:
+            app.state.marcas.pop(tid, None)
+        app.state.push.publicar("aba_fechada", tid)
         return {"ok": True}
 
     @app.websocket("/ws/terminais/{tid}")

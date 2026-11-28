@@ -1108,6 +1108,14 @@ class Store:
         row = self.conn.execute("SELECT COALESCE(MAX(id), 0) FROM eventos WHERE tid = ?", (tid,)).fetchone()
         return int(row[0])
 
+    def ultimo_evento_global(self) -> int:
+        """Id do evento mais recente de qualquer aba (0 se nenhum): ponto de partida do push (SSE)."""
+        return int(self.conn.execute("SELECT COALESCE(MAX(id), 0) FROM eventos").fetchone()[0])
+
+    def eventos_desde(self, ultimo_id: int, limite: int = 200) -> list[dict[str, Any]]:
+        """[{id, tid, tipo}] dos eventos depois de `ultimo_id`, em ordem (o push vê também os do hook exec)."""
+        return self._all("SELECT id, tid, tipo FROM eventos WHERE id > ? ORDER BY id LIMIT ?", (ultimo_id, limite))
+
     def sessao_atual_do_terminal(self, tid: str) -> str | None:
         """Sessão do último SessionStart da aba: resolve fork e /clear (ID novo na mesma aba)."""
         row = self.conn.execute(

@@ -31,6 +31,7 @@ NOMES: dict[str, str] = {"pt-BR": "Português (Brasil)", "en": "English"}
 PT_BR: dict[str, str] = {
     # ---- API / geral
     "api.token_invalido": "token inválido",
+    "api.requisicao_invalida": "Requisição inválida: {campos}.",
     "idioma.nao_suportado": "Idioma não suportado: {codigo}.",
     "pasta.nao_encontrada": "Pasta não encontrada: {pasta}",
     "pasta.seletor_indisponivel": "Seletor de pasta indisponível no modo navegador.",
@@ -241,6 +242,7 @@ PT_BR: dict[str, str] = {
 
 EN: dict[str, str] = {
     "api.token_invalido": "invalid token",
+    "api.requisicao_invalida": "Invalid request: {campos}.",
     "idioma.nao_suportado": "Unsupported language: {codigo}.",
     "pasta.nao_encontrada": "Folder not found: {pasta}",
     "pasta.seletor_indisponivel": "The folder picker isn't available in browser mode.",

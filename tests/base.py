@@ -2,13 +2,27 @@
 
 from __future__ import annotations
 
+import atexit
 import os
+import shutil
 import sys
 import tempfile
 import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+# Variáveis que uma aba do Cais põe no ambiente do agente (co/launcher.py). Rodar a suíte de dentro de uma aba
+# herdaria CO_DATA_DIR (a pasta de dados do app real: criar_app() apaga lá os mcp-*.json do túnel cuja porta
+# não responde), CO_HOOK_PORTA/CO_HOOK_TOKEN (o app real) e CO_TID (uma aba real). Nenhum teste pode vê-las.
+VARIAVEIS_HERDADAS = ("CO_HOOK_PORTA", "CO_HOOK_TOKEN", "CO_TID", "CO_HUB_ID", "CO_ORIGEM", "CO_SESSAO_ALVO")
+
+for _k in VARIAVEIS_HERDADAS:
+    os.environ.pop(_k, None)
+# rede para quem não herda de TesteIsolado: a pasta de dados padrão nunca é a do app (temporária do processo)
+_DADOS_PROCESSO = tempfile.mkdtemp(prefix="cais-testes-")
+os.environ["CO_DATA_DIR"] = str(Path(_DADOS_PROCESSO) / "data")
+atexit.register(shutil.rmtree, _DADOS_PROCESSO, True)
 
 
 class TesteIsolado(unittest.TestCase):
@@ -19,7 +33,7 @@ class TesteIsolado(unittest.TestCase):
         os.environ["CO_DATA_DIR"] = str(self.tmp / "data")
         os.environ["CO_CLAUDE_PROJECTS"] = str(self.tmp / "projects")
         os.environ["CO_TUNEL_AUTO"] = "0"  # entrega automática do túnel (timers): só nos testes que a ligam
-        for k in ("CO_HUB_ID", "CO_ORIGEM", "CO_SESSAO_ALVO"):
+        for k in VARIAVEIS_HERDADAS:
             os.environ.pop(k, None)
         self.pasta_hub = self.tmp / "Meu Hub.Teste"
         self.pasta_hub.mkdir()

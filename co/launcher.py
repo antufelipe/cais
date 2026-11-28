@@ -11,6 +11,7 @@ import base64
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import uuid
@@ -393,6 +394,51 @@ def remover_config_tunel(tid: str, data_dir: Path | None = None) -> None:
         caminho_mcp_tunel(tid, data_dir).unlink()
     except OSError:
         pass
+
+
+def _porta_ouvindo(porta: int, timeout: float = 0.2) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", int(porta)), timeout=timeout):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+def limpar_configs_tunel_orfas(
+    vivos: "set[str] | frozenset[str]" = frozenset(), porta_propria: int | None = None, data_dir: Path | None = None,
+) -> list[str]:
+    """Apaga <data>/tunel/mcp-<tid>.json de abas que não existem (crash: o fechar da aba não rodou).
+
+    Cada arquivo leva o token do app; um que sobra de uma execução morta não serve a ninguém. Defesa
+    para dois apps na mesma pasta de dados: se a porta gravada no arquivo (que não é a deste app)
+    ainda responde, o dono pode estar vivo e o arquivo fica. Devolve os tids apagados."""
+    apagados: list[str] = []
+    try:
+        arquivos = list(pasta_tunel(data_dir).glob("mcp-*.json"))
+    except OSError:
+        return apagados
+    sondadas: dict[int, bool] = {}  # uma conexão por porta, não por arquivo (a subida não pode demorar)
+    for arq in arquivos:
+        tid = arq.stem[len("mcp-"):]
+        if tid in vivos:
+            continue
+        porta = None
+        try:
+            dados = json.loads(arq.read_text(encoding="utf-8"))
+            porta = int(((dados.get("mcpServers") or {}).get(NOME_MCP_TUNEL) or {}).get("env", {}).get(ENV_HOOK_PORTA))
+        except (OSError, ValueError, TypeError, AttributeError):
+            porta = None
+        if porta and porta != porta_propria:
+            if porta not in sondadas:
+                sondadas[porta] = _porta_ouvindo(porta)
+            if sondadas[porta]:
+                continue
+        try:
+            arq.unlink()
+            apagados.append(tid)
+        except OSError:
+            pass
+    return apagados
 
 
 def toml_str(valor: str) -> str:
