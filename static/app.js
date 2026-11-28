@@ -10303,5 +10303,5 @@ document.addEventListener("visibilitychange", () => {
   if (salvo && estado.hubs.find((h) => h.id === salvo)) await selecionarHub(salvo);
   else if (estado.hubs.length) await selecionarHub(estado.hubs[0].id);
   agendarPolling();
-})();
+})().finally(() => window.dispatchEvent(new Event("cais-pronto"))); // tira a splash (static/splash.js), com erro ou não
 
