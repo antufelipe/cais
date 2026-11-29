@@ -111,8 +111,16 @@ def contexto_dos_headers(headers: Any) -> "hook.Contexto":
 
 # Respostas automáticas do terminal que o xterm manda pelo mesmo canal da digitação: foco (CSI I/O),
 # posição do cursor (CSI n;m R), status (CSI 0 n) e atributos do dispositivo (CSI [?>] … c) — as mesmas
-# de RE_RESPOSTA_TERMINAL no app.js, mais o foco. Não são rascunho nem digitação.
-_RESPOSTAS_TERMINAL = re.compile(r"\x1b\[(?:I|O|\d+;\d+R|0n|[?>]?[\d;]*c)")
+# de RE_RESPOSTA_TERMINAL no app.js, mais o foco. Também as que o Claude Code provoca ao abrir: modo
+# (DECRPM, CSI ? n;m $ y, ex. sincronização 2026), teclado kitty (CSI ? n u), cor de fundo/frente (OSC 10/11
+# … BEL ou ST), DCS (XTVERSION/DECRQSS … ST) e relatório de mouse SGR (CSI < b;x;y M/m). Sem isso a resposta
+# à consulta de cor deixava a caixa "suja" desde a abertura e a entrega automática do túnel nunca vinha.
+# Não são rascunho nem digitação.
+_RESPOSTAS_TERMINAL = re.compile(
+    r"\x1b\[(?:I|O|\d+;\d+R|0n|[?>]?[\d;]*c|\?[\d;]*\$y|\?\d*u|<\d+;\d+;\d+[Mm])"
+    r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"
+    r"|\x1bP[^\x1b]*\x1b\\"
+)
 _CSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|O.|.)?", re.S)
 
 

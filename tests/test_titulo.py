@@ -28,13 +28,23 @@ class RegrasELimpezaTests(TesteIsolado):
         self.assertIn("70 caracteres", r)
         self.assertNotIn("regras:inicio", r)
 
+    def test_limpar_ignora_eco_e_raciocinio(self):
+        # respostas reais do haiku (2026-11-29) que viraram título de aba
+        self.assertIsNone(titulo.limpar('Título atual é "(nenhum)", então preciso de um título novo. O pedido é um teste…'))
+        self.assertIsNone(titulo.limpar("Título atual: (nenhum)"))
+        self.assertIsNone(titulo.limpar("Título atual: (nenhum) — o pedido é um teste de túnel com mensagens entre agentes"))
+        self.assertEqual(titulo.limpar('Título atual: (nenhum), preciso de um novo.\n\nTeste de túnel entre abas (roda de somas)'),
+                         "Teste de túnel entre abas (roda de somas)")
+        self.assertIsNone(titulo.limpar("Teste de túnel\nMANTER"))
+        self.assertIsNone(titulo.limpar("x" * 150))
+
     def test_limpar(self):
         self.assertEqual(titulo.limpar('Título: "Novos campos no relatório (data, taxa)."'), "Novos campos no relatório (data, taxa)")
         self.assertEqual(titulo.limpar("\n\n**Idade alta na fila FIFO**\n"), "Idade alta na fila FIFO")
         self.assertIsNone(titulo.limpar("MANTER"))
         self.assertIsNone(titulo.limpar("manter."))
         self.assertIsNone(titulo.limpar(""))
-        longo = titulo.limpar("x" * 200)
+        longo = titulo.limpar("x" * 95)  # até MAX_LINHA_TITULO corta com "…"; acima disso é frase, não título
         self.assertLessEqual(len(longo), titulo.MAX_TITULO)
 
     def test_titulo_pedido_ao_claude(self):

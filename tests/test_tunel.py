@@ -568,6 +568,14 @@ class RascunhoTests(TesteIsolado):
             e = server.rascunho_apos(e, p)
         return e[0] != 0
 
+    def test_respostas_da_abertura_do_claude_nao_sujam(self):
+        # bug real (2026-11-29): 5 abas novas num grupo nunca recebiam a entrega automática
+        for resp in ("\x1b]11;rgb:0a0a/0c0c/1010\x07", "\x1b]10;rgb:eeee/f1f1/f5f5\x1b\\", "\x1b[?2026;2$y",
+                     "\x1b[?0u", "\x1bP>|xterm.js(5.5.0)\x1b\\", "\x1b[<0;12;5M", "\x1b[<0;12;5m", "\x1b[I"):
+            self.assertFalse(self.r(resp), repr(resp))
+        self.assertFalse(self.r("\x1b]11;rgb:0a0a/0c0c/1010\x07\x1b[?2026;2$y\x1b[?1;2c"))
+        self.assertTrue(self.r("\x1b]11;rgb:0/0/0\x07oi"), "texto depois da resposta continua contando")
+
     def test_caixa_vazia_e_suja(self):
         self.assertTrue(self.r("o", "i"))
         self.assertFalse(self.r("oi", "\r"))
