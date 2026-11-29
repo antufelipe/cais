@@ -1,42 +1,42 @@
 # Bordo
 
-![Bordo acompanhando uma conversa: Agora, Tripulação, Recap, Arquivos, Anexos e custo](img/bordo.gif)
+![Bordo following a conversation: Now, Crew, Recap, Files, Attachments and cost](img/bordo.gif)
 
-## O que é
+## What it is
 
-O **Bordo** é o painel à direita do terminal. Ele segue a aba ativa (ou o painel em foco da grade) e mostra o que importa naquela conversa, sem abrir o leitor nem rolar o terminal.
+**Bordo** ("on board") is the panel to the right of the terminal. It follows the active tab (or the focused panel of the grid) and shows what matters in that conversation, without opening the reader or scrolling the terminal.
 
-## Para que serve
+## Why
 
-Responder de relance "o que esse agente está fazendo, o que ele já mudou e quanto isso custou?", mesmo quando a saída do terminal já rolou para longe.
+To answer at a glance "what is this agent doing, what has it changed and how much did it cost?", even when the terminal output scrolled far away.
 
-## Como usar
+## How to use it
 
-Abra pelo botão **Bordo**, ao lado do **Ir para…**, com **Ctrl+Shift+E**, pelo botão de arquivos no cartão da aba ou pela paleta ("Bordo: mostrar" / "Bordo: ocultar"). Para mudar a largura, arraste a borda esquerda (de 280 a 440 px). **Esc** devolve o foco ao terminal.
+Open it with the **Bordo** button next to **Go to…**, with **Ctrl+Shift+E**, with the files button on the tab card or from the palette ("Bordo: show" / "Bordo: hide"). Drag its left edge to resize it (280 to 440 px). **Esc** returns focus to the terminal.
 
-Seções, de cima para baixo:
+Sections, top to bottom:
 
-| Seção | O que mostra |
+| Section | What it shows |
 |---|---|
-| **Agora** | o estado e há quanto tempo; o pedido inteiro quando a aba aguarda você (com **Ir para o terminal**); a última ação enquanto o agente trabalha; o começo da última resposta; o seu último prompt |
-| **Grupo** | com a aba num grupo, uma linha com o estado de cada aba do grupo; o clique leva à aba |
-| **Tripulação** | subagentes rodando, comandos em segundo plano e o histórico de invocações |
-| **Recap** | os últimos turnos ("prompt → resposta · arquivos · comandos") e, quando o Claude Code gravou, o recap dele e o resumo da compactação |
-| **Arquivos** | o que o agente editou ou criou, **neste turno** ou **na conversa**, com +/−. O clique mostra o diff contra o último commit, e o botão ao lado abre no VS Code. **também em:** marca o arquivo que outra aba do mesmo Projeto também editou |
-| **Conferir com o git** | ver [Conferir com o git](conferir-git.md) |
-| **Anexos** | imagens e arquivos que você mandou para a conversa, com miniatura: **colar de novo**, **abrir com o app padrão**, mostrar na pasta |
-| **Contexto e custo** | quanto da janela de contexto a última resposta usou (~), custo estimado, modelo e compactações |
-| **Túnel** | os canais da aba; o clique abre a vista Túnel (**Ctrl+Shift+U**) |
+| **Now** | the state and for how long; the full request when the tab is waiting on you (with **Go to the terminal**); the last action while the agent works; the start of the last reply; your last prompt |
+| **Group** | when the tab is in a group, one line per tab with its state; a click goes to that tab |
+| **Crew** | running subagents, background commands and the invocation history |
+| **Recap** | the last turns ("prompt → reply · files · commands") and, when Claude Code wrote them, its own recap and the compaction summary |
+| **Files** | what the agent edited or created, **this turn** or **in the conversation**, with +/−. A click shows the diff against the last commit; the button next to it opens VS Code. **also in:** marks a file that another open tab of the same Project also edited |
+| **Check against git** | see [Check against git](git-check.md) |
+| **Attachments** | images and files you sent to the conversation, with thumbnails: **paste again**, **open with the default app**, show in folder |
+| **Context and cost** | how much of the context window the last reply used (~), estimated cost, model and compactions |
+| **Tunnel** | the tab's channels; a click opens the Tunnel view (**Ctrl+Shift+U**) |
 
-## Detalhes e limites
+## Details and limits
 
-- Tudo vem do arquivo da conversa que o Claude Code grava. **Nenhum modelo é chamado** para montar o Recap nem qualquer outra seção.
-- Arquivos alterados por comandos (Bash) não aparecem em Arquivos. Esses aparecem no [Conferir com o git](conferir-git.md).
-- O "~" no +/− indica estimativa: um Write que pode ter reescrito um arquivo existente, ou um Edit que trocou todas as ocorrências.
-- O custo é a estimativa do CLI, não a cobrança.
-- Codex, Cursor, Gemini e o Terminal mostram só o que dá: estado, anexos, túnel e o Conferir com o git, sem separar o que foi do agente.
+- Everything comes from the conversation file Claude Code writes (`co/bordo.py`, one incremental pass). **No model is called** to build the Recap or any other section.
+- Files changed by commands (Bash) don't show in Files. They show in [Check against git](git-check.md).
+- "~" on +/− means an estimate: a Write that may have rewritten an existing file, or an Edit that replaced every occurrence.
+- Cost is the CLI's estimate, not billing.
+- Codex, Cursor, Gemini and the Terminal show what they can: state, attachments, tunnel and Check against git, without telling apart what the agent did.
 
-## Segurança
+## Security
 
-- **Abrir com o app padrão** tem três níveis, decididos pelo servidor a partir do nome real do arquivo. Documentos e imagens comuns abrem direto. Página, svg, zip e afins pedem confirmação. Executável, script, atalho e instalador nunca abrem: use "Mostrar na pasta".
-- O diff só sai para arquivos que o agente **desta aba** editou e que estão no repositório da pasta da aba.
+- **Open with the default app** has three levels, decided by the server from the file's real name. Common documents and images open directly. Web pages, svg, zip and similar ask for confirmation. Executables, scripts, shortcuts and installers never open: use "Show in folder".
+- The diff is only served for files that **this tab's** agent edited and that are inside the repository of the tab's folder.

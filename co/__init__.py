@@ -1,3 +1,3 @@
-"""Centro de operações: hubs, Claude embutido e histórico de sessões."""
+"""Cais: organizador de sessões de CLIs de IA (abas, estados, histórico de sessões)."""
 
-__version__ = "0.4.0"
+__version__ = "2.0.0"

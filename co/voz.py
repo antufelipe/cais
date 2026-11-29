@@ -10,7 +10,7 @@
   thread da requisição, fora do loop do servidor, com poucas threads de CPU.
 - Sem LLM e sem rede depois do download: quem decide o comando é co/voz_parser.py.
 
-Decisões medidas no protótipo (`_v2-analise/voz-prototipo.md`): base int8, beam 1, language="pt",
+Decisões medidas no protótipo de voz: base int8, beam 1, language="pt",
 vad_filter=True, condition_on_previous_text=False, without_timestamps=True; áudio entra como numpy
 (nunca caminho de arquivo: decode_audio quebra com av 19); fala com menos de 0,3 s é descartada.
 """

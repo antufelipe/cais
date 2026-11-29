@@ -1,7 +1,7 @@
 """Estado "aguardando subagentes" e a tabela de subagentes casada pelo agent_id.
 
 As sequências reproduzem os logs reais do Claude Code 2.1.332 (cenários B, C, D e E da análise
-`_v2-analise/estado-chats.md`): Stop com background_tasks, PostToolUse async_launched,
+análise de estado das conversas): Stop com background_tasks, PostToolUse async_launched,
 SubagentStart/SubagentStop com agent_id e a reinvocação por <task-notification>.
 """
 

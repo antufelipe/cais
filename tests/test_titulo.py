@@ -230,7 +230,7 @@ class LauncherToolkitTests(TesteIsolado):
 
     def test_plugin_tem_manifesto_e_skill(self):
         manifesto = json.loads((launcher.TOOLKIT / ".claude-plugin" / "plugin.json").read_text(encoding="utf-8"))
-        self.assertEqual(manifesto["name"], "centro-operacoes")
+        self.assertEqual(manifesto["name"], "cais")
         self.assertTrue(titulo.SKILL.is_file())
         self.assertIn("name: titulo-da-sessao", titulo.SKILL.read_text(encoding="utf-8"))
 

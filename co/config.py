@@ -1,6 +1,6 @@
 """Nome do produto e onde o app guarda seus dados (fora do git por padrão).
 
-O diretório de dados continua `CentroOperacoes` (renomear exige migrar `espelho_path`)."""
+Dados em `%LOCALAPPDATA%\Cais` por padrão (override: `CO_DATA_DIR`)."""
 
 from __future__ import annotations
 
@@ -17,13 +17,13 @@ TAGLINE = "Onde seus agentes de IA atracam."
 
 
 def data_dir() -> Path:
-    """%LOCALAPPDATA%\\CentroOperacoes, ou CO_DATA_DIR se definido."""
+    """%LOCALAPPDATA%\\Cais, ou CO_DATA_DIR se definido."""
     override = os.environ.get("CO_DATA_DIR")
     if override:
         base = Path(override)
     else:
         local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        base = Path(local) / "CentroOperacoes"
+        base = Path(local) / NOME_PRODUTO
     base.mkdir(parents=True, exist_ok=True)
     return base
 

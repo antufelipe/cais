@@ -76,7 +76,7 @@ class AliasTests(TesteIsolado):
             ([], "ws.sem_pastas"),
             ([{"pasta": str(a), "alias": "x"}, {"pasta": str(b), "alias": "x"}], "ws.alias_duplicado"),
             ([{"pasta": str(a), "alias": "Com Espaco"}], "ws.alias_invalido"),
-            ([{"pasta": str(a), "alias": "centro-operacoes"}], "ws.alias_reservado"),
+            ([{"pasta": str(a), "alias": "cais"}], "ws.alias_reservado"),
             ([{"pasta": str(self.tmp / "nao-existe")}], "pasta.nao_encontrada"),
             ([{"pasta": "relativa\\x"}], "ws.pasta_relativa"),
             ([{"pasta": str(a)}, {"pasta": str(a) + os.sep}], "ws.pasta_repetida"),
@@ -85,7 +85,7 @@ class AliasTests(TesteIsolado):
         for entradas, chave in casos:
             with self.subTest(chave):
                 with self.assertRaises(workspaces.WorkspaceInvalido) as cm:
-                    workspaces.normalizar_pastas(entradas, reservado={"centro-operacoes"})
+                    workspaces.normalizar_pastas(entradas, reservado={"cais"})
                 self.assertEqual(cm.exception.args[0].chave, chave)
 
 

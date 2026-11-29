@@ -450,7 +450,7 @@ class AbrirExternoSaudeTests(TesteApi):
         r = self.cli.get("/api/saude")
         self.assertEqual(r.status_code, 200)
         corpo = r.json()
-        self.assertEqual((corpo["ok"], corpo["versao"]), (True, "0.4.0"))
+        self.assertEqual((corpo["ok"], corpo["versao"]), (True, __import__("co").__version__))
         self.assertTrue(corpo["inicio"].startswith("20"))
         self.assertEqual(TestClient(self.app).get("/api/saude").status_code, 401)
 

@@ -46,7 +46,7 @@ Not a terminal emulator and not an IDE: a session switchboard for AI agents. It 
 
 ## Evidence on Hand
 
-Real usage data only from the developer's own machine (projects, transcripts). No customers, testimonials or benchmarks for marketing; internal benchmark: hook latency 260 ms → 31 ms (`../../_v2-analise/benchmarks.md`).
+Real usage data only from the developer's own machine (projects, transcripts). No customers, testimonials or benchmarks for marketing; internal benchmark: hook latency 260 ms → 31 ms.
 
 ## Product Principles
 

@@ -1,11 +1,11 @@
 ﻿# Cais - onde seus agentes de IA atracam.
 # Projetos + agentes de IA de terminal (Claude Code, Codex CLI, Cursor Agent, Gemini CLI,
 # comandos personalizados) em abas + histórico de conversas.
-# Uso (de qualquer pasta):
-#   .\centro-operacoes\iniciar.ps1              janela nativa (WebView2)
-#   .\centro-operacoes\iniciar.ps1 -Browser     abre no navegador padrão
-#   .\centro-operacoes\iniciar.ps1 -Port 8765   porta fixa
-#   .\centro-operacoes\iniciar.ps1 -Testes      roda a suíte de testes e sai
+# Uso (na raiz do repositório; para o dia a dia prefira Iniciar-Cais.ps1):
+#   .\iniciar.ps1              janela nativa (WebView2)
+#   .\iniciar.ps1 -Browser     abre no navegador padrão
+#   .\iniciar.ps1 -Port 8765   porta fixa
+#   .\iniciar.ps1 -Testes      roda a suíte de testes e sai
 param(
     [switch]$Browser,
     [int]$Port = 0,

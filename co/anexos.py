@@ -5,7 +5,7 @@ O Claude no terminal não recebe arquivo pela área de transferência. O app faz
 como um print) e arquivos soltos na aba vão para uma pasta no disco e o caminho entra
 no prompt — o Claude lê pelo caminho (imagem por caminho ele anexa como imagem).
 
-Pasta: `CO_ANEXOS_DIR` > `<unidade do sistema>\\CentroOperacoes\\anexos` (o pedido foi
+Pasta: `CO_ANEXOS_DIR` > `<unidade do sistema>\\Cais\\anexos` (o pedido foi
 "uma pasta no disco C") > `<dados do app>\\anexos` se a primeira não puder ser criada.
 Dentro: `<hub>\\<AAAA-MM-DD>\\<HHMMSS>-<nome>`. Nomes sem espaços nem acentos estranhos
 (o caminho entra no prompt sem precisar de aspas) e nunca sobrescreve nada.
@@ -35,7 +35,7 @@ def pasta_base() -> Path:
         candidatas = [Path(preferida)]
     else:
         unidade = os.environ.get("SystemDrive") or "C:"
-        candidatas = [Path(unidade + os.sep) / "CentroOperacoes" / "anexos"]
+        candidatas = [Path(unidade + os.sep) / config.NOME_PRODUTO / "anexos"]
     candidatas.append(config.data_dir() / "anexos")
     for p in candidatas:
         try:

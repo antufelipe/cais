@@ -1,4 +1,4 @@
-"""Hook do Claude Code que versiona as sessões abertas pelo centro de operações.
+"""Hook do Claude Code que versiona as sessões abertas pelo Cais.
 
 Injetado via `claude --settings <data>\\hook-settings.json` para os eventos
 SessionStart, UserPromptSubmit, Stop, SessionEnd, Notification e StopFailure.

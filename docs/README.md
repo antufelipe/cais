@@ -1,37 +1,47 @@
-# Documentação do Cais
+# Cais documentation
 
-Uma página por funcionalidade, com o que é, para que serve, como usar e os limites. O passo a passo de instalação, histórico, Tópicos e busca está no [guia de uso](../USO.md); a referência técnica (API, dados, módulos) está no [README da raiz](../README.md).
+One page per feature: what it is, why it exists, how to use it and its limits. Installing, history, Topics and search are in the [User guide](user-guide.md); the project overview is in the [main README](../README.md).
 
-![Visão geral do Cais](img/visao-geral.gif)
+![Cais overview](img/visao-geral.gif)
 
-## Funcionalidades
+## Features
 
-| Página | Em uma linha |
+| Page | In one line |
 |---|---|
-| [Visão geral](visao-geral.md) | uma janela para todas as conversas com agentes, cada uma numa aba com terminal real |
-| [Estados das abas](estados.md) | `ATIVO`, `AGUARDA`, `SUBAG`, `PRONTO`…: quem precisa de você aparece primeiro |
-| [Abas, grupos e grade](abas-e-grupos.md) | até seis terminais lado a lado, em grupos com layout próprio |
-| [Paleta "Ir para…"](paleta.md) | Ctrl+K: qualquer Projeto, aba, conversa ou ação pelo nome |
-| [Bordo](bordo.md) | o painel à direita: agora, subagentes, recap, arquivos, anexos, contexto e custo |
-| [Conferir com o git](conferir-git.md) | git só leitura, sob demanda: o que o agente mudou e o que mudou por fora |
-| [Túnel entre abas](tunel.md) | agentes de abas diferentes trocando mensagens, sem você de mensageiro |
-| [Janela destacada](janela-destacada.md) | um grupo numa janela própria, num segundo monitor |
-| [Retomar onde parei](restaurar-estado.md) | ao abrir, abas, grupos, aba ativa e Bordo voltam sozinhos |
-| [Comando de voz](voz.md) | segure F9 e fale; transcrição local, sem LLM |
-| [Preferências, tema e idioma](preferencias-e-tema.md) | claro ou escuro, português ou inglês, sons, voz e túnel |
-| [Abertura](splash.md) | a tela de abertura enquanto o app sobe |
-| [Notificações e sons](notificacoes.md) | piscada, selo, aviso do Windows e som quando você não está olhando |
-| [Protocolo `cais://`](protocolo.md) | o clique no aviso leva à aba certa; como registrar e remover |
-Nas páginas, `<dados>` é a pasta de dados do Cais: `%LOCALAPPDATA%\Cais` quando ele é aberto pelo `Iniciar-Cais.ps1`, ou a pasta indicada na variável `CO_DATA_DIR`.
+| [Overview](overview.md) | one window for every agent conversation, each in a tab with a real terminal |
+| [Tab states](tab-states.md) | `WAIT`, `ACTIVE`, `AGENTS`, `READY`…: whoever needs you shows up first |
+| [Tabs, groups and grid](tabs-and-groups.md) | up to six terminals side by side, in groups with their own layout |
+| [Command palette](command-palette.md) | Ctrl+K: any Project, tab, conversation or action by name |
+| [Bordo](bordo.md) | the side panel: now, subagents, recap, files, attachments, context and cost |
+| [Check against git](git-check.md) | read-only git, on demand: what the agent changed and what changed outside it |
+| [Tunnel between tabs](tunnel.md) | agents in different tabs messaging each other, without you as the messenger |
+| [Detached window](detached-window.md) | a group in its own window, on a second monitor |
+| [Pick up where you left off](restore-session.md) | on launch, tabs, groups, active tab and Bordo come back by themselves |
+| [Voice commands](voice.md) | hold F9 and speak; local transcription, no LLM (Portuguese only) |
+| [Preferences, theme and language](preferences.md) | light or dark, English or Portuguese, sounds, voice and tunnel |
+| [Splash screen](splash.md) | the opening screen while the app starts |
+| [Notifications and sounds](notifications.md) | flash, badge, Windows toast and sound when you're not looking |
+| [`cais://` protocol](protocol.md) | a toast click takes you to the right tab; how to register and remove it |
 
-## Sobre as capturas
+## Reference
 
-Os GIFs foram gravados com o app real, rodando da fonte, com dados fictícios (Projetos `loja-online`, `api-pagamentos` e `app-mobile`):
+| Page | Contents |
+|---|---|
+| [User guide](user-guide.md) | first steps, history, Topics, search, shortcuts, troubleshooting |
+| [Technical details](technical-details.md) | agents, data folder, hooks, title by subject, `CO_*` variables, limitations |
+| [Architecture](architecture.md) | how it works, security, internal names, API, database, modules, performance notes |
+| [Building from source](building.md) | requirements, setup, tests, optional launchers, packaging |
 
-- **Agente de demonstração.** As abas de "Claude" rodam um agente de roteiro, rotulado "agente de demonstração" na tela, não o Claude Code real. Ele manda os hooks de verdade, grava a conversa no formato real e edita arquivos de verdade num repositório fictício. Por isso estados, Bordo, Tripulação, túnel e git são os do servidor real.
-- **Caminhos mascarados.** O começo dos caminhos foi trocado na página por `D:\dev` (Projetos) e `D:\cais-dados` (dados). O cursor do mouse foi desenhado por cima.
-- **Tempo.** Esperas foram cortadas e a reprodução acelerada por igual, para caber em até 12 s. A [abertura](splash.md) está em tempo real.
-- **Voz.** Sem microfone na gravação, as respostas do servidor de voz foram simuladas na página; a tela, os indicadores, a prévia, o interpretador do comando e o envio à aba são os reais.
-- **Janela destacada.** Mostra o modo navegador (uma janela pop-up), não a janela nativa.
-- **Retomar onde parei.** O "fechar" foi um encerramento forçado do servidor, não um fechamento normal.
-- Sem captura: o `(N)` no título da janela (a página não tem barra de título), os avisos do Windows e o protocolo `cais://`.
+In these pages, `<data>` is the Cais data folder: `%LOCALAPPDATA%\Cais`, or the folder in `CO_DATA_DIR`.
+
+## About the captures
+
+The GIFs were recorded with the real app, running from source, with fictional data (Projects `loja-online`, `api-pagamentos` and `app-mobile`) and the **Portuguese UI**, so state codes appear as `ATIVO`, `AGUARDA`, `SUBAG`, `PRONTO` (in English: `ACTIVE`, `WAIT`, `AGENTS`, `READY`).
+
+- **Demo agent.** The "Claude" tabs run a scripted agent, labeled "demo agent" on screen, not the real Claude Code. It sends real hooks, writes the conversation in the real format and edits real files in a fictional repository. So states, Bordo, Crew, tunnel and git come from the real server.
+- **Masked paths.** The beginning of paths was replaced in the page with `D:\dev` (Projects) and `D:\cais-dados` (data). The mouse cursor was drawn on top.
+- **Timing.** Waits were cut and playback sped up evenly to fit in 12 s or less. The [splash screen](splash.md) is in real time.
+- **Voice.** With no microphone during recording, the voice server's responses were simulated in the page; the screen, indicators, preview, command parser and the send to the tab are real.
+- **Detached window.** Shows browser mode (a pop-up window), not the native window.
+- **Pick up where you left off.** The "close" was a forced server shutdown, not a normal close.
+- Not captured: the `(N)` in the window title (the page has no title bar), Windows toasts and the `cais://` protocol.

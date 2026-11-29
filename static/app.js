@@ -4503,7 +4503,7 @@ async function colarNoTerminal(t) {
 
 // ---- anexos: arquivo/imagem → pasta no disco → caminho no prompt --------------------------------
 //   O Claude no terminal não recebe arquivo pela área de transferência; o app grava o arquivo
-//   numa pasta (C:\CentroOperacoes\anexos\<hub>\<data>\) e cola o caminho, que o Claude lê.
+//   numa pasta (C:\Cais\anexos\<hub>\<data>\) e cola o caminho, que o Claude lê.
 
 async function anexarDaAreaDeTransferencia(t) {
   let r;
@@ -5510,7 +5510,7 @@ $("#btn-escolher-pasta").addEventListener("click", async () => {
 const ehWorkspace = (h) => h?.tipo === "workspace";
 const RE_ALIAS = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/;
 const ALIAS_MAX = 64;
-const ALIAS_RESERVADOS = new Set(["centro-operacoes"]); // nome do plugin de ferramentas do app
+const ALIAS_RESERVADOS = new Set(["cais"]); // nome do plugin de ferramentas do app
 const caminhoAbsoluto = (p) => /^[A-Za-z]:[\\/]/.test(p) || /^\\\\[^\\]/.test(p);
 const nomeFinalPasta = (p) => String(p || "").split(/[\\/]/).filter(Boolean).pop() || "";
 const corDaPasta = (p) => (p?.cor ? { e: p.cor, c: p.cor_claro || p.cor } : { e: null, c: null });

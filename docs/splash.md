@@ -1,20 +1,20 @@
-# Abertura
+# Splash screen
 
-![A abertura animada do Cais, em tempo real](img/splash.gif)
+![The animated Cais splash, in real time](img/splash.gif)
 
-## O que é
+## What it is
 
-A tela de abertura com a marca e o lema ("Onde seus agentes de IA atracam."), mostrada enquanto o app termina de subir.
+The opening screen with the logo and the tagline ("Where your AI agents dock."), shown while the app finishes starting.
 
-## Para que serve
+## Why
 
-Cobre os segundos em que o servidor local e a interface ficam prontos, em vez de mostrar uma janela em branco ou montando aos pedaços.
+It covers the seconds while the local server and the UI get ready, instead of showing a blank window or one assembling piece by piece.
 
-## Como funciona
+## How it works
 
-- Aparece uma vez por abertura do app: não volta num F5 nem nas janelas destacadas.
-- Fica pelo menos 2 s, para a animação terminar e o lema poder ser lido, e sai quando o app avisa que está pronto. Se a partida demorar ou falhar, ela sai de qualquer jeito em 6 s, para nunca prender a tela.
-- Segue o idioma escolhido nas [Preferências](preferencias-e-tema.md).
-- Com "reduzir movimento" ligado no Windows, mostra o quadro final parado, só com o esmaecer.
+- It shows once per app launch: not on F5, not in detached windows.
+- It stays at least 2 s, so the animation finishes and the tagline can be read, and leaves when the app says it's ready. If startup is slow or fails, it leaves anyway after 6 s, so it never traps the screen.
+- It follows the language chosen in [Preferences](preferences.md).
+- With "reduce motion" on in Windows, it shows the final frame still, with just the fade.
 
-A [restauração das abas](restaurar-estado.md) começa logo depois, com a janela já à vista.
+[Restoring tabs](restore-session.md) starts right after, with the window already visible.

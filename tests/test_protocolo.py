@@ -268,6 +268,18 @@ class RegistroTests(unittest.TestCase):
         self.assertIn(r"Software\Classes\caisx", reg.chaves)
         self.assertTrue(protocolo.registrar_protocolo(self.PYW, self.DADOS, script=self.SCRIPT, reg=reg)[0])
 
+    def test_desinstalar_nao_remove_registro_de_outra_copia(self):
+        reg = RegFalso()
+        protocolo.registrar_protocolo(self.PYW, self.DADOS, script=self.SCRIPT, reg=reg)
+        antes = json.dumps(reg.chaves, sort_keys=True)
+        outro = r"C:\Users\Fulano de Tal\AppData\Local\Programs\Cais\app\co\protocolo.py"
+        ok, msg = protocolo.remover_protocolo(reg=reg, script=outro)
+        self.assertTrue(ok, msg)
+        self.assertEqual(json.dumps(reg.chaves, sort_keys=True), antes)
+        ok, _ = protocolo.remover_protocolo(reg=reg, script=str(self.SCRIPT).upper())
+        self.assertTrue(ok)
+        self.assertEqual([c for c in reg.chaves if c.startswith(r"Software\Classes\cais")], [])
+
     def test_e_do_cais_so_com_a_forma_exata_do_comando(self):
         nosso = protocolo.comando_registro(self.PYW, self.DADOS, self.SCRIPT)
         self.assertTrue(protocolo._eh_nosso(nosso))

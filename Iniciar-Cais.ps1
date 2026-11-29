@@ -1,4 +1,4 @@
-# Cais V1 - inicia o app (janela nativa, sem console).
+# Cais - inicia (a partir do codigo-fonte) o app (janela nativa, sem console).
 # Uso:
 #   Clique direito > "Executar com o PowerShell"   ou   powershell -ExecutionPolicy Bypass -File ".\Iniciar-Cais.ps1"
 #   -Atalho    cria/atualiza o atalho "Cais" na Area de Trabalho (com o icone do app) e registra o
@@ -65,8 +65,8 @@ if (-not (Test-Path $marca) -or (Get-Content $marca -ErrorAction SilentlyContinu
     Set-Content -Path $marca -Value $hashReq -Encoding ascii
 }
 
-# 2. Pasta de dados propria (nao conflita com o Centro de Operacoes aberto)
-# Aberto de dentro de um terminal do Centro de Operacoes, CO_DATA_DIR herdado aponta para os dados dele:
+# 2. Pasta de dados propria (nao conflita com a versao antiga, o "Centro de Operacoes", se aberta)
+# Aberto de dentro de um terminal da versao antiga, CO_DATA_DIR herdado aponta para os dados dela:
 # ignorar, senao os dois apps dividem banco e hook-settings.json.
 if ($env:CO_DATA_DIR -and ((Split-Path $env:CO_DATA_DIR -Leaf) -eq "CentroOperacoes")) { $env:CO_DATA_DIR = $null }
 if (-not $env:CO_DATA_DIR) { $env:CO_DATA_DIR = Join-Path $env:LOCALAPPDATA "Cais" }

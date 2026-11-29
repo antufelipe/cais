@@ -356,13 +356,18 @@ def _apagar_arvore(reg: Any, caminho: str) -> None:
         pass
 
 
-def remover_protocolo(*, reg: Any = None) -> tuple[bool, str]:
-    """Apaga HKCU\\Software\\Classes\\cais inteira (com qualquer subchave). Só se for deste handler."""
+def remover_protocolo(*, reg: Any = None, script: str | Path | None = None) -> tuple[bool, str]:
+    """Apaga HKCU\\Software\\Classes\\cais inteira (com qualquer subchave). Só se for deste handler.
+    Com `script` (o desinstalador): só se o registro apontar para ESTA cópia do protocolo.py; outra
+    instalação do Cais que tomou o protocolo fica como está."""
     reg = reg or _winreg()
     if not _existe(reg):
         return True, "protocolo cais:// nao estava registrado"
-    if not _eh_nosso(_comando_atual(reg)):
+    atual = _comando_atual(reg)
+    if not _eh_nosso(atual):
         return False, "HKCU\\Software\\Classes\\cais nao e do Cais: nada removido"
+    if script is not None and f'"{os.path.normcase(str(script))}"' not in os.path.normcase(atual or ""):
+        return True, "protocolo cais:// e de outra copia do Cais: nada removido"
     _apagar_arvore(reg, CHAVE)
     if _existe(reg):
         return False, "protocolo cais:// nao foi removido por inteiro"
@@ -387,7 +392,7 @@ def main(argv: list[str] | None = None) -> int:
         print(msg)
         return 0 if ok else 1
     if a == ["--remover"]:
-        ok, msg = remover_protocolo()
+        ok, msg = remover_protocolo(script=SCRIPT)
         print(msg)
         return 0 if ok else 1
     return 2

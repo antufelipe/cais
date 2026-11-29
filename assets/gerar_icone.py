@@ -6,7 +6,7 @@ O símbolo é o mesmo da marca em static/index.html: um "C" aberto à direita co
 o cursor `_` em info (#6aa8ff). Nunca âmbar: âmbar é exclusivo de "precisa de você".
 
 Pillow é dependência SÓ deste gerador, nunca do app (não vai para requirements.txt).
-Como rodar (Windows, de dentro de centro-operacoes/):
+Como rodar (Windows, na raiz do repositório):
 
     py -3 -m venv %TEMP%\\cais-iconvenv
     %TEMP%\\cais-iconvenv\\Scripts\\python.exe -m pip install pillow
