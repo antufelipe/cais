@@ -22,6 +22,9 @@ Redes de segurança (sem hook que as dispare):
     trabalhando (do hook, não otimista), transcript parado há > ESC_PARADO_S e a
       cauda do JSONL terminando em "[Request interrupted by user"  → concluido, detalhe "interrompido"
       (Esc no meio do turno não gera Stop)
+    concluido por um Stop, o transcript andou depois dele (o túnel continuou o turno) e parou há
+      > ESC_PARADO_S com a mesma cauda  → concluido, detalhe "interrompido" — vence o otimista longo
+      do túnel (OTIMISTA_TUNEL_S) quando a marca é depois dele
 
 `detalhe_codigo`: quando o detalhe é um código (não texto do agente), o mesmo
 valor vai neste campo e o front traduz: task_notification (reinvocado por
@@ -270,6 +273,7 @@ def calcular(
     subagentes_mtime: Callable[[], float | None] | None = None,
     interrompido: Callable[[], float | bool] | None = None,
     subagentes_confirmados: Callable[[list[str]], bool] | None = None,
+    permissao_respondida: str | None = None,
 ) -> dict[str, Any]:
     """Estado final da aba de Claude, com `precisa_de_voce`, `claude_ativo` e `saida`.
 
@@ -286,6 +290,13 @@ def calcular(
     subagente fica no teto curto); None = só o teto curto (modo exec);
     `interrompido()` = a cauda do transcript termina no Esc (trabalhando preso): False, True ou o instante
     (epoch) da linha da marca, que vira o estado_desde (sem ele, o mtime do transcript). `agora`: testes.
+    `permissao_respondida`: o estado_desde da Notification cujo diálogo já recebeu a tecla que o fecha
+    (co/server.py, `term.permissao_respondida`). O diálogo respondido não segura mais o AGUARDA: volta o
+    estado de antes dele — "trabalhando" ou, com o pedido vindo de um subagente de fundo, "aguardando_subagentes"
+    (V6: aprovado o Bash longo de um subagente, nem o transcript principal nem o do subagente mudam até a
+    ferramenta voltar, e o AGUARDA ficava até a task-notification). Diálogos anteriores ao respondido não voltam
+    (o mais novo implica que fecharam); antes dele um Stop/StopFailure/SessionStart (o túnel continuou o turno sem
+    UserPromptSubmit) vira "trabalhando" desde o pedido, evento "Notification".
     """
     if hooks != "completo":
         eventos = [ev for ev in eventos if ev.get("tipo") in ("SessionStart", "SessionEnd")]
@@ -300,6 +311,20 @@ def calcular(
         res = {"estado": "claude_saiu", "estado_desde": saida["em"], "detalhe": saida["motivo"], "evento": saida["evento"]}
     else:
         res = de_eventos(eventos) or _res("ocioso", None, desde=iso(criado_em))
+        if res["estado"] == "aguardando_permissao" and permissao_respondida and res["estado_desde"] == permissao_respondida:
+            i = next((n for n, ev in enumerate(eventos) if ev.get("tipo") == "Notification"
+                      and (ev.get("payload") or {}).get("notification_type") in NOTIF_BLOQUEIO), None)
+            # só o diálogo de permissão (opções 1-9/y/n): numa pergunta (elicitation_dialog, agent_needs_input)
+            # o "1"/Enter pode ser texto da resposta, e a pergunta segue aberta
+            if i is not None and (eventos[i].get("payload") or {}).get("notification_type") == "permission_prompt":
+                # um diálogo mais novo implica que os anteriores fecharam: eles não voltam como AGUARDA
+                antes = [ev for ev in eventos[i + 1:] if not (ev.get("tipo") == "Notification" and (
+                    ev.get("payload") or {}).get("notification_type") in NOTIF_BLOQUEIO)]
+                res = de_eventos(antes)
+                if res is None or res["estado"] not in ("trabalhando", "aguardando_subagentes"):
+                    # Stop/StopFailure/SessionStart antes do pedido: o turno seguiu sem UserPromptSubmit (o túnel
+                    # continuou o Stop) e o pedido prova isso. estado_desde = o pedido (estável entre consultas)
+                    res = _res("trabalhando", eventos[i])
         if res["estado"] == "claude_saiu":  # claude novo sem hooks depois do SessionEnd
             novo = (claude or {}).get("novo_em")
             res = _res("ocioso", None, desde=iso(novo) if novo else None)
@@ -339,7 +364,7 @@ def calcular(
                        "segundo_plano": {"subagentes": 0, "shells": len(shells), "itens": shells} if shells else None}
         if (
             res["estado"] == "trabalhando"
-            and res.get("evento") in ("UserPromptSubmit", "transcript")
+            and res.get("evento") in ("UserPromptSubmit", "transcript", "Notification")
             and mtime_transcript is not None
             and desde is not None
             and mtime_transcript + 2 >= desde  # o ts do banco é truncado no segundo
@@ -351,7 +376,25 @@ def calcular(
             quando = marca if isinstance(marca, (int, float)) and not isinstance(marca, bool) else mtime_transcript
             res = {"estado": "concluido", "estado_desde": iso(quando), "detalhe": DET_INTERROMPIDO,
                    "evento": "interrompido"}
-        if otimista_desde is not None:
+        elif (
+            res["estado"] == "concluido"
+            and res.get("evento") == "Stop"
+            and mtime_transcript is not None
+            and desde is not None
+            and mtime_transcript > desde + 2  # o turno andou depois do Stop (o túnel o continuou)
+            and momento - mtime_transcript > ESC_PARADO_S
+            and interrompido is not None
+            and (marca := interrompido())
+        ):
+            # Esc na continuação do túnel: o Stop devolveu additionalContext e o turno seguiu sem
+            # UserPromptSubmit; o Esc não gera Stop. Vale com ou sem o otimista (estado_desde estável).
+            quando = marca if isinstance(marca, (int, float)) and not isinstance(marca, bool) else mtime_transcript
+            if quando > desde:
+                res = {"estado": "concluido", "estado_desde": iso(quando), "detalhe": DET_INTERROMPIDO,
+                       "evento": "interrompido"}
+        esc_depois = res.get("evento") == "interrompido" and otimista_desde is not None and (
+            (_ts(res["estado_desde"]) or 0) + 2 >= otimista_desde)  # ts truncado no segundo
+        if otimista_desde is not None and not esc_depois:
             res = {"estado": "trabalhando", "estado_desde": iso(otimista_desde), "detalhe": None, "evento": "otimista"}
     res.setdefault("segundo_plano", None)
     if res["estado"] not in ("aguardando_subagentes", "concluido"):

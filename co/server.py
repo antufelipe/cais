@@ -1885,6 +1885,7 @@ def criar_app(
             mtime = os.stat(caminho).st_mtime if caminho else None
         except OSError:
             mtime = None
+        otimista_lido = term.otimista  # zerado abaixo só se for a mesma marca (um POST /estado novo vale)
         r.update(
             estado.calcular(
                 st().eventos_do_terminal(term.tid, desde_id=term.partida_evento_id),
@@ -1898,8 +1899,14 @@ def criar_app(
                 subagentes_mtime=(lambda: estado.mtime_subagentes(caminho, sid)) if caminho else None,
                 interrompido=(lambda: _cauda_interrompida(caminho)) if caminho else None,
                 subagentes_confirmados=lambda ids: st().subagentes_confirmados(term.tid, ids) > 0,
+                permissao_respondida=getattr(term, "permissao_respondida", None),
             )
         )
+        if r.get("evento") == "interrompido":
+            # Esc depois do otimista (o longo do túnel): ele não volta a valer se o transcript ganhar uma
+            # gravação tardia (aí a regra do Esc espera de novo ESC_PARADO_S e o cartão piscaria ATIVO)
+            if term.otimista is otimista_lido:
+                term.otimista = None
         r["titulo_sessao"] = _enriquecer(s, caminho)["titulo"] if s else None
         # diálogo de permissão à vista, identificado pelo estado_desde (a Notification que o abriu): o
         # WebSocket da digitação consulta isto sem recalcular o estado a cada tecla
@@ -2355,9 +2362,10 @@ def criar_app(
             if comando and comando.strip():
                 return launcher.perfil_de(cli or "personalizado", comando.strip())
             return launcher.perfil_de(cli or clis.PADRAO, st())
+        except clis.CLIDesconhecido as exc:
+            raise HTTPException(400, M("cli.desconhecido", cli=cli)) from exc
         except ValueError as exc:
-            detalhe = M("cli.desconhecido", cli=cli) if "desconhecido" in str(exc) else i18n.de_excecao(exc)
-            raise HTTPException(400, detalhe) from exc
+            raise HTTPException(400, i18n.de_excecao(exc)) from exc
 
     def _abrir(
         hub: dict[str, Any],
@@ -2602,8 +2610,8 @@ def criar_app(
         """text/event-stream com {tipo, tid[, ...]} a cada mudança; o front busca /api/terminais em seguida.
 
         tipos: ola (abriu: ressincronize), evento (o hook gravou evento da aba; `evento` = o tipo do hook),
-        subagente, aba_aberta, aba_fechada, visto, dispensado, tunel, ressincronizar (o assinante ficou para
-        trás e perdeu itens) e ping (heartbeat a cada ~20 s). Token por ?token= (EventSource não manda header).
+        subagente, aba_aberta, aba_fechada, visto, dispensado, tunel, permissao (dica de ressincronizar: uma tecla que fecha o diálogo à vista; nem sempre muda o estado — numa pergunta o AGUARDA segue),
+        ressincronizar (o assinante ficou para trás e perdeu itens) e ping (heartbeat a cada ~20 s). Token por ?token= (EventSource não manda header).
         Eventos gravados pelo hook exec (SessionStart; Notification/StopFailure só com CO_HOOK_ESTADO_EXEC=1)
         entram pela conferência do banco a cada SSE_TICK_S; os do hook http cutucam o stream e saem na hora.
 
@@ -3145,7 +3153,12 @@ def criar_app(
                 if m.get("t") == "i":
                     d = m.get("d", "")
                     # a entrega automática do túnel não atropela o rascunho: tempo da última tecla e caixa suja
+                    respondida = getattr(term, "permissao_respondida", None)
                     term.rascunho = rascunho_da_tecla(term, d)
+                    if getattr(term, "permissao_respondida", None) != respondida:
+                        # só uma dica para as janelas ressincronizarem já (o AGUARDA de permission_prompt sai sem
+                        # esperar o poll); numa pergunta ou no Esc o estado pode não mudar — custa um sync a mais
+                        app.state.push.publicar("permissao", tid)
                     if _RESPOSTAS_TERMINAL.sub("", d):
                         term.ultima_digitacao = time.time()
                     term.escrever(d)

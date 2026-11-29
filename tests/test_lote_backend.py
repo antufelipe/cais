@@ -159,6 +159,33 @@ class EscTests(TesteIsolado):
         r = self.calc([ev("UserPromptSubmit", T0, prompt="faça")], T0 + 400, T0 - 60)
         self.assertEqual(r["estado"], "trabalhando")
 
+    # V1 com o túnel: o Stop que o túnel continua marca um otimista de 10 min (OTIMISTA_TUNEL_S) e o turno
+    # segue SEM UserPromptSubmit; Esc nessa continuação não gera Stop. Validado com claude real (haiku).
+    def test_esc_na_continuacao_do_tunel_vence_o_otimista(self):
+        r = self.calc([ev("Stop", T0)], T0 + 40, T0 + 8, interrompido=T0 + 7, otimista=T0)
+        self.assertEqual((r["estado"], r["detalhe_codigo"]), ("concluido", "interrompido"))
+        self.assertEqual(r["estado_desde"], estado.iso(T0 + 7))
+
+    def test_continuacao_do_tunel_ainda_escrevendo(self):
+        r = self.calc([ev("Stop", T0)], T0 + 20, T0 + 8, interrompido=T0 + 7, otimista=T0)
+        self.assertEqual((r["estado"], r["evento"]), ("trabalhando", "otimista"))
+
+    def test_esc_depois_do_stop_estavel_quando_o_otimista_expira(self):
+        """O mesmo estado_desde com e sem o otimista: o "visto" não se perde quando o teto de 10 min passa."""
+        com = self.calc([ev("Stop", T0)], T0 + 40, T0 + 8, interrompido=T0 + 7, otimista=T0)
+        sem = self.calc([ev("Stop", T0)], T0 + 900, T0 + 8, interrompido=T0 + 7)
+        self.assertEqual((sem["estado"], sem["detalhe_codigo"], sem["estado_desde"]),
+                         ("concluido", "interrompido", com["estado_desde"]))
+
+    def test_marca_antiga_nao_derruba_otimista_novo(self):
+        """Esc antigo (depois de um Stop) e um prompt novo agora: o otimista do front vale até o hook."""
+        r = self.calc([ev("Stop", T0 - 100)], T0 + 5, T0 - 40, interrompido=T0 - 50, otimista=T0)
+        self.assertEqual((r["estado"], r["evento"]), ("trabalhando", "otimista"))
+
+    def test_stop_normal_com_gravacao_tardia(self):
+        r = self.calc([ev("Stop", T0, last_assistant_message="ok")], T0 + 400, T0 + 30, interrompido=False)
+        self.assertEqual((r["estado"], r["evento"], r["detalhe"]), ("concluido", "Stop", "ok"))
+
     def test_cauda_so_lida_quando_trabalhando(self):
         chamado = []
         estado.calcular([ev("Stop", T0)], vivo=True, criado_em=T0, mtime_transcript=T0, agora=T0 + 999,
@@ -219,6 +246,43 @@ class MtimeSubagentesTests(TesteIsolado):
         os.utime(pasta / "agent-b.jsonl", (T0 + 50, T0 + 50))
         os.utime(pasta / "outra.txt", (T0 + 999, T0 + 999))
         self.assertEqual(estado.mtime_subagentes(transcript, "s1"), T0 + 50)
+
+
+class PermissaoRespondidaPuroTests(TesteIsolado):
+    """Diálogo de permissão já respondido (tecla "1"): o estado que volta no lugar do AGUARDA."""
+
+    def calc(self, eventos, respondida, mtime=None, agora=None, interrompido=None, otimista=None):
+        return estado.calcular(eventos, vivo=True, criado_em=T0 - 600, mtime_transcript=mtime,
+                               agora=agora if agora is not None else T0 + 60, otimista_desde=otimista,
+                               permissao_respondida=estado.iso(respondida),
+                               interrompido=(lambda: interrompido) if interrompido is not None else None)
+
+    def pedido(self, ts, msg="Bash: ping"):
+        return ev("Notification", ts, notification_type="permission_prompt", message=msg)
+
+    def test_continuacao_do_tunel_volta_a_trabalhando_nao_a_pronto(self):
+        """O túnel continuou o turno depois do Stop (sem UserPromptSubmit): a Notification prova que ele segue."""
+        evs = [self.pedido(T0 + 10), ev("Stop", T0, last_assistant_message="ok"), ev("UserPromptSubmit", T0 - 30)]
+        r = self.calc(evs, T0 + 10, mtime=T0 + 15)
+        self.assertEqual((r["estado"], r["estado_desde"]), ("trabalhando", estado.iso(T0 + 10)))
+        self.assertFalse(r["precisa_de_voce"])
+
+    def test_esc_depois_de_aprovar_na_continuacao(self):
+        evs = [self.pedido(T0 + 10), ev("Stop", T0), ev("UserPromptSubmit", T0 - 30)]
+        r = self.calc(evs, T0 + 10, mtime=T0 + 14, agora=T0 + 60, interrompido=T0 + 13)
+        self.assertEqual((r["estado"], r["detalhe_codigo"]), ("concluido", "interrompido"))
+        self.assertEqual(r["estado_desde"], estado.iso(T0 + 13))
+
+    def test_segundo_pedido_de_subagente_de_fundo_aprovado_volta_a_subag(self):
+        evs = [self.pedido(T0 + 40, "Write: b"), self.pedido(T0 + 10), ev("Stop", T0, background_tasks=[bg_sub()])]
+        r = self.calc(evs, T0 + 40, mtime=T0)
+        self.assertEqual((r["estado"], r["estado_desde"]), ("aguardando_subagentes", estado.iso(T0)))
+        self.assertFalse(r["precisa_de_voce"])
+
+    def test_segundo_pedido_no_turno_principal(self):
+        evs = [self.pedido(T0 + 40, "Write: b"), self.pedido(T0 + 10), ev("UserPromptSubmit", T0, prompt="x")]
+        r = self.calc(evs, T0 + 40, mtime=T0 + 5)
+        self.assertEqual((r["estado"], r["estado_desde"]), ("trabalhando", estado.iso(T0)))
 
 
 # ---- 5. detalhe de task-notification ----------------------------------------------------------------

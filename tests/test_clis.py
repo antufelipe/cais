@@ -51,6 +51,12 @@ class RegistroTests(TesteIsolado):
             clis.obter("xpto")
         with self.assertRaises(ValueError):
             clis.obter("personalizado-9", [{"id": 1, "nome": "A", "comando": "aider"}])
+        with self.assertRaises(clis.CLIDesconhecido) as ctx:
+            clis.obter("xpto")
+        self.assertEqual(ctx.exception.cli, "xpto")
+        with self.assertRaises(ValueError) as ctx:  # comando vazio: ValueError comum, não "desconhecido"
+            clis.perfil_personalizado({"comando": " "})
+        self.assertNotIsInstance(ctx.exception, clis.CLIDesconhecido)
 
     def test_personalizados_por_lista_ou_store(self):
         linhas = [{"id": 3, "nome": "Aider", "comando": "aider --model x", "processos": "aider"},

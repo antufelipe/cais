@@ -19,6 +19,14 @@ from ..i18n import M
 PADRAO = "claude"
 PREFIXO_PERSONALIZADO = "personalizado-"
 
+
+class CLIDesconhecido(ValueError):
+    """Id de perfil que não existe (nem predefinido nem personalizado no banco)."""
+
+    def __init__(self, cli: str) -> None:
+        super().__init__(M("clis.desconhecido", cli=cli))
+        self.cli = cli
+
 PREDEFINIDOS: dict[str, PerfilCLI] = {
     "claude": Claude(),
     # --no-alt-screen: com a tela alternativa o replay da aba ao reconectar fica em branco.
@@ -76,7 +84,7 @@ def obter(id: str | None = None, personalizados: Iterable[dict] | Any = None) ->
         for cfg in _linhas(personalizados):
             if id_personalizado(cfg.get("id")) == cid:
                 return perfil_personalizado(cfg)
-    raise ValueError(M("clis.desconhecido", cli=cid))
+    raise CLIDesconhecido(cid)
 
 
 def listar(personalizados: Iterable[dict] | Any = None) -> list[dict[str, Any]]:
@@ -87,6 +95,7 @@ def listar(personalizados: Iterable[dict] | Any = None) -> list[dict[str, Any]]:
 __all__ = [
     "CAPS_BASICO",
     "CAPS_CLAUDE",
+    "CLIDesconhecido",
     "MODOS_BASICOS",
     "MODOS_TODOS",
     "PADRAO",

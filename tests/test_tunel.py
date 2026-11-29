@@ -688,6 +688,86 @@ class PermissaoAbertaTests(TesteApi):
         self.assertEqual(term.rascunho, (0, False), "o 1 responde o diálogo")
 
 
+class PermissaoRespondidaTests(TesteApi):
+    """V6 (validado com claude real): aprovado o pedido de um subagente de fundo, o AGUARDA não espera a
+    task-notification; volta o estado de antes do diálogo."""
+
+    def preparar(self, *antes):
+        t = self.abrir()
+        tid, sid = t["tid"], t["session_id"]
+        term = self.app.state.terminais.obter(tid)
+        self.hook(tid, "SessionStart", sid, source="startup")
+        self.hook(tid, "UserPromptSubmit", sid, prompt="lance o subagente")
+        for tipo, extra in antes:
+            self.hook(tid, tipo, sid, **extra)
+        self.hook(tid, "Notification", sid, notification_type="permission_prompt", message="Bash: ping")
+        info = self.terminais()[tid]
+        self.assertEqual(info["estado"], "aguardando_permissao")
+        return tid, sid, term
+
+    def test_subagente_de_fundo_volta_a_subag(self):
+        bg = [{"id": "a1", "type": "subagent", "status": "running", "description": "d"}]
+        tid, sid, term = self.preparar(("Stop", {"background_tasks": bg}))
+        term.rascunho = server.rascunho_da_tecla(term, "1")
+        self.assertEqual(term.permissao_respondida, term.permissao_aberta)
+        info = self.terminais()[tid]
+        self.assertEqual((info["estado"], info["precisa_de_voce"]), ("aguardando_subagentes", False))
+        self.assertIsNone(term.permissao_aberta, "o diálogo fechou: a próxima tecla é texto")
+
+    def test_no_turno_principal_volta_a_trabalhando(self):
+        tid, sid, term = self.preparar()
+        term.rascunho = server.rascunho_da_tecla(term, "\r")
+        self.assertEqual(self.terminais()[tid]["estado"], "trabalhando")
+
+    def test_novo_dialogo_volta_ao_aguarda(self):
+        tid, sid, term = self.preparar()
+        term.rascunho = server.rascunho_da_tecla(term, "1")
+        self.assertEqual(self.terminais()[tid]["estado"], "trabalhando")
+        time.sleep(1.1)  # estado_desde com precisão de segundo
+        self.hook(tid, "Notification", sid, notification_type="permission_prompt", message="Write: b.txt")
+        self.assertEqual(self.terminais()[tid]["estado"], "aguardando_permissao")
+
+    def test_segundo_pedido_do_subagente_aprovado_fica_estavel(self):
+        """Aprovar o 2º pedido não volta ao AGUARDA do 1º nem faz o estado_desde oscilar entre polls."""
+        bg = [{"id": "a1", "type": "subagent", "status": "running", "description": "d"}]
+        tid, sid, term = self.preparar(("Stop", {"background_tasks": bg}))
+        term.rascunho = server.rascunho_da_tecla(term, "1")
+        primeiro = self.terminais()[tid]
+        self.assertEqual(primeiro["estado"], "aguardando_subagentes")
+        time.sleep(1.1)  # estado_desde com precisão de segundo
+        self.hook(tid, "Notification", sid, notification_type="permission_prompt", message="Write: b.txt")
+        self.assertEqual(self.terminais()[tid]["estado"], "aguardando_permissao")
+        term.rascunho = server.rascunho_da_tecla(term, "1")
+        polls = [self.terminais()[tid] for _ in range(3)]
+        self.assertEqual({(p["estado"], p["estado_desde"]) for p in polls},
+                         {("aguardando_subagentes", primeiro["estado_desde"])})
+        self.assertFalse(any(p["precisa_de_voce"] for p in polls))
+
+    def test_continuacao_do_tunel_aprovada_fica_trabalhando(self):
+        """Stop continuado pelo túnel (sem UserPromptSubmit) e um pedido: aprovado, é ATIVO, não PRONTO."""
+        tid, sid, term = self.preparar(("Stop", {"last_assistant_message": "ok"}))
+        term.rascunho = server.rascunho_da_tecla(term, "1")
+        info = self.terminais()[tid]
+        self.assertEqual((info["estado"], info["evento"]), ("trabalhando", "Notification"))
+
+    def test_pergunta_continua_aguarda_depois_do_1(self):
+        for tipo in ("elicitation_dialog", "agent_needs_input"):
+            t = self.abrir()
+            tid, sid = t["tid"], t["session_id"]
+            term = self.app.state.terminais.obter(tid)
+            self.hook(tid, "SessionStart", sid, source="startup")
+            self.hook(tid, "UserPromptSubmit", sid, prompt="pergunte")
+            self.hook(tid, "Notification", sid, notification_type=tipo, message="Qual opção?")
+            self.assertEqual(self.terminais()[tid]["estado"], "aguardando_permissao")
+            term.rascunho = server.rascunho_da_tecla(term, "1")
+            self.assertEqual(self.terminais()[tid]["estado"], "aguardando_permissao", tipo)
+
+    def test_seta_nao_responde(self):
+        tid, sid, term = self.preparar()
+        term.rascunho = server.rascunho_da_tecla(term, "\x1b[B")
+        self.assertEqual(self.terminais()[tid]["estado"], "aguardando_permissao")
+
+
 class RegistroCursorTests(TesteApi):
     def setUp(self) -> None:
         super().setUp()
