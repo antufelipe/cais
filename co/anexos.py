@@ -137,3 +137,53 @@ def texto_para_o_prompt(arquivos: list[dict[str, Any]]) -> str:
         c = a["caminho"]
         partes.append(f'"{c}"' if " " in c else c)
     return (" ".join(partes) + " ") if partes else ""
+
+
+# ---- abrir fora do app (Bordo › Anexos) ----------------------------------------------------------
+#
+# Três níveis, decididos no servidor pelo nome real do arquivo (o caminho vem do registro, nunca do
+# cliente): "direto" (documento e imagem comuns), "recusar" (executável, script, atalho, instalador e
+# o que o PATHEXT do Windows executa) e "confirmar" (todo o resto: html, svg, zip, macro do Office...).
+
+ABRIR_DIRETO = frozenset({
+    ".pdf", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico",
+    ".txt", ".md", ".csv", ".tsv", ".log", ".json", ".yaml", ".yml",
+    ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp",
+    ".mp3", ".wav", ".mp4", ".mov", ".webm",
+})
+ABRIR_RECUSAR = frozenset({
+    ".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".psd1", ".ps1xml", ".psc1", ".pssc", ".vbs", ".vbe",
+    ".js", ".jse", ".wsf", ".wsh", ".ws", ".wsc", ".sct", ".hta", ".msi", ".msp", ".mst", ".msc", ".msix",
+    ".msixbundle", ".appx", ".appxbundle", ".appinstaller", ".lnk", ".url", ".pif", ".scr", ".cpl", ".reg",
+    ".inf", ".scf", ".jar", ".application", ".appref-ms", ".gadget", ".settingcontent-ms", ".library-ms",
+    ".search-ms", ".searchconnector-ms", ".dll", ".ocx", ".sys", ".drv", ".chm", ".hlp", ".xbap", ".vb",
+    ".shb", ".shs", ".diagcab", ".mof", ".xll", ".iqy", ".slk", ".py", ".pyw", ".pyz", ".rb", ".pl", ".sh",
+    ".bash", ".lua", ".tcl", ".vhd", ".vhdx", ".iso", ".img", ".mde", ".mda", ".accde", ".ade", ".adp",
+    ".mam", ".maq", ".mar", ".mas", ".mat", ".mau", ".mav", ".maw", ".mcf", ".crt", ".cer", ".der", ".ins",
+    ".isp", ".its", ".job", ".plg", ".prf", ".prg", ".theme", ".themepack", ".xnk", ".website", ".partial",
+    ".pyc", ".pyo", ".pyzw", ".vsto", ".jnlp", ".ps2", ".psc2", ".ps2xml", ".diagpkg", ".diagcfg",
+})
+
+
+def _extensao_real(caminho: str) -> str | None:
+    """Extensão do nome (sem ponto ou espaço no fim, como o Windows resolve); None se o nome for suspeito."""
+    nome = os.path.basename(caminho).rstrip(". ")
+    if not nome or ":" in nome:  # ":" = fluxo alternativo (arquivo.pdf:x.exe)
+        return None
+    return os.path.splitext(nome)[1].lower()
+
+
+def nivel_abrir(caminho: str) -> str:
+    """"direto" | "confirmar" | "recusar" para abrir o anexo com o app padrão do Windows."""
+    pathext = {e.strip().lower() for e in os.environ.get("PATHEXT", "").split(";") if e.strip().startswith(".")}
+    exts = []
+    for c in (caminho, os.path.realpath(caminho)):  # o nome do registro e o do alvo (link, nome curto 8.3)
+        e = _extensao_real(c)
+        if e is None:
+            return "recusar"
+        exts.append(e)
+    if any(e in ABRIR_RECUSAR or e in pathext for e in exts):
+        return "recusar"
+    if all(e in ABRIR_DIRETO for e in exts):
+        return "direto"
+    return "confirmar"

@@ -75,6 +75,7 @@ PT_BR: dict[str, str] = {
     "repo.vscode_ausente": "VS Code (code) não encontrado no PATH.",
     "repo.tipo_invalido": "tipo inválido: {tipo}",
     "git.caminho_invalido": "Caminho inválido: só arquivos dentro do repositório da aba, relativos à raiz.",
+    "git.so_tocados": "Só arquivos que o agente desta aba editou (Arquivos do Bordo).",
     # ---- Projetos
     "projeto.nao_encontrado": "Projeto não encontrado.",
     "projeto.pasta_sumiu": "Pasta do Projeto não existe mais: {pasta}",
@@ -189,6 +190,8 @@ PT_BR: dict[str, str] = {
     "anexo.nao_registrado": "Anexo não encontrado no registro.",
     "anexo.nao_e_imagem": "Este anexo não é uma imagem.",
     "anexo.sumiu": "O arquivo do anexo não existe mais.",
+    "anexo.tipo_recusado": "O Cais não abre este tipo de arquivo (executável, script ou atalho). Use \"Mostrar na pasta\".",
+    "anexo.confirmar_tipo": "Este tipo de arquivo pede confirmação antes de abrir.",
     # ---- Continuar em nova sessão (co/contexto.py)
     "ctx.titulo": "# Contexto do Tópico: {nome}",
     "ctx.gerado": "Projeto **{projeto}** · gerado em {quando} pelo {produto}.",
@@ -302,6 +305,7 @@ EN: dict[str, str] = {
     "repo.vscode_ausente": "VS Code (code) not found on PATH.",
     "repo.tipo_invalido": "invalid type: {tipo}",
     "git.caminho_invalido": "Invalid path: only files inside the tab's repository, relative to its root.",
+    "git.so_tocados": "Only files this tab's agent edited (the Bordo's Files).",
     "projeto.nao_encontrado": "Project not found.",
     "projeto.pasta_sumiu": "The Project folder no longer exists: {pasta}",
     "hub.nome_vazio": "Enter the Project's name.",
@@ -407,6 +411,8 @@ EN: dict[str, str] = {
     "anexo.nao_registrado": "Attachment not found in the registry.",
     "anexo.nao_e_imagem": "This attachment is not an image.",
     "anexo.sumiu": "The attachment file no longer exists.",
+    "anexo.tipo_recusado": "Cais doesn't open this file type (executable, script or shortcut). Use \"Show in folder\".",
+    "anexo.confirmar_tipo": "This file type needs confirmation before opening.",
     "ctx.titulo": "# Topic context: {nome}",
     "ctx.gerado": "Project **{projeto}** · generated {quando} by {produto}.",
     "ctx.intro": (

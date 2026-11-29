@@ -13,6 +13,7 @@ import os
 import queue
 import re
 import secrets
+import stat
 import threading
 import time
 import uuid
@@ -357,6 +358,10 @@ class ContinuarIn(BaseModel):
 class AbrirExternoIn(BaseModel):
     tipo: str  # url | pasta | vscode | vscode_arquivo | arquivo | pasta_do_arquivo (os dois últimos: só anexos do terminal)
     alvo: str
+
+
+class AbrirAnexoIn(BaseModel):
+    confirmado: bool = False  # tipos fora da lista "direto" (html, svg, zip...) só abrem com a confirmação do usuário
 
 
 class IdiomaIn(BaseModel):
@@ -1374,6 +1379,9 @@ def criar_app(
                 raise HTTPException(403, M("externo.so_anexos"))
             if not os.path.isfile(alvo):
                 raise HTTPException(404, M("externo.arquivo_sumiu", alvo=alvo))
+            if body.tipo == "arquivo" and anexos.nivel_abrir(alvo) != "direto":
+                # por caminho, só documento e imagem comuns; o resto passa por /api/anexos/{id}/abrir (com confirmação)
+                raise HTTPException(403, M("anexo.tipo_recusado"))
         elif body.tipo == "vscode_arquivo":
             # Arquivo que o agente tocou: só dentro da pasta de um Projeto cadastrado (mesma regra das pastas).
             if not os.path.isabs(alvo):
@@ -2017,19 +2025,78 @@ def criar_app(
 
     # ---- Bordo: o painel à direita do terminal (uma chamada, um passe do transcript) --------------
 
+    # memórias curtas do ciclo do Bordo (só para mostrar; abrir o anexo decide de novo, sem memória)
+    nivel_por_anexo: dict[tuple[str, int, int], str] = {}  # (caminho, mtime_ns, bytes) -> nível de abrir
+    conversa_vizinha: dict[str, tuple[float, Path | None]] = {}  # session_id -> (quando, transcript ou None)
+    CONVERSA_VIZINHA_S = 10.0
+
+    def _nivel_abrir_memo(caminho: str, info: os.stat_result) -> str:
+        chave = (caminho, info.st_mtime_ns, info.st_size)
+        nivel = nivel_por_anexo.get(chave)
+        if nivel is None:
+            if len(nivel_por_anexo) >= 512:
+                nivel_por_anexo.clear()
+            nivel = nivel_por_anexo[chave] = anexos.nivel_abrir(caminho)
+        return nivel
+
     def _anexo_dto(a: dict[str, Any]) -> dict[str, Any]:
         caminho = a["caminho"]
         try:
-            existe = os.path.isfile(caminho)
+            info = os.stat(caminho)
+            existe = stat.S_ISREG(info.st_mode)
         except (OSError, ValueError):
-            existe = False
+            info, existe = None, False
         imagem = os.path.splitext(caminho)[1].lower() in TIPOS_IMAGEM
         return {
             "id": a["id"], "nome": a.get("nome") or os.path.basename(caminho), "caminho": caminho, "tipo": a.get("tipo"),
             "bytes": a.get("bytes"), "criado_em": a.get("criado_em"), "existe": existe, "imagem": imagem,
             "miniatura": existe and imagem and (a.get("bytes") or 0) <= MINIATURA_MAX_BYTES,
             "texto": anexos.texto_para_o_prompt([{"caminho": caminho}]),
+            "abrir": _nivel_abrir_memo(caminho, info) if existe else "recusar",  # direto | confirmar | recusar
         }
+
+    def _tocados_por_outras(term: Any, sid: str | None, proprio: Path) -> dict[str, list[dict[str, Any]]]:
+        """{chave do arquivo: [{tid, titulo}]} das outras abas abertas do mesmo Projeto (ou da mesma pasta).
+
+        Só o que os passes delas já têm (memória ou centro.db, via bordo.espiar): nenhum transcript é
+        lido aqui, e a sessão das outras abas não é sincronizada (o ciclo dela faz isso). O transcript de
+        cada vizinha fica memorizado por CONVERSA_VIZINHA_S (sem banco nem stat a cada ciclo).
+        """
+        saida: dict[str, list[dict[str, Any]]] = {}
+        cwd = os.path.normcase(os.path.normpath(str(term.lancamento.cwd or ""))) if term.lancamento.cwd else None
+        proprio_k = os.path.normcase(str(proprio))
+        for o in app.state.terminais.listar():
+            if o.tid == term.tid or o.lancamento.modo == "shell":
+                continue
+            mesmo_projeto = term.hub_id is not None and o.hub_id == term.hub_id
+            o_cwd = os.path.normcase(os.path.normpath(str(o.lancamento.cwd))) if o.lancamento.cwd else None
+            if not (mesmo_projeto or (cwd and o_cwd == cwd)):
+                continue
+            o_sid = o.lancamento.session_id
+            if not o_sid or o_sid == sid or not _perfil_do_terminal(o).caps.ler_conversa:
+                continue
+            agora = time.monotonic()
+            memo = conversa_vizinha.get(o_sid)
+            if memo is not None and agora - memo[0] < CONVERSA_VIZINHA_S:
+                caminho = memo[1]
+            else:
+                try:
+                    _, caminho, _fonte = _localizar_conversa(o_sid, None)
+                except HTTPException:
+                    caminho = None
+                if len(conversa_vizinha) >= 256:
+                    conversa_vizinha.clear()
+                conversa_vizinha[o_sid] = (agora, caminho)
+            if caminho is None or os.path.normcase(str(caminho)) == proprio_k:
+                continue
+            acc = bordo.espiar(caminho)
+            if not acc:
+                continue
+            for chave in acc.get("arquivos") or {}:
+                lista = saida.setdefault(chave, [])
+                if not any(x["tid"] == o.tid for x in lista):
+                    lista.append({"tid": o.tid, "titulo": o.titulo})
+        return saida
 
     @app.get("/api/terminais/{tid}/bordo")
     def bordo_da_aba(tid: str) -> dict[str, Any]:
@@ -2091,6 +2158,12 @@ def criar_app(
         dono = st().hub(s["hub_id"]) if s.get("hub_id") else None
         base = _pasta_da_sessao(dono, sid) if dono else None
         itens = sessions.formatar_arquivos(acc["arquivos"].values(), base)
+        try:
+            outras = _tocados_por_outras(term, sid, caminho) if itens else {}
+        except Exception:  # noqa: BLE001 — marca acessória: nunca derruba o Bordo
+            outras = {}
+        for it in itens:
+            it["outras"] = outras.get(sessions._chave_arquivo(it["caminho"]), [])
         r["agora"].update(ultima_acao=acc.get("ultima_acao"), turno=acc.get("turno"))
         r["recap"] = bordo.recap(acc)
         r["arquivos"] = {"turno": acc.get("turno"), "base": base, "itens": itens}
@@ -2153,11 +2226,29 @@ def criar_app(
                 "conferido_em": datetime.now(timezone.utc).isoformat(timespec="seconds")}
 
     @app.get("/api/terminais/{tid}/git/diff")
-    def git_diff_da_aba(tid: str, caminho: str = "") -> dict[str, Any]:
-        """Diff de um arquivo da pasta da aba contra o HEAD (limitado a git_leitura.MAX_DIFF bytes)."""
-        _term, pasta = _git_contexto(tid)
+    def git_diff_da_aba(tid: str, caminho: str = "", arquivo: str = "") -> dict[str, Any]:
+        """Diff de um arquivo da pasta da aba contra o HEAD (limitado a git_leitura.MAX_DIFF bytes).
+
+        `caminho`: relativo à raiz do repositório (seção "Conferir com o git"). `arquivo`: absoluto, só um
+        dos Arquivos que o agente desta aba editou (clique no arquivo do Bordo); o resto é igual.
+        """
+        term, pasta = _git_contexto(tid)
+        if arquivo:
+            if term.lancamento.modo == "shell":
+                raise HTTPException(403, M("git.so_tocados"))
+            _sincronizar_sessao(term)
+            sid = term.lancamento.session_id
+            acc = None
+            if sid and st().sessao(sid) is not None and _perfil_do_terminal(term).caps.ler_conversa:
+                try:
+                    _, transcript, _fonte = _localizar_conversa(sid, None)
+                    acc = bordo.ler(transcript, esperar=True)
+                except HTTPException:
+                    acc = None
+            if not acc or sessions._chave_arquivo(arquivo.strip()) not in acc["arquivos"] or not os.path.isabs(arquivo.strip()):
+                raise HTTPException(403, M("git.so_tocados"))
         try:
-            return git_leitura.diff_arquivo(pasta, caminho)
+            return git_leitura.diff_absoluto(pasta, arquivo) if arquivo else git_leitura.diff_arquivo(pasta, caminho)
         except git_leitura.ErroGit as exc:
             if exc.motivo == "caminho_invalido":
                 raise HTTPException(400, M("git.caminho_invalido")) from exc
@@ -2179,6 +2270,27 @@ def criar_app(
             "Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff",
             "Content-Security-Policy": "default-src 'none'",
         })
+
+    @app.post("/api/anexos/{anexo_id}/abrir")
+    def abrir_anexo(anexo_id: int, body: AbrirAnexoIn) -> dict[str, Any]:
+        """Abre o anexo com o app padrão do Windows. Só ids do registro (o caminho vem da tabela, nunca do
+        cliente); executável, script e atalho são recusados; tipo fora da lista "direto" exige `confirmado`."""
+        a = st().anexo(anexo_id)
+        if a is None:
+            raise HTTPException(404, M("anexo.nao_registrado"))
+        alvo = os.path.abspath(a["caminho"])
+        if not os.path.isfile(alvo):
+            raise HTTPException(404, M("anexo.sumiu"))
+        nivel = anexos.nivel_abrir(alvo)
+        if nivel == "recusar":
+            raise HTTPException(403, M("anexo.tipo_recusado"))
+        if nivel == "confirmar" and not body.confirmado:
+            raise HTTPException(409, M("anexo.confirmar_tipo"))
+        try:
+            app.state.abridor("arquivo", alvo)
+        except OSError as exc:
+            raise HTTPException(500, M("externo.falha_abrir", alvo=alvo, erro=exc.strerror or exc)) from exc
+        return {"ok": True, "id": anexo_id, "nivel": nivel, "nome": a.get("nome") or os.path.basename(alvo)}
 
     def _otimista_valido(term) -> float | None:
         """Quando o front marcou "trabalhando" (POST /estado), se ainda vale.

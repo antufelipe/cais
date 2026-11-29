@@ -360,8 +360,39 @@ def diff_arquivo(pasta: str, caminho: Any) -> dict[str, Any]:
         _prazo.fim = None
 
 
+def diff_absoluto(pasta: str, arquivo: Any) -> dict[str, Any]:
+    """Diff de um arquivo dado pelo caminho absoluto (os "Arquivos" do Bordo), no repositório da pasta da aba.
+
+    O caminho vira relativo à raiz e passa pela mesma `caminho_seguro` (e pelo mesmo limite) do diff
+    relativo. Fora do repositório da aba: ErroGit("fora_do_repo").
+    """
+    _prazo.fim = time.monotonic() + TIMEOUT_TOTAL_S
+    try:
+        if not isinstance(arquivo, str) or not arquivo.strip() or len(arquivo) > 1024 or "\0" in arquivo:
+            raise ErroGit("caminho_invalido")
+        arquivo = arquivo.strip()
+        drive = os.path.splitdrive(arquivo)[0]
+        if not os.path.isabs(arquivo) or (os.name == "nt" and not (len(drive) == 2 and drive[1] == ":" and drive[0].isalpha())):
+            # no Windows: só com letra de drive. UNC (\\servidor\...) faria o realpath abrir conexão de rede
+            raise ErroGit("caminho_invalido")
+        r = raiz(pasta)
+        try:
+            rel = os.path.relpath(os.path.realpath(arquivo), os.path.realpath(r))
+        except ValueError:  # outro drive
+            raise ErroGit("fora_do_repo") from None
+        partes = rel.replace("\\", "/").split("/")
+        if rel in ("", ".") or partes[0] == "..":
+            raise ErroGit("fora_do_repo")
+        return _diff_rel(r, "/".join(partes))
+    finally:
+        _prazo.fim = None
+
+
 def _diff_arquivo(pasta: str, caminho: Any) -> dict[str, Any]:
-    r = raiz(pasta)
+    return _diff_rel(raiz(pasta), caminho)
+
+
+def _diff_rel(r: str, caminho: Any) -> dict[str, Any]:
     rel = caminho_seguro(r, caminho)
     if os.path.isdir(os.path.join(r, rel)):
         return {"ok": False, "motivo": "diretorio", "detalhe": None, "caminho": rel}

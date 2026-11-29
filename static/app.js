@@ -8588,7 +8588,7 @@ setInterval(() => {
 const BORDO_LARG = { min: 280, max: 440, padrao: 320 };
 const BORDO_SOBREPOR_ABAIXO = 1100;
 const BORDO_CICLO_MS = 4000;
-const BORDO_SECOES = ["agora", "tripulacao", "recap", "arquivos", "git", "anexos", "contexto", "tunel"];
+const BORDO_SECOES = ["agora", "grupo", "tripulacao", "recap", "arquivos", "git", "anexos", "contexto", "tunel"];
 // estado por janela: a destacada guarda o seu (o localStorage é o mesmo da principal)
 const chaveBordo = (k) => (MODO_JANELA ? `${k}:janela` : k);
 const fmtHoraCurta = formatadorIntl((l) => new Intl.DateTimeFormat(l, { hour: "2-digit", minute: "2-digit" }));
@@ -8817,6 +8817,28 @@ function secaoAgora({ t, r }) {
   return { titulo: tx("bordoAgora"), contador: tempo, nos, sig: [k, rot, det, a, tempo] };
 }
 
+/** Visão do grupo: uma linha com o estado de cada aba do grupo (as formas da tabela ESTADOS, em tinta: o
+ *  âmbar do Bordo é só o do Agora). Vem do estado que o push já mantém; nenhuma requisição. Clique leva à aba. */
+function secaoGrupo({ t }) {
+  if (!t) return null;
+  const g = grupoDaAba(t.info.tid);
+  const membros = g ? membrosVivos(g).map((m) => estado.terminais.get(m.tid)).filter(Boolean) : [];
+  if (membros.length < 2) return { vazia: true };
+  const dados = membros.map((x) => { const k = codigoPartida(x); return { x, k, rot: rotuloEstado(x, k), titulo: tituloPartida(x) }; });
+  const nos = [el("ul", { class: "bo-grupo", "aria-label": tx("bordoGrupoAbas", { nome: g.nome || "" }) }, ...dados.map(({ x, k, rot, titulo }) => {
+    const atual = x === t;
+    return el("li", {}, el("button", {
+      class: "bo-gm", type: "button", "aria-current": atual ? "true" : undefined,
+      title: `${titulo}\n${rot}${atual ? "" : `\n${tx("bordoIrParaAba", { titulo })}`}`,
+      onclick: () => focarTerminalDe(x),
+    }, glifoEstado(k, rot), el("span", { class: "bo-gm-t" }, titulo)));
+  }))];
+  return {
+    titulo: tx("bordoGrupo"), sub: g.nome || "", contador: String(membros.length), nos,
+    sig: [g.id, g.nome, t.info.tid, dados.map((d) => [d.x.info.tid, d.k, d.rot, d.titulo])],
+  };
+}
+
 function linhaSubagente(t, s, { ativo }) {
   const r = resolverSubagente(t.info.hub_id, s);
   const dur = ativo ? duracaoCurta(s.desde) : duracaoSubagente(s);
@@ -8890,7 +8912,71 @@ function secaoRecap({ t, r }) {
   return { titulo: tx("bordoRecap"), sub: tx("bordoUltimosTurnos"), contador: rc?.total_turnos ? String(rc.total_turnos) : "", nos, sig: [rc, r?.lendo, !r] };
 }
 
-function gruposArquivos(lista) {
+// diff de um arquivo do Bordo (clique na linha): a mesma rota segura do "Conferir com o git", com o caminho
+// absoluto (o servidor só aceita arquivos que o agente desta aba editou). Só no clique; nunca no ciclo.
+function diffsArquivosDaAba(t) {
+  const sid = t.info.session_id || null;
+  if (!t.arqDiffs || t.arqDiffs.sid !== sid) t.arqDiffs = { sid, mapa: new Map(), ver: 0 };
+  return t.arqDiffs;
+}
+
+async function alternarDiffArquivo(t, x) {
+  const dif = diffsArquivosDaAba(t);
+  const tid = t.info.tid;
+  const secao = () => $("#bo-sec-arquivos");
+  const focoNaSecao = !!secao()?.contains(document.activeElement); // antes da espera: o usuário pode ter ido ao terminal
+  let atual = dif.mapa.get(x.caminho);
+  if (atual && (atual.edicoes !== x.edicoes || (!atual.voo && atual.d?.ok === false && !["fora_do_repo", "nao_repo", "sem_git", "diretorio"].includes(atual.d.motivo)))) {
+    dif.mapa.delete(x.caminho); // nova edição desde o diff, ou falha passageira: o clique busca de novo
+    atual = null;
+  }
+  if (atual?.voo) return;
+  if (atual) {
+    atual.aberto = !atual.aberto;
+  } else {
+    const st = { voo: true, aberto: true, edicoes: x.edicoes };
+    dif.mapa.set(x.caminho, st);
+    dif.ver++;
+    renderBordo();
+    let d;
+    try {
+      d = await api("GET", `/api/terminais/${encodeURIComponent(t.info.tid)}/git/diff?arquivo=${encodeURIComponent(x.caminho)}`);
+    } catch (e) {
+      d = { ok: false, motivo: e.desconectado ? "desconectado" : e.status === 403 ? "so_tocados" : "falha", detalhe: e.message || null };
+    }
+    if (diffsArquivosDaAba(t) !== dif || dif.mapa.get(x.caminho) !== st) return; // outra conversa ou outro clique
+    st.voo = false;
+    st.d = d;
+  }
+  dif.ver++;
+  renderBordo();
+  // a seção foi redesenhada: devolve o foco à mesma linha (pelo caminho, não pela posição), mas só se ele
+  // estava ali, a aba ainda é a mesma e o usuário não foi para outro lugar (terminal, outra aba) durante a espera
+  requestAnimationFrame(() => {
+    if (!focoNaSecao || estado.abaAtiva !== tid) return;
+    const ativo = document.activeElement;
+    if (ativo && ativo !== document.body && !secao()?.contains(ativo)) return;
+    [...document.querySelectorAll("#bo-sec-arquivos .ga-arq")].find((b) => b.dataset.caminho === x.caminho)?.focus();
+  });
+}
+
+function linhasArquivo(x) {
+  const mais = x.adicionadas || 0;
+  const menos = x.removidas || 0;
+  if (!mais && !menos) return null;
+  const pre = x.linhas_aprox ? "~" : "";
+  return el("span", { class: "ga-linhas" }, el("span", { class: "ga-mais" }, `${pre}+${fmtInteiro.format(mais)}`), " ", `−${fmtInteiro.format(menos)}`);
+}
+
+/** Outras abas abertas (mesmo Projeto) que também editaram o arquivo; título da aba como o painel mostra. */
+function outrasAbasDoArquivo(x) {
+  return (x.outras || []).map((o) => {
+    const ot = estado.terminais.get(o.tid);
+    return { tid: o.tid, t: ot || null, titulo: (ot && tituloPartida(ot)) || o.titulo || o.tid };
+  });
+}
+
+function gruposArquivos(t, lista) {
   // agrupados por pasta; a pasta com a edição mais recente primeiro (a lista já vem do mais recente)
   const grupos = new Map();
   for (const x of lista) {
@@ -8898,19 +8984,47 @@ function gruposArquivos(lista) {
     if (!grupos.has(chave)) grupos.set(chave, []);
     grupos.get(chave).push(x);
   }
+  const dif = diffsArquivosDaAba(t);
   return [...grupos].map(([pasta, itens]) => el("section", { class: "ga-grupo" },
     el("h4", { class: "ga-pasta", title: pasta || tx("raizProjeto") }, icone("folder"), el("span", { class: "ga-pasta-nome" }, pasta ? pastaCurta(pasta) : tx("raizProjeto")), el("span", { class: "contador" }, String(itens.length))),
     el("ul", { class: "ga-lista" }, ...itens.map((x) => {
       const hora = horaDe(x.ultimo_em);
+      let st = dif.mapa.get(x.caminho);
+      if (st && !st.voo && st.edicoes !== x.edicoes) { dif.mapa.delete(x.caminho); st = null; } // diff velho: fecha
+      const aberto = !!st?.aberto;
+      const outras = outrasAbasDoArquivo(x);
+      const linhas = linhasArquivo(x);
       const dica = `${x.caminho}\n${txp("edicoes", x.edicoes)} (${x.ferramentas.join(", ")})${x.ultimo_em ? tx("ultimaAs", { hora }) : ""}`
-        + (x.dentro_do_projeto ? tx("cliqueAbrirVsCode") : tx("foraPastaProjetoAppNao"));
-      return el("li", {}, el("button", {
-        class: "ga-arq", type: "button", title: dica, "aria-disabled": x.dentro_do_projeto ? undefined : "true",
-        onclick: () => { if (x.dentro_do_projeto) abrirExterno("vscode_arquivo", x.caminho); else toast(tx("esteArquivoEstaForaPasta"), "info"); },
-      },
-        el("span", { class: "ga-nome" }, x.nome),
-        x.criado ? el("span", { class: "ga-novo", title: tx("primeiraOperacaoFoiWriteCriado") }, tx("novo")) : null,
-        el("span", { class: "ga-meta" }, el("span", { class: "ga-n" }, `${x.edicoes}×`), el("time", { datetime: x.ultimo_em || "" }, hora))));
+        + (linhas ? `\n${tx("bordoLinhasDica", { mais: x.adicionadas || 0, menos: x.removidas || 0 })}${x.linhas_aprox ? ` ${tx("bordoLinhasAprox")}` : ""}` : "")
+        + (outras.length ? `\n${tx("bordoTambemEmDica", { abas: outras.map((o) => o.titulo).join(", ") })}` : "")
+        + tx("bordoCliqueDiff");
+      const corpo = [];
+      if (aberto) {
+        if (st.voo) corpo.push(vazioBordo(tx("gitCarregandoDiff")));
+        else if (!st.d?.ok) corpo.push(vazioBordo(st.d?.motivo === "fora_do_repo" ? tx("bordoDiffForaRepo") : st.d?.motivo === "so_tocados" ? tx("bordoDiffSoTocados") : motivoGit(st.d)));
+        else if (!st.d.diff) corpo.push(vazioBordo(tx("bordoDiffVazio")));
+        else {
+          if (st.nosIdioma !== idiomaAtual()) { st.nos = linhasDiff(st.d.diff, st.d.cortado); st.nosIdioma = idiomaAtual(); }
+          corpo.push(...st.nos);
+        }
+      }
+      return el("li", { class: "ga-li" },
+        el("div", { class: "ga-linha" },
+          el("button", { class: "ga-arq", type: "button", title: dica, "data-caminho": x.caminho, "aria-expanded": aberto ? "true" : "false", onclick: () => alternarDiffArquivo(t, x) },
+            el("span", { class: "ga-nome" }, x.nome),
+            x.criado ? el("span", { class: "ga-novo", title: tx("primeiraOperacaoFoiWriteCriado") }, tx("novo")) : null,
+            outras.length ? el("span", { class: "ga-outra-ic", "aria-hidden": "true" }) : null,
+            el("span", { class: "ga-meta" }, linhas, el("span", { class: "ga-n" }, `${x.edicoes}×`), el("time", { datetime: x.ultimo_em || "" }, hora))),
+          el("button", {
+            class: "btn-icone btn-icone-xs ga-vscode", type: "button", "aria-label": tx("bordoAbrirVsCode", { nome: x.nome }),
+            title: x.dentro_do_projeto ? tx("bordoAbrirVsCode", { nome: x.nome }) : tx("esteArquivoEstaForaPasta"), "aria-disabled": x.dentro_do_projeto ? undefined : "true",
+            onclick: () => { if (x.dentro_do_projeto) abrirExterno("vscode_arquivo", x.caminho); else toast(tx("esteArquivoEstaForaPasta"), "info"); },
+          }, icone("external"))),
+        outras.length ? el("p", { class: "ga-outra" }, el("span", { class: "ga-outra-ic", "aria-hidden": "true" }), el("span", {}, tx("bordoTambemEm")),
+          ...outras.map((o, j) => [j ? ", " : " ", o.t
+            ? el("button", { class: "ga-outra-aba", type: "button", title: tx("bordoIrParaAba", { titulo: o.titulo }), onclick: () => focarTerminalDe(o.t) }, o.titulo)
+            : el("span", {}, o.titulo)]).flat()) : null,
+        ...corpo);
     }))));
 }
 
@@ -8926,17 +9040,23 @@ function secaoArquivos({ t, r }) {
   const itens = a?.itens || [];
   const noTurno = bordo.filtroArq === "turno";
   const lista = noTurno ? itens.filter((x) => a.turno > 0 && x.turno === a.turno) : itens;
+  const dif = diffsArquivosDaAba(t);
+  const sig = [bordo.filtroArq, a?.turno, itens.map((x) => [x.caminho, x.edicoes, x.ultimo_em, x.turno, x.criado, x.adicionadas, x.removidas, x.linhas_aprox,
+    outrasAbasDoArquivo(x).map((o) => [o.tid, o.titulo, !!o.t])]), r?.lendo, !r, !r && !!t.bordoVoo, t.info.session_id, dif.ver];
+  // mesmo resultado enquanto nada mudou: os nós do diff aberto ficam guardados no estado e não podem ser
+  // anexados a uma árvore descartada (o renderBordo chama a seção a cada ciclo, e só repinta se a sig mudar)
+  const chave = JSON.stringify([idiomaAtual(), sig]);
+  if (dif.cache?.chave === chave) return dif.cache.res;
   const nos = [];
   if (!a) nos.push(vazioBordo(r?.lendo || (!r && t.bordoVoo) ? tx("lendoConversa") : tx("nenhumArquivoEditadoAindaNesta")));
   else if (!lista.length) nos.push(vazioBordo(noTurno && itens.length ? tx("bordoNenhumArquivoTurno") : tx("nenhumArquivoEditadoAindaNesta")));
-  else nos.push(...gruposArquivos(lista));
+  else nos.push(...gruposArquivos(t, lista));
   nos.push(el("p", { class: "bo-rodape" }, tx("bordoArquivosBash")));
   const botao = (f, rotulo) => el("button", { type: "button", "aria-pressed": bordo.filtroArq === f ? "true" : "false", onclick: () => definirFiltroArquivos(f) }, rotulo);
   const extra = el("span", { class: "bo-filtro", role: "group", "aria-label": tx("bordoFiltroArquivos") }, botao("turno", tx("bordoNesteTurno")), botao("conversa", tx("bordoNaConversa")));
-  return {
-    titulo: tx("bordoArquivos"), contador: a ? String(lista.length) : "", nos, extra,
-    sig: [bordo.filtroArq, a?.turno, itens.map((x) => [x.caminho, x.edicoes, x.ultimo_em, x.turno, x.criado]), r?.lendo, !r],
-  };
+  const res = { titulo: tx("bordoArquivos"), contador: a ? String(lista.length) : "", nos, extra, sig };
+  dif.cache = { chave, res };
+  return res;
 }
 
 // ---- Conferir com o git: só quando o usuário pede (botão ou paleta); nunca no ciclo do Bordo ----------
@@ -9134,15 +9254,37 @@ function colarAnexoDeNovo(t, x) {
 }
 
 function acoesAnexo(t, x, { rotulos = false } = {}) {
-  const b = (nome, rotulo, fn, desligado) => el("button", {
-    class: rotulos ? "btn btn-sm" : "btn-icone btn-icone-xs", type: "button", "aria-label": rotulo, title: rotulo, disabled: desligado || undefined,
+  // `explica`: desligado só de aparência (aria-disabled), segue focável e o clique mostra o porquê (no title/descrição)
+  const b = (nome, rotulo, fn, desligado, explica = null) => el("button", {
+    class: rotulos ? "btn btn-sm" : "btn-icone btn-icone-xs", type: "button", "aria-label": rotulo, title: explica || rotulo,
+    "aria-description": explica || undefined, "aria-disabled": explica ? "true" : undefined, disabled: desligado || undefined,
     onclick: (ev) => { ev.stopPropagation(); fn(); },
   }, icone(nome), rotulos ? rotulo : null);
+  const recusa = x.abrir === "recusar" && x.existe !== false;
   return [
     b("send", tx("bordoColarDeNovo"), () => { $("#dlg-anexo").open && $("#dlg-anexo").close(); colarAnexoDeNovo(t, x); }, !t || x.existe === false),
+    b("external", tx("bordoAbrirAnexo"), () => abrirAnexoFora(x), x.existe === false, recusa ? tx("bordoAbrirAnexoRecusado") : null),
     b("folder", tx("mostrarPasta"), () => abrirExterno("pasta_do_arquivo", x.caminho), x.existe === false),
     b("copy", tx("copiarCaminho"), () => navigator.clipboard.writeText(x.caminho).then(() => toast(tx("caminhoCopiado"), "ok", { duracao: 1800 })).catch(() => toast(x.caminho, "info"))),
   ];
+}
+
+/** Abre o anexo com o app padrão do Windows (POST só com o id: o caminho é o do registro). O servidor decide o
+ *  nível: "direto" abre; "confirmar" (html, svg, zip, macro...) pede confirmação; "recusar" (executável) nunca abre. */
+async function abrirAnexoFora(x, { confirmado = false } = {}) {
+  if (!x || x.abrir === "recusar") { toast(tx("bordoAbrirAnexoRecusado"), "aviso"); return; }
+  if (x.abrir === "confirmar" && !confirmado) {
+    const ok = await confirmar({ titulo: tx("bordoConfirmarAbrirTitulo", { nome: x.nome }), mensagem: tx("bordoConfirmarAbrirMsg"), ok: tx("bordoAbrir") });
+    if (!ok) return;
+    confirmado = true;
+  }
+  try {
+    await api("POST", `/api/anexos/${encodeURIComponent(x.id)}/abrir`, { confirmado });
+    toast(tx("bordoAbrindoAnexo", { nome: x.nome }), "ok", { duracao: 2200 });
+  } catch (e) {
+    if (e.status === 409 && !confirmado) return abrirAnexoFora({ ...x, abrir: "confirmar" }); // o servidor pede confirmação
+    toast(e.status === 403 ? tx("bordoAbrirAnexoRecusado") : tx("bordoAbrirFalhou", { message: e.message }), e.status === 403 ? "aviso" : "erro");
+  }
 }
 
 function verAnexo(t, x) {
@@ -9177,7 +9319,7 @@ function secaoAnexos({ t, r }) {
       el("span", { class: "bo-tempo" }, `${tamanho(x.bytes)} · ${horaDe(x.criado_em)}`),
       el("span", { class: "bo-anexo-acoes" }, ...acoesAnexo(t, x))))));
   }
-  return { titulo: tx("bordoAnexos"), contador: String(lista.length), nos, sig: [lista.map((x) => [x.id, x.existe, x.miniatura]), t.info.tid] };
+  return { titulo: tx("bordoAnexos"), contador: String(lista.length), nos, sig: [lista.map((x) => [x.id, x.existe, x.miniatura, x.abrir]), t.info.tid] };
 }
 
 function medidorContexto(pct) {
@@ -9248,7 +9390,7 @@ function secaoTunel({ t }) {
   };
 }
 
-const SECOES_BORDO = { agora: secaoAgora, tripulacao: secaoTripulacao, recap: secaoRecap, arquivos: secaoArquivos, git: secaoGit, anexos: secaoAnexos, contexto: secaoContexto, tunel: secaoTunel };
+const SECOES_BORDO = { agora: secaoAgora, grupo: secaoGrupo, tripulacao: secaoTripulacao, recap: secaoRecap, arquivos: secaoArquivos, git: secaoGit, anexos: secaoAnexos, contexto: secaoContexto, tunel: secaoTunel };
 
 function pintarCabBordo(t) {
   const k = t ? codigoPartida(t) : null;

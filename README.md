@@ -258,7 +258,7 @@ janela (pywebview) ── HTTP/WS 127.0.0.1 + token ──> FastAPI (co/server.p
 - **Mensagem inicial** (Continuar assunto, sempre com o Claude Code): vai como argumento posicional. O PowerShell 5.1 não escapa aspas duplas ao chamar executável nativo, então o prompt é uma linha sem `"`, sem `-` no início e sem `\` no fim; o texto variável fica no arquivo.
 - **Fechar a aba** manda Ctrl+C duas vezes para o agente (dispara o `SessionEnd` do Claude Code) e só depois encerra o processo. Só o ✕ conta como "fechada pelo usuário"; fechar o app ou uma queda deixam a aba na oferta de reabrir (só conversas do Claude Code: `cli = 'claude'`).
 - **Variáveis de sessão do Claude Code** (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`…) são removidas do ambiente de todas as abas; senão, abrir o app de dentro de um terminal do Claude Code faria o agente filho sair na hora.
-- **Segurança**: servidor só em `127.0.0.1`; toda chamada (inclusive `/api/hook`) exige o token gerado na partida (`X-CO-Token` ou `?token=`) e o WebSocket confere também o `Origin`. `abrir-externo` aceita só `http(s)`, pastas de Projetos cadastrados e os anexos gravados nesta execução, e recusa no VS Code caminhos com metacaracteres do `cmd.exe`.
+- **Segurança**: servidor só em `127.0.0.1`; toda chamada (inclusive `/api/hook`) exige o token gerado na partida (`X-CO-Token` ou `?token=`) e o WebSocket confere também o `Origin`. `abrir-externo` aceita só `http(s)`, pastas de Projetos cadastrados e os anexos gravados nesta execução (como `arquivo`, só PDF, imagem e documento comuns), e recusa no VS Code caminhos com metacaracteres do `cmd.exe`.
 
 ### API
 
@@ -288,6 +288,8 @@ Toda rota HTTP exige o token gerado na partida, no header `X-CO-Token` ou em `?t
 | `GET /api/area-de-transferencia` | `{texto, tem_imagem, tem_arquivos}`, só leitura |
 | `GET /api/terminais/{tid}/git` | "Conferir com o git": `status --porcelain -z`, `diff-index --numstat HEAD` e `log --since` (início da conversa) na pasta da aba, cruzados com os Arquivos tocados (`mudados[].tocado`, `tocados_limpos`, `commits`). Pasta sem git, git ausente ou lento: 200 com `ok: false` e `motivo` (`nao_repo`, `sem_git`, `sem_pasta`, `tempo`, `falha`) |
 | `GET /api/terminais/{tid}/git/diff?caminho=` | diff de um arquivo (relativo à raiz do repositório) contra o HEAD; arquivo novo = conteúdo inteiro; corta em 256 KB (`cortado`). Caminho absoluto, com `..`, em `.git`, começando por `-` ou `:` → 400 |
+| `GET /api/terminais/{tid}/git/diff?arquivo=` | o mesmo diff pelo caminho **absoluto** de um dos Arquivos do Bordo: só arquivo que o agente desta aba editou (senão 403); fora do repositório da aba → `ok: false, motivo: fora_do_repo`; UNC → 400 |
+| `POST /api/anexos/{id}/abrir` | abre um anexo **registrado** com o app padrão (`os.startfile`); o caminho vem da tabela, nunca do cliente. Executável/script/atalho → 403; tipo fora da lista "direto" (html, svg, zip...) sem `{confirmado: true}` → 409 |
 | `DELETE /api/terminais/{tid}` | fechar aba |
 | `GET /api/voz`, `PUT /api/preferencias/voz` | voz: `{ligada, tecla, teclas, fase: desligada\|instalando\|baixando\|carregando\|pronta\|erro, progresso, erro: {chave, detalhe, mensagem}, ouvindo, instalada: {pacotes, modelo}, tamanhos_mb}`; o PUT (`{ligada?, tecla?}`) liga (prepara numa thread) ou desliga (solta modelo e microfone) |
 | `POST /api/voz/ligar`, `POST /api/voz/cancelar` | preparar se a preferência estiver ligada (o front chama na partida); cancelar instalação/download (desliga a preferência) |

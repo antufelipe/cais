@@ -823,18 +823,82 @@ def aplicar_linha_arquivos(acc: dict[str, Any], d: Any) -> None:
             if not os.path.isabs(caminho) and d.get("cwd"):
                 caminho = os.path.join(str(d["cwd"]), caminho)
             caminho = os.path.normpath(caminho)
-            op = {"caminho": caminho, "ferramenta": b["name"], "ts": d.get("timestamp"), "turno": acc.get("turno", 0)}
+            mais, menos = contar_linhas(b["name"], e)
+            op = {"caminho": caminho, "ferramenta": b["name"], "ts": d.get("timestamp"), "turno": acc.get("turno", 0),
+                  "mais": mais, "menos": menos}
+            if _troca_em_todas(b["name"], e):
+                op["aprox"] = True  # replace_all: o transcript não diz quantas ocorrências foram trocadas
             if b.get("id"):
                 acc["pendentes"][b["id"]] = op
             else:  # sem id não há como casar o resultado: conta direto
                 _confirmar_op(acc, op)
     elif d.get("type") == "user":
-        for b in conteudo:
-            if not isinstance(b, dict) or b.get("type") != "tool_result":
-                continue
+        resultados = [b for b in conteudo if isinstance(b, dict) and b.get("type") == "tool_result"]
+        # Claude Code: `toolUseResult.type` do Write diz se o arquivo nasceu ("create") ou foi reescrito
+        # ("update"); só vale para a linha com um único tool_result (o campo é da linha, não do bloco)
+        tur = d.get("toolUseResult")
+        tipo_write = tur.get("type") if isinstance(tur, dict) and len(resultados) == 1 else None
+        for b in resultados:
             op = acc["pendentes"].pop(b.get("tool_use_id"), None)
             if op is not None and not b.get("is_error"):
+                if op["ferramenta"] == "Write" and tipo_write in ("create", "update"):
+                    op["write"] = tipo_write
                 _confirmar_op(acc, op)
+
+
+def _linhas(texto: Any) -> list[str]:
+    if not isinstance(texto, str) or not texto:
+        return []
+    partes = texto.replace("\r\n", "\n").split("\n")
+    return partes[:-1] if partes[-1] == "" else partes
+
+
+def _n_linhas(texto: Any) -> int:
+    if not isinstance(texto, str) or not texto:
+        return 0
+    return texto.count("\n") + (0 if texto.endswith("\n") else 1)
+
+
+def _contar_troca(antes: Any, depois: Any) -> tuple[int, int]:
+    """(+, −) de uma troca old_string → new_string: as linhas iguais no começo e no fim não contam."""
+    a, d = _linhas(antes), _linhas(depois)
+    i = 0
+    while i < len(a) and i < len(d) and a[i] == d[i]:
+        i += 1
+    j = 0
+    while j < len(a) - i and j < len(d) - i and a[-1 - j] == d[-1 - j]:
+        j += 1
+    return len(d) - i - j, len(a) - i - j
+
+
+def contar_linhas(ferramenta: str, entrada: dict[str, Any]) -> tuple[int, int]:
+    """Linhas (+, −) de um tool_use de arquivo, só do que está no próprio transcript.
+
+    Edit: old_string/new_string; MultiEdit: a soma das edits; Write e NotebookEdit: o conteúdo novo
+    entra todo como + (o que havia antes não está no transcript). Campo ausente ou de outro tipo = 0.
+    """
+    if ferramenta == "Edit":
+        return _contar_troca(entrada.get("old_string"), entrada.get("new_string"))
+    if ferramenta == "MultiEdit":
+        mais = menos = 0
+        for ed in entrada.get("edits") if isinstance(entrada.get("edits"), list) else []:
+            if isinstance(ed, dict):
+                m, n = _contar_troca(ed.get("old_string"), ed.get("new_string"))
+                mais, menos = mais + m, menos + n
+        return mais, menos
+    if ferramenta == "Write":
+        return _n_linhas(entrada.get("content")), 0
+    if ferramenta == "NotebookEdit":
+        return _n_linhas(entrada.get("new_source")), 0
+    return 0, 0
+
+
+def _troca_em_todas(ferramenta: str, entrada: dict[str, Any]) -> bool:
+    if ferramenta == "Edit":
+        return entrada.get("replace_all") is True
+    if ferramenta == "MultiEdit" and isinstance(entrada.get("edits"), list):
+        return any(isinstance(ed, dict) and ed.get("replace_all") is True for ed in entrada["edits"])
+    return False
 
 
 def _confirmar_op(acc: dict[str, Any], op: dict[str, Any]) -> None:
@@ -843,8 +907,16 @@ def _confirmar_op(acc: dict[str, Any], op: dict[str, Any]) -> None:
     if item is None:
         item = acc["arquivos"][chave] = {
             "caminho": op["caminho"], "edicoes": 0, "primeiro_em": op["ts"], "ultimo_em": op["ts"],
-            "criado": op["ferramenta"] == "Write", "ferramentas": [],
+            "criado": op["ferramenta"] == "Write" and op.get("write") != "update", "ferramentas": [],
+            "adicionadas": 0, "removidas": 0, "linhas_aprox": False,
         }
+    # +/− do transcript: um Write sobre arquivo que já existia não diz o que saiu (a contagem vira estimativa).
+    # Só é exato o Write que comprovadamente criou o arquivo (toolUseResult "create") como primeira operação.
+    if op.get("aprox") or op["ferramenta"] == "NotebookEdit" or (
+            op["ferramenta"] == "Write" and (item["edicoes"] or op.get("write") != "create")):
+        item["linhas_aprox"] = True
+    item["adicionadas"] = item.get("adicionadas", 0) + _int0(op.get("mais"))
+    item["removidas"] = item.get("removidas", 0) + _int0(op.get("menos"))
     item["edicoes"] += 1
     item["ultimo_em"] = op["ts"] or item["ultimo_em"]
     item["turno"] = op.get("turno", 0)  # turno (nº do prompt humano) da última edição: filtro "neste turno"
@@ -852,6 +924,10 @@ def _confirmar_op(acc: dict[str, Any], op: dict[str, Any]) -> None:
         acc["confirmados"].append((chave, item["turno"]))
     if op["ferramenta"] not in item["ferramentas"]:
         item["ferramentas"].append(op["ferramenta"])
+
+
+def _int0(v: Any) -> int:
+    return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else 0
 
 
 def extrair_arquivos(linhas: Any, acc: dict[str, Any] | None = None) -> dict[str, Any]:

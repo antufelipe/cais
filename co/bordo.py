@@ -31,7 +31,7 @@ from typing import Any
 
 from . import config, sessions
 
-VERSAO = 1  # suba ao mudar `aplicar_linha` ou `acc_vazio`: o estado gravado de outra versão é ignorado
+VERSAO = 2  # 2: +/− de linhas por arquivo. suba ao mudar `aplicar_linha` ou `acc_vazio`: o estado gravado de outra versão é ignorado
 ANCORA = 256
 CACHE_MAX = 32
 TURNOS_MAX = 6  # turnos guardados para o fio da conversa (o painel mostra 3)
@@ -48,6 +48,8 @@ _MARCAS = (b'"tool_', b'"usage"', b'"user"', b'"assistant"', b'"system"', b"cost
 
 _CACHE: dict[str, dict[str, Any]] = {}
 _TRAVA_CACHE = threading.Lock()
+_SEM_ESTADO: dict[str, float] = {}  # espiar: transcript sem estado gravado -> quando (não volta ao banco por SEM_ESTADO_S)
+SEM_ESTADO_S = 5.0
 _EM_LEITURA: set[str] = set()  # chaves com passe frio rodando numa thread
 # o passe frio cede o GIL a cada tantos bytes: o event loop que bombeia o PTY não pode engasgar
 CEDER_A_CADA = 4 * 1024 * 1024
@@ -278,6 +280,7 @@ def esquecer_memoria() -> None:
     """Esvazia o cache em memória (testes de partida fria: o estado do banco continua)."""
     with _TRAVA_CACHE:
         _CACHE.clear()
+        _SEM_ESTADO.clear()
 
 
 def _copiar(acc: dict[str, Any]) -> dict[str, Any]:
@@ -381,6 +384,37 @@ def _ler_em_segundo_plano(transcript: Path, chave: str) -> None:
                 _EM_LEITURA.discard(chave)
 
     threading.Thread(target=rodar, name="bordo-frio", daemon=True).start()
+
+
+def espiar(transcript: Path) -> dict[str, Any] | None:
+    """O acumulador que já existe (memória, senão o estado gravado no centro.db), sem tocar no transcript.
+
+    Para cruzar abas ("tocado por outra aba"): nenhuma leitura do transcript, nenhuma thread. Pode estar
+    um pouco atrás do arquivo (o passe daquela aba avança quando o cartão ou o Bordo dela pede). Não alterar.
+    Sem estado gravado, a resposta None fica memorizada por SEM_ESTADO_S (o banco não é consultado a cada ciclo).
+    """
+    chave = str(Path(transcript))
+    est = _CACHE.get(chave)
+    if est is not None:
+        return est["acc"]
+    if chave in _EM_LEITURA:
+        return None
+    visto = _SEM_ESTADO.get(chave)
+    if visto is not None and time.monotonic() - visto < SEM_ESTADO_S:
+        return None
+    est = _carregar(chave)
+    if est is None:
+        if len(_SEM_ESTADO) >= CACHE_MAX * 8:
+            _SEM_ESTADO.clear()
+        _SEM_ESTADO[chave] = time.monotonic()
+        return None
+    _SEM_ESTADO.pop(chave, None)
+    with _TRAVA_CACHE:
+        if chave not in _CACHE:  # não troca um estado mais novo que um passe tenha guardado nesse meio tempo
+            while len(_CACHE) >= CACHE_MAX:
+                _CACHE.pop(next(iter(_CACHE)))
+            _CACHE[chave] = est
+    return est["acc"]
 
 
 def em_leitura(transcript: Path) -> bool:

@@ -276,7 +276,7 @@ kbd {
 }
 .btn-icone:hover { background: var(--sup-3); color: var(--texto); }
 .btn-icone:active, .btn-icone[aria-expanded="true"] { background: var(--sup-4); color: var(--texto); }
-.btn-icone:disabled { opacity: .45; cursor: not-allowed; background: none; }
+.btn-icone:disabled, .btn-icone[aria-disabled="true"] { opacity: .45; cursor: not-allowed; background: none; }
 .btn-icone-sm { width: 26px; height: 26px; border-radius: var(--raio-xs); }
 .btn-icone-xs { width: 22px; height: 22px; border-radius: var(--raio-xs); }
 .btn-icone-xs .ic { width: 13px; height: 13px; }
@@ -1662,6 +1662,31 @@ body.arrastando-aba-grade .terminal-host.ativo, body.arrastando-aba-grade .grade
 .ga-novo { flex: none; padding: 2px 4px; border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent); border-radius: var(--raio-xs); color: var(--ok); font-size: var(--fs-xs); line-height: 1; }
 .ga-meta { flex: none; display: inline-flex; gap: 8px; font: var(--fs-xs)/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--texto-3); }
 .ga-n { min-width: 3ch; text-align: right; }
+/* Bordo V2 nos Arquivos: clique na linha = diff; o VS Code foi para um botão ao lado; +/− (verde só no +);
+   "também em": dois quadrados sobrepostos em tinta + o nome da outra aba */
+.ga-linha { display: flex; align-items: center; gap: 2px; }
+.ga-linha > .ga-arq { flex: 1; min-width: 0; padding-right: 4px; }
+.ga-arq[aria-expanded="true"] { background: var(--sup-2); }
+.ga-vscode { flex: none; color: var(--texto-3); }
+.ga-vscode[aria-disabled="true"] { opacity: .45; cursor: default; }
+.ga-linhas { white-space: nowrap; }
+.ga-mais { color: var(--ok); }
+.ga-outra-ic { position: relative; flex: none; width: 11px; height: 9px; color: var(--texto-2); }
+.ga-outra-ic::before, .ga-outra-ic::after { content: ""; position: absolute; box-sizing: border-box; width: 7px; height: 7px; border: 1px solid currentColor; }
+.ga-outra-ic::before { left: 0; top: 0; }
+.ga-outra-ic::after { right: 0; bottom: 0; background: var(--sup-1); }
+.ga-outra { display: flex; flex-wrap: wrap; align-items: center; gap: 0 4px; margin: 0 0 4px; padding: 0 8px 0 27px; font-size: var(--fs-xs); line-height: 1.4; color: var(--texto-2); }
+.ga-outra-aba { padding: 0; border: 0; background: none; color: var(--texto); font: inherit; text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+.ga-outra-aba:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px; }
+.ga-li > .bo-diff, .ga-li > .bo-vazio, .ga-li > .bo-git-nota { margin-left: 8px; margin-right: 6px; }
+/* Visão do grupo: uma linha de abas com a forma do estado, sempre em tinta (o âmbar do Bordo é só o do Agora) */
+.bo-grupo { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; }
+.bo-gm { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; height: 24px; padding: 0 8px; border: 1px solid var(--borda); border-radius: var(--raio-xs); background: none; color: var(--texto-2); font: var(--fs-xs)/1 var(--fonte); cursor: pointer; }
+.bo-gm:hover { background: var(--sup-3); }
+.bo-gm:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px; }
+.bo-gm[aria-current="true"] { border-color: var(--borda-forte); color: var(--texto); font-weight: 600; }
+.bo-gm-t { min-width: 0; max-width: 16ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bo-gm .pt-marca { --marca: var(--texto-2); }
 
 /* ---- Bordo: o painel à direita do terminal (Ctrl+Shift+E) ----
    Uma largura só para as duas vistas (Bordo e Túnel): trocar de vista não redimensiona o terminal.
@@ -2669,4 +2694,13 @@ body.tun-ligando, body.tun-ligando * { cursor: crosshair !important; user-select
   .voz-arco { border-color: CanvasText; border-right-color: transparent; }
   .voz-barra { outline: 1px solid CanvasText; }
   .voz-barra > span { background: Highlight; forced-color-adjust: none; }
+}
+/* Bordo V2 em alto contraste: +linhas, "também em", a aba atual do grupo e a linha com diff aberto */
+@media (forced-colors: active) {
+  .ga-mais { color: CanvasText; }
+  .ga-outra-ic { color: CanvasText; }
+  .ga-outra-ic::after { background: Canvas; forced-color-adjust: none; }
+  .ga-arq[aria-expanded="true"] { outline: 1px solid CanvasText; outline-offset: -1px; }
+  .bo-gm { border-color: CanvasText; }
+  .bo-gm[aria-current="true"] { border-color: Highlight; outline: 1px solid Highlight; }
 }
