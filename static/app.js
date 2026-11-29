@@ -82,10 +82,35 @@ function icone(nome, classe = "ic") {
   return s;
 }
 
+// A janela nativa roda em modo privado e muda de porta a cada início: o localStorage some ao reabrir o app.
+// Estas chaves da janela principal (Projeto selecionado, Bordo) têm um espelho no servidor
+// (PUT /api/preferencias/estado-ui), que a partida devolve ao localStorage (semearEstadoUi).
+const CHAVES_ESPELHO_UI = new Set(["co-hub", "co-bordo", "co-bordo-vista", "co-bordo-largura", "co-bordo-recolhidas", "co-bordo-arquivos"]);
 const armazenamento = {
   ler(chave) { try { return localStorage.getItem(chave); } catch { return null; } },
-  gravar(chave, valor) { try { localStorage.setItem(chave, valor); } catch {} },
-  apagar(chave) { try { localStorage.removeItem(chave); } catch {} },
+  gravar(chave, valor) {
+    try { localStorage.setItem(chave, valor); } catch {}
+    if (CHAVES_ESPELHO_UI.has(chave)) espelhoUi.anotar(chave, String(valor));
+  },
+  apagar(chave) {
+    try { localStorage.removeItem(chave); } catch {}
+    if (CHAVES_ESPELHO_UI.has(chave)) espelhoUi.anotar(chave, null);
+  },
+};
+/** Espelho do estado da interface no servidor: gravado na hora (coalescido), não ao sair — crash também volta. */
+const espelhoUi = {
+  pend: {},
+  timer: 0,
+  anotar(chave, valor) {
+    this.pend[chave] = valor;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(() => this.enviar(), 400);
+  },
+  enviar() {
+    const valores = this.pend;
+    this.pend = {};
+    if (Object.keys(valores).length) api("PUT", "/api/preferencias/estado-ui", { valores }).catch(() => {});
+  },
 };
 
 // "Saiu no meio do turno" (tid -> saida.em): no localStorage, que a janela principal e as destacadas dividem
@@ -253,7 +278,7 @@ async function recuperarConexao(inicio, vivosAntes = []) {
   }
   if (estado.hubAtual && estado.abaAtiva === "painel") carregarSessoes();
   carregarClis().catch(() => {});
-  if (reiniciou) oferecerReabrir();
+  if (reiniciou) retomarOuOferecer({ reiniciou: true });
 }
 
 /** Ações de escrita (botões marcados) desabilitadas com dica enquanto o servidor está fora. */
@@ -539,6 +564,10 @@ function itensPreferencias() {
     {
       rotulo: tx("aceleracaoGpu"), icone: "cpu", interruptor: true, local: true, marcado: webglLigado(),
       dica: tx("aceleracaoGpuDica"), acao: () => definirWebgl(!webglLigado()),
+    },
+    {
+      rotulo: tx("retomarAoAbrir"), icone: "resume", interruptor: true, local: true, marcado: retomada.ligada,
+      dica: tx("retomarAoAbrirDica"), acao: () => definirRetomar(!retomada.ligada),
     },
     { separador: true },
     { titulo: tx("idiomaTitulo") },
@@ -3658,6 +3687,7 @@ function ativarAba(id, { focarTerminal = true, carregar = true } = {}) {
   // janela destacada: só as abas dela (o Início mora na janela principal)
   if (MODO_JANELA && !estado.terminais.has(id)) id = primeiraAbaDaJanela() || id;
   estado.abaAtiva = id;
+  if (!MODO_JANELA && !retomada.segurarAba && (id === "painel" || estado.terminais.has(id))) espelhoUi.anotar("aba", String(id));
   sincronizarBotaoBordo();
   // grupos: a aba leva ao grupo dela (a grade inteira troca); aba solta = grupo de um, um painel só
   if (estado.terminais.has(id)) mostrarGrupoDaAba(id);
@@ -7032,6 +7062,120 @@ $("#leitor").addEventListener("keydown", (ev) => {
 // =========================================================================
 const reabrir = { itens: [], escolhendo: false };
 
+// -------------------------------------------------------------------------
+// restauração automática: ao abrir, as abas da última execução voltam sozinhas (Claude via --resume,
+// Terminal na mesma pasta, os outros agentes abertos de novo), com grupos, painéis, aba ativa e as janelas
+// destacadas. O servidor abre em levas pequenas (POST /api/restauracao/proximos) e a janela já está à vista.
+// Desligada (Preferências), volta a faixa "Reabrir conversas", agrupada por grupo.
+// -------------------------------------------------------------------------
+const retomada = { ligada: true, emCurso: false, segurarAba: !MODO_JANELA };
+const PAUSA_LEVA_MS = 350;
+
+async function carregarRetomar() {
+  try { retomada.ligada = !!(await api("GET", "/api/preferencias/retomar")).ligada; } catch { /* backend antigo */ }
+}
+
+async function definirRetomar(ligada) {
+  try {
+    retomada.ligada = !!(await api("PUT", "/api/preferencias/retomar", { ligada })).ligada;
+  } catch (e) {
+    return toast(e.message, "erro");
+  }
+  toast(retomada.ligada ? tx("retomarLigado") : tx("retomarDesligado"), "ok", { duracao: 3200 });
+}
+
+/** A Vista do Túnel que estava aberta reabre quando há abas (sem abas, o Bordo volta à vista Bordo). */
+function reabrirVistaTunel() {
+  if (tunel.gaveta.reabrir && estado.terminais.size) abrirGavetaTunel(null, { focar: false });
+  else if (tunel.gaveta.reabrir && bordo.aberto && bordo.vista === "tunel") mostrarBordo("bordo");
+}
+
+/** Partida (ou servidor que reiniciou): restaura sozinho com a preferência ligada; senão, a faixa. */
+async function retomarOuOferecer({ reiniciou = false } = {}) {
+  if (MODO_JANELA || retomada.emCurso) return;
+  let plano = null;
+  try { plano = await api("GET", "/api/restauracao"); } catch { /* backend antigo: só a faixa */ }
+  if (plano) retomada.ligada = !!plano.ligada;
+  if (!plano?.ligada || !plano.itens?.length) {
+    retomada.segurarAba = false;
+    reabrirVistaTunel();
+    return oferecerReabrir();
+  }
+  retomada.emCurso = true;
+  const abaSalva = plano.ui?.aba || null;
+  // a aba (e com ela o grupo e o painel) em que o usuário estava entra assim que a leva dela chega; se ele já
+  // trocou de aba durante as levas, a escolha dele vale e nada rouba o foco
+  let abaEsperada = estado.abaAtiva;
+  const usuarioMudou = () => estado.abaAtiva !== abaEsperada;
+  const paraDestacar = (plano.grupos || []).filter((g) => g.destacado).map((g) => g.id);
+  const mapa = {};
+  const notas = new Set();
+  let abertas = 0;
+  try {
+    for (let leva = 0; leva < 200; leva++) {
+      let r;
+      try {
+        r = await api("POST", "/api/restauracao/proximos", { ...tamanhoInicial(), n: plano.lote || undefined });
+      } catch (e) {
+        toast(tx("naoFoiPossivelRestaurar", { message: e.message }), "erro");
+        break;
+      }
+      for (const a of r.abertos || []) {
+        // servidor que reiniciou com a janela aberta: a aba morta dá lugar à restaurada
+        const velha = estado.terminais.get(a.chave);
+        if (reiniciou && velha && !velha.info.vivo) {
+          const antes = estado.abaAtiva;
+          desmontarLocal(velha);
+          if (abaEsperada === antes) abaEsperada = estado.abaAtiva; // a troca foi nossa, não do usuário
+        }
+        montarTerminal(a.terminal, true);
+        mapa[a.chave] = a.terminal.tid;
+        abertas++;
+        if (a.nota) notas.add(a.nota);
+      }
+      for (const dto of r.grupos || []) guardarGrupo(dto);
+      if (r.abertos?.length || r.grupos?.length) {
+        marcarGrupos();
+        renderFaixa();
+        renderHubs();
+        atualizarTituloJanela();
+      }
+      const novoSalvo = abaSalva && abaSalva !== "painel" ? mapa[abaSalva] : null;
+      if (novoSalvo && estado.terminais.has(novoSalvo) && !usuarioMudou() && estado.abaAtiva !== novoSalvo) {
+        ativarAba(novoSalvo);
+        abaEsperada = estado.abaAtiva;
+      }
+      for (const a of r.avisos || []) {
+        const nome = a.titulo || (a.tipo === "terminal" ? tx("terminal") : a.tipo === "claude" ? "Claude" : tx("oAgente2"));
+        toast(tx("naoRestaurou", { v: nome, motivo: a.motivo }), "erro");
+      }
+      if (!r.restam || (!r.abertos?.length && !r.avisos?.length)) break;
+      await new Promise((ok) => setTimeout(ok, PAUSA_LEVA_MS));
+    }
+  } finally {
+    retomada.emCurso = false;
+    retomada.segurarAba = false;
+  }
+  if (abertas) toast(txp("abasRestauradas", abertas), "ok");
+  for (const n of notas) toast(n, "info", { duracao: 6000 }); // agente sem retomar: abriu de novo na pasta
+  salvarOrdemAbas();
+  // a aba ativa agora (a salva, ou a que o usuário escolheu durante as levas) vira a lembrada
+  if (abaSalva || usuarioMudou()) espelhoUi.anotar("aba", String(estado.abaAtiva));
+  reabrirVistaTunel();
+  // grupos que estavam numa janela destacada: só com janela nativa (no navegador, window.open fora de um
+  // clique vira pop-up bloqueado) e com algum membro de volta; senão ficam na principal
+  if (estado.janelaNativa === null || estado.janelaNativa === undefined) {
+    try { estado.janelaNativa = !!(await api("GET", "/api/janelas"))?.nativo; } catch {}
+  }
+  if (estado.janelaNativa) {
+    for (const gid of paraDestacar) {
+      const g = estado.gruposAbas.get(gid);
+      if (g && membrosVivos(g).length) await destacar({ gid });
+    }
+  }
+  oferecerReabrir(); // conversas de execuções mais antigas que ninguém reabriu (a faixa de antes)
+}
+
 async function oferecerReabrir() {
   let lista;
   try {
@@ -7051,7 +7195,36 @@ function idsEscolhidos() {
   return $$("#reabrir-lista input:checked").map((c) => c.value);
 }
 
+/** Grupos da oferta: "Grupo 1 · 6 conversas" com "Reabrir grupo" (abas, painéis e layout voltam juntos). */
+function renderGruposReabrir() {
+  const grupos = new Map();
+  for (const i of reabrir.itens) {
+    if (!i.grupo_aba_id || !i.disponivel) continue;
+    const g = grupos.get(i.grupo_aba_id) || { nome: i.grupo_nome || tx("grupo"), ids: [] };
+    g.ids.push(i.session_id);
+    grupos.set(i.grupo_aba_id, g);
+  }
+  const ul = $("#reabrir-grupos");
+  ul.hidden = !grupos.size;
+  ul.replaceChildren(...[...grupos].map(([gid, g]) => {
+    const b = el("button", { class: "btn btn-sm", type: "button", "aria-label": tx("reabrirGrupoNome", { nome: g.nome }) }, tx("reabrirGrupo"));
+    b.addEventListener("click", () => reabrirGrupoOferta(gid, g.ids));
+    return el("li", { "data-grupo": String(gid) },
+      el("span", { class: "rg-nome" }, tx("grupoConversas", { nome: g.nome, plural: txp("conversasN", g.ids.length) })), b);
+  }));
+}
+
+async function reabrirGrupoOferta(gid, ids) {
+  const titulos = new Map(reabrir.itens.filter((i) => ids.includes(i.session_id))
+    .map((i) => [i.session_id, i.titulo || i.session_id.slice(0, 8)]));
+  reabrir.itens = reabrir.itens.filter((i) => !ids.includes(i.session_id));
+  if (!reabrir.itens.length) fecharBannerReabrir();
+  else { $("#reabrir-lista").replaceChildren(); renderBannerReabrir(); }
+  await reabrirSessoes(ids, titulos);
+}
+
 function renderBannerReabrir() {
+  renderGruposReabrir();
   const itens = reabrir.itens;
   const disp = itens.filter((i) => i.disponivel);
   $("#reabrir-titulo").textContent = txp("reabrirConversasAntes", itens.length);
@@ -7086,6 +7259,7 @@ function atualizarBotaoReabrir() {
 function fecharBannerReabrir() {
   $("#banner-reabrir").hidden = true;
   $("#reabrir-lista").replaceChildren();
+  $("#reabrir-grupos").replaceChildren();
   reabrir.itens = [];
 }
 
@@ -7094,6 +7268,12 @@ async function confirmarReabrir() {
   const resto = reabrir.itens.map((i) => i.session_id).filter((sid) => !ids.includes(sid));
   const titulos = new Map(reabrir.itens.map((i) => [i.session_id, i.titulo || i.session_id.slice(0, 8)]));
   fecharBannerReabrir();
+  await reabrirSessoes(ids, titulos);
+  // o que não foi reaberto sai da oferta (senão volta na próxima partida)
+  if (resto.length) api("POST", "/api/terminais/anteriores/descartar", { session_ids: resto }).catch(() => {});
+}
+
+async function reabrirSessoes(ids, titulos) {
   if (ids.length) {
     try {
       const r = await api("POST", "/api/terminais/reabrir", { session_ids: ids, ...tamanhoInicial() });
@@ -7111,8 +7291,6 @@ async function confirmarReabrir() {
       toast(tx("naoFoiPossivelReabrir", { message: e.message }), "erro");
     }
   }
-  // o que não foi reaberto sai da oferta (senão volta na próxima partida)
-  if (resto.length) api("POST", "/api/terminais/anteriores/descartar", { session_ids: resto }).catch(() => {});
 }
 
 $("#reabrir-ok").addEventListener("click", () => confirmarReabrir());
@@ -9497,12 +9675,27 @@ setInterval(() => {
   if (t) carregarBordo(t);
   renderBordo(); // tempos do Agora e da Tripulação
 }, BORDO_CICLO_MS);
-aplicarLarguraBordo();
-if (bordo.aberto) {
-  $("#bordo").hidden = false;
-  $("#bordo-vista").hidden = bordo.vista !== "bordo";
-  $("#gaveta-tunel").hidden = bordo.vista !== "tunel";
-  if (bordo.vista === "tunel") tunel.gaveta.reabrir = true; // a vista Túnel reabre quando as abas chegarem
+function aplicarBordoNaTela() {
+  aplicarLarguraBordo();
+  $("#bordo").hidden = !bordo.aberto;
+  if (bordo.aberto) {
+    $("#bordo-vista").hidden = bordo.vista !== "bordo";
+    $("#gaveta-tunel").hidden = bordo.vista !== "tunel";
+    if (bordo.vista === "tunel") tunel.gaveta.reabrir = true; // a vista Túnel reabre quando as abas chegarem
+  }
+}
+aplicarBordoNaTela();
+
+/** Partida da janela principal: o estado da interface salvo no servidor volta ao localStorage e ao Bordo. */
+async function semearEstadoUi() {
+  let ui;
+  try { ui = await api("GET", "/api/preferencias/estado-ui"); } catch { return null; } // backend antigo
+  if (!ui || typeof ui !== "object") return null;
+  for (const k of CHAVES_ESPELHO_UI) if (typeof ui[k] === "string") { try { localStorage.setItem(k, ui[k]); } catch {} }
+  const b = bordoInicial();
+  Object.assign(bordo, { aberto: b.aberto, vista: b.vista, largura: b.largura, recolhidas: b.recolhidas, filtroArq: b.filtroArq });
+  aplicarBordoNaTela();
+  return ui;
 }
 
 /** Pasta para o cabeçalho do grupo: home vira "~" e, se longa, fica o fim ("…/co/clis/"), que é o que identifica. */
@@ -11806,6 +11999,8 @@ document.addEventListener("visibilitychange", () => {
   // início do servidor: se mudar numa reconexão, ele reiniciou (backend antigo sem /api/saude: ignora)
   api("GET", "/api/saude").then((s) => { if (s?.inicio) conexao.inicio = s.inicio; }).catch(() => {});
   idiomas.iniciado = true;
+  // janela principal: Projeto selecionado e Bordo como estavam (o localStorage da janela nativa não sobrevive)
+  if (!MODO_JANELA) await semearEstadoUi();
   await sincronizarIdiomaServidor();
   som.carregar(); // preferências de som (servidor: o localStorage da janela nativa não sobrevive a reabrir)
   vozCarregar(); // voz: desligada não faz nada; ligada, carrega o modelo já instalado
@@ -11823,13 +12018,16 @@ document.addEventListener("visibilitychange", () => {
     agendarPolling();
     return;
   }
-  oferecerReabrir();
-  if (tunel.gaveta.reabrir && estado.terminais.size) abrirGavetaTunel(null, { focar: false });
-  else if (tunel.gaveta.reabrir && bordo.aberto && bordo.vista === "tunel") mostrarBordo("bordo"); // sem abas: o Túnel não tem o que mostrar
+  carregarRetomar();
   const salvo = Number(armazenamento.ler("co-hub"));
   // com hubs cadastrados, nunca começa no estado vazio: o salvo, senão o primeiro
-  if (salvo && estado.hubs.find((h) => h.id === salvo)) await selecionarHub(salvo);
-  else if (estado.hubs.length) await selecionarHub(estado.hubs[0].id);
+  // selecionarHub ativa o Início de forma síncrona e só depois espera a lista de Conversas; as abas da última
+  // execução entram em levas em paralelo, com a janela já à vista (a splash sai agora)
+  let hubPronto = null;
+  if (salvo && estado.hubs.find((h) => h.id === salvo)) hubPronto = selecionarHub(salvo);
+  else if (estado.hubs.length) hubPronto = selecionarHub(estado.hubs[0].id);
+  retomarOuOferecer();
+  if (hubPronto) await hubPronto;
   agendarPolling();
 })().finally(() => window.dispatchEvent(new Event("cais-pronto"))); // tira a splash (static/splash.js), com erro ou não
 

@@ -149,6 +149,8 @@ PT_BR: dict[str, str] = {
     "estado.agente_parado": "O agente não está rodando nesta aba.",
     "reabrir.projeto_removido": "Projeto removido",
     "reabrir.pasta_sumiu": "pasta do Projeto não existe mais: {pasta}",
+    "restauracao.agente_de_novo": "{agente} abriu de novo na mesma pasta (não dá para retomar a conversa dele)",
+    "restauracao.agente_removido": "o agente não existe mais: {cli}",
     # ---- grupos de abas (faixa do topo) e janelas destacadas
     "grupo_aba.nao_encontrado": "Grupo de abas não encontrado.",
     "grupo_aba.nome_vazio": "Informe o nome do grupo.",
@@ -373,6 +375,8 @@ EN: dict[str, str] = {
     "estado.agente_parado": "The agent isn't running in this tab.",
     "reabrir.projeto_removido": "Project removed",
     "reabrir.pasta_sumiu": "Project folder no longer exists: {pasta}",
+    "restauracao.agente_de_novo": "{agente} opened again in the same folder (its conversation can't be resumed)",
+    "restauracao.agente_removido": "the agent no longer exists: {cli}",
     "grupo_aba.nao_encontrado": "Tab group not found.",
     "grupo_aba.nome_vazio": "Enter the group's name.",
     "grupo_aba.nome_padrao": "Group {n}",

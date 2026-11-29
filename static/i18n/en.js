@@ -603,6 +603,24 @@ CO_I18N.registrar("en", "English", {
     "other": "{n} conversations reopened"
   },
   "naoReabriu": "Didn't reopen “{v}”: {motivo}",
+  "reabrirGrupo": "Reopen group",
+  "reabrirGrupoNome": "Reopen the {nome} group",
+  "grupoConversas": "{nome} · {plural}",
+  "conversasN": {
+    "one": "1 conversation",
+    "other": "{n} conversations"
+  },
+  "gruposUltimaExecucao": "Groups from the last session",
+  "retomarAoAbrir": "On launch, pick up where I left off",
+  "retomarAoAbrirDica": "Reopens your tabs, groups and the tab you were on by itself. Off, the app asks first.",
+  "retomarLigado": "On launch, Cais picks up where you left off.",
+  "retomarDesligado": "On launch, Cais will ask before reopening your conversations.",
+  "abasRestauradas": {
+    "one": "1 tab is back where you left off",
+    "other": "{n} tabs are back where you left off"
+  },
+  "naoRestaurou": "“{v}” didn't come back: {motivo}",
+  "naoFoiPossivelRestaurar": "Couldn't restore your tabs: {message}",
   "naoFoiPossivelReabrir": "Couldn't reopen: {message}",
   "tudoBemEssasConversasContinuam": "No problem — these conversations stay in history so you can resume them later.",
   "topicoNaoTemConversasContinuar2": "Topic “{nome}” has no conversations to continue",

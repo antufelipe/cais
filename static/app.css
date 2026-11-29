@@ -753,6 +753,9 @@ button.meta-chip:hover { color: var(--acento); border-color: color-mix(in srgb, 
 .reabrir-lista .ra-titulo { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .reabrir-lista .ra-meta { color: var(--texto-3); font-size: var(--fs-xs); white-space: nowrap; }
 .reabrir-lista li.indisponivel label { cursor: not-allowed; opacity: .7; }
+.reabrir-grupos { flex-basis: 100%; list-style: none; margin: 0; padding: var(--e-1) 0 0 42px; display: flex; flex-wrap: wrap; gap: var(--e-2); }
+.reabrir-grupos li { display: flex; align-items: center; gap: var(--e-2); padding: 3px 3px 3px var(--e-3); border-radius: var(--raio); background: var(--sup-2); font-size: var(--fs-sm); min-width: 0; }
+.reabrir-grupos .rg-nome { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .reabrir-lista .ra-motivo { color: var(--texto-2); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* =========================================================================

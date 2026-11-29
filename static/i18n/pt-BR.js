@@ -613,6 +613,24 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
     "other": "{n} conversas reabertas"
   },
   "naoReabriu": "Não reabriu “{v}”: {motivo}",
+  "reabrirGrupo": "Reabrir grupo",
+  "reabrirGrupoNome": "Reabrir o grupo {nome}",
+  "grupoConversas": "{nome} · {plural}",
+  "conversasN": {
+    "=1": "1 conversa",
+    "other": "{n} conversas"
+  },
+  "gruposUltimaExecucao": "Grupos da última execução",
+  "retomarAoAbrir": "Ao abrir, retomar onde parei",
+  "retomarAoAbrirDica": "Reabre sozinho as abas, os grupos e a aba em que você estava. Desligado, o app pergunta antes.",
+  "retomarLigado": "Ao abrir, o Cais volta onde você parou.",
+  "retomarDesligado": "Ao abrir, o Cais vai perguntar antes de reabrir as conversas.",
+  "abasRestauradas": {
+    "=1": "1 aba voltou de onde você parou",
+    "other": "{n} abas voltaram de onde você parou"
+  },
+  "naoRestaurou": "Não voltou “{v}”: {motivo}",
+  "naoFoiPossivelRestaurar": "Não foi possível restaurar as abas: {message}",
   "naoFoiPossivelReabrir": "Não foi possível reabrir: {message}",
   "tudoBemEssasConversasContinuam": "Tudo bem — essas conversas continuam no histórico para retomar depois.",
   "topicoNaoTemConversasContinuar2": "O Tópico “{nome}” não tem conversas para continuar",

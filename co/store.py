@@ -228,6 +228,8 @@ COLUNAS_NOVAS = {
         ("cli", "TEXT NOT NULL DEFAULT 'claude'"),  # genéricos (!= claude) não reabrem sozinhos
         ("grupo_aba_id", "INTEGER"),  # grupo de abas (grupos_abas) da aba; NULL = aba solta
         ("posicao", "INTEGER"),  # painel da grade do grupo (0-based); várias abas podem dividir um painel
+        # cwd em que a aba abriu: Terminal e agentes básicos (sem conversa no banco) voltam na mesma pasta
+        ("pasta", "TEXT"),
     ],
 }
 
@@ -1222,16 +1224,16 @@ class Store:
 
     def registrar_terminal(
         self, tid: str, execucao: str, hub_id: int, modo: str, session_id: str | None, alvo: str | None,
-        cli: str = CLI_PADRAO,
+        cli: str = CLI_PADRAO, pasta: str | None = None,
     ) -> None:
         ordem = self.conn.execute(
             "SELECT COALESCE(MAX(ordem), -1) + 1 FROM terminais_abertos WHERE execucao = ?", (execucao,)
         ).fetchone()[0]
         self.conn.execute(
             "INSERT OR REPLACE INTO terminais_abertos "
-            "(tid, execucao, hub_id, modo, session_id, alvo, ordem, aberto_em, cli) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (tid, execucao, hub_id, modo, session_id, alvo, ordem, agora(), cli or CLI_PADRAO),
+            "(tid, execucao, hub_id, modo, session_id, alvo, ordem, aberto_em, cli, pasta) "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (tid, execucao, hub_id, modo, session_id, alvo, ordem, agora(), cli or CLI_PADRAO, pasta),
         )
         self.conn.commit()
 
@@ -1421,6 +1423,10 @@ class Store:
         self.conn.commit()
         return self.grupo_aba(grupo_aba_id)
 
+    def grupos_destacados(self) -> list[int]:
+        """Grupos marcados como destacados (lido na partida, antes de `limpar_destacados`)."""
+        return [r["id"] for r in self._all("SELECT id FROM grupos_abas WHERE destacado != 0 ORDER BY id")]
+
     def limpar_destacados(self) -> None:
         """Na partida nenhuma janela destacada existe ainda."""
         self.conn.execute("UPDATE grupos_abas SET destacado = 0 WHERE destacado != 0")
@@ -1460,6 +1466,60 @@ class Store:
         )
         self.conn.commit()
         return len(tids)
+
+    # ---- restauração automática na partida (o estado vem do banco: crash também volta) ----
+
+    def execucao_anterior(self, execucao_atual: str) -> str | None:
+        """A execução mais recente (antes desta) que abriu alguma aba."""
+        row = self.conn.execute(
+            "SELECT execucao FROM terminais_abertos WHERE execucao != ? ORDER BY rowid DESC LIMIT 1", (execucao_atual,)
+        ).fetchone()
+        return row[0] if row else None
+
+    def terminais_para_restaurar(self, execucao_atual: str, origens: list[str]) -> list[dict[str, Any]]:
+        """Abas ainda abertas (sem fechado_por) nas execuções `origens`, na ordem em que estavam.
+
+        Claude (não-shell) segue a regra da oferta de reabrir (`terminais_anteriores`: uma por conversa, fork
+        e /clear pelo último SessionStart); Terminal e agentes básicos não têm conversa e entram pela linha.
+        Só das `origens` (a última execução, mais as que ela não terminou de restaurar): linhas antigas de
+        Terminal nunca foram resolvidas e não podem voltar todas de uma vez."""
+        alvo = [o for o in dict.fromkeys(origens) if o and o != execucao_atual]
+        if not alvo:
+            return []
+        claude = [t for t in self.terminais_anteriores(execucao_atual) if t["execucao"] in alvo]
+        marcas = ",".join("?" for _ in alvo)
+        outros = self._all(
+            f"SELECT * FROM terminais_abertos WHERE execucao IN ({marcas}) AND fechado_por IS NULL "
+            f"AND (modo = 'shell' OR cli != 'claude') ORDER BY rowid",
+            tuple(alvo),
+        )
+        pos = {e: i for i, e in enumerate(alvo)}  # a última execução primeiro; dentro dela, a ordem das abas
+        return sorted(claude + outros, key=lambda t: (pos.get(t["execucao"], 99), t["ordem"], t["aberto_em"]))
+
+    def resolver_terminais(self, tids: list[str], por: str) -> int:
+        """Tira as linhas da restauração/oferta (já restauradas ou que não deu para abrir)."""
+        cur = self.conn.executemany(
+            "UPDATE terminais_abertos SET fechado_em = ?, fechado_por = ? WHERE tid = ? AND fechado_por IS NULL",
+            [(agora(), por, tid) for tid in tids],
+        )
+        self.conn.commit()
+        return cur.rowcount
+
+    def herdar_canais_tunel(self, tid_antigo: str, tid_novo: str) -> None:
+        """A aba restaurada entra nos canais manuais em que a antiga estava (os de grupo seguem o grupo)."""
+        # troca o tid (não copia): o antigo está morto e não pode se acumular como par fantasma no canal
+        self.conn.execute("UPDATE OR IGNORE tunel_membros SET tid = ? WHERE tid = ?", (tid_novo, tid_antigo))
+        self.conn.execute("DELETE FROM tunel_membros WHERE tid = ?", (tid_antigo,))
+        self.conn.commit()
+
+    def sessao_teve_conversa(self, session_id: str) -> bool:
+        """A conversa recebeu algum prompt (UserPromptSubmit) ou tem espelho do transcript."""
+        if self.conn.execute(
+            "SELECT 1 FROM eventos WHERE session_id = ? AND tipo = 'UserPromptSubmit' LIMIT 1", (session_id,)
+        ).fetchone():
+            return True
+        s = self.sessao(session_id)
+        return bool(s and s.get("espelho_path"))
 
     def ultimo_checkpoint(self, session_id: str) -> dict[str, Any] | None:
         return self._one(

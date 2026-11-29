@@ -13,6 +13,7 @@ import os
 import queue
 import re
 import secrets
+import socket
 import stat
 import threading
 import time
@@ -357,6 +358,20 @@ class ReabrirIn(BaseModel):
     rows: int = 30
 
 
+class RestaurarIn(BaseModel):
+    cols: int = 120
+    rows: int = 30
+    n: int | None = None  # quantas abas nesta leva (o servidor limita a RESTAURACAO_LOTE_MAX)
+
+
+class RetomarIn(BaseModel):
+    ligada: bool
+
+
+class EstadoUiIn(BaseModel):
+    valores: dict[str, str | None]
+
+
 class DescartarIn(BaseModel):
     session_ids: list[str] | None = None  # None = todas
 
@@ -380,6 +395,19 @@ class IdiomaIn(BaseModel):
     idioma: str
 
 
+# Restauração na partida: preferência (ligada por padrão), estado da interface que a janela nativa não guarda
+# (modo privado + porta nova a cada início = localStorage vazio), e quais execuções ainda faltava restaurar.
+PREF_RETOMAR = "retomar_ao_abrir"
+PREF_ESTADO_UI = "estado_ui"
+PREF_RESTAURACAO_PENDENTE = "restauracao_pendente"
+# Chaves do localStorage da janela principal espelhadas no servidor, mais a aba ativa ("aba": tid desta execução
+# ou "painel"; o grupo ativo é o da aba). A restauração devolve o mapa tid antigo → novo.
+CHAVES_ESTADO_UI = (
+    "co-hub", "co-bordo", "co-bordo-vista", "co-bordo-largura", "co-bordo-recolhidas", "co-bordo-arquivos", "aba",
+)
+ESTADO_UI_MAX = 2000  # caracteres por valor
+RESTAURACAO_LOTE = 3  # abas por leva: N CLIs de uma vez sobrecarregam a máquina e a partida
+RESTAURACAO_LOTE_MAX = 6
 PREF_SOM = "som_avisos"
 SOM_MODOS = ("desligado", "semFoco", "sempre")
 SOM_VALIDOS = {"precisa": SOM_MODOS, "terminou": SOM_MODOS, "volume": ("baixo", "medio", "alto")}
@@ -450,6 +478,33 @@ class EntregarTunelIn(BaseModel):
     tid: str | None = None  # ausente = todos os destinatários com a mensagem pendente
 
 
+def _origens_restauracao(store: Store, execucao: str) -> list[str]:
+    """Execuções de onde a restauração tira as abas: a última, mais as que ela não terminou de restaurar
+    (a partida anterior caiu no meio das levas). Calculado uma vez na partida."""
+    anterior = store.execucao_anterior(execucao)
+    if not anterior:
+        return []
+    try:
+        pend = json.loads(store.preferencia(PREF_RESTAURACAO_PENDENTE) or "{}")
+    except ValueError:
+        pend = {}
+    de = pend.get("de") if isinstance(pend, dict) and pend.get("exec") == anterior else None
+    return list(dict.fromkeys([anterior, *[x for x in (de or []) if isinstance(x, str)]]))
+
+
+def _outra_instancia_viva() -> bool:
+    """Outro Cais de pé na mesma pasta de dados (instancia.json com pid vivo e porta aceitando conexão):
+    as abas "abertas" dele não são de uma execução que caiu, e a partida não pode restaurá-las."""
+    dados = protocolo.ler_instancia(config.data_dir())
+    if dados is None or not protocolo.pid_vivo(dados["pid"]):
+        return False
+    try:
+        with socket.create_connection(("127.0.0.1", dados["porta"]), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
 def criar_app(
     token: str | None = None,
     store: Store | None = None,
@@ -492,7 +547,25 @@ def criar_app(
     # Cada partida do app é uma execução: o que ficou aberto numa anterior é oferecido para reabrir.
     app.state.execucao = f"{datetime.now(timezone.utc).isoformat(timespec='microseconds')}#{secrets.token_hex(3)}"
     app.state.store.limpar_terminais()
+    # Grupos que estavam em janela destacada (crash, ou saída normal: `encerrando` não deixa o fechamento das
+    # janelas na saída apagar a marca). A restauração os destaca de novo; o banco zera para esta execução.
+    app.state.destacados_antes = set(app.state.store.grupos_destacados())
     app.state.store.limpar_destacados()
+    app.state.encerrando = False
+    # outro Cais vivo na mesma pasta de dados: nada de restaurar (fica a faixa de reabrir, como antes)
+    app.state.outra_instancia = _outra_instancia_viva()
+    # origens da partida (também as da faixa: "Agora não" descarta delas os Terminais e agentes); a restauração
+    # só usa as origens com a preferência ligada na partida, senão um F5 depois de religá-la traria abas antigas
+    app.state.origens_partida = [] if app.state.outra_instancia else _origens_restauracao(
+        app.state.store, app.state.execucao)
+    app.state.restauracao_origens = (
+        list(app.state.origens_partida) if app.state.store.preferencia(PREF_RETOMAR, "1") != "0" else []
+    )
+    # linhas adiadas nesta execução (pasta ausente: disco não montado, OneDrive sincronizando): não abrem agora,
+    # não são resolvidas e voltam na próxima partida
+    app.state.restauracao_adiadas = set()
+    app.state.restauracao_trava = threading.Lock()
+    app.state.restauracao_lote = RESTAURACAO_LOTE
     app.state.abridor = repo.abrir  # trocado nos testes: nada abre de verdade
     app.state.pdfs_gerados = set()  # só estes o abrir-externo aceita como "arquivo" (anexos do terminal)
     app.state.prazo_indexacao = PRAZO_INDEXACAO_S
@@ -2474,7 +2547,8 @@ def criar_app(
             raise HTTPException(500, M("terminal.falha_abrir", erro=exc)) from exc
         app.state.perfis[term.tid] = perfil
         st().registrar_terminal(
-            term.tid, app.state.execucao, hub_id, lanc.modo, lanc.session_id, lanc.extra.get("alvo"), cli=lanc.cli
+            term.tid, app.state.execucao, hub_id, lanc.modo, lanc.session_id, lanc.extra.get("alvo"), cli=lanc.cli,
+            pasta=lanc.cwd,
         )
         st().tocar_hub(hub_id)
         app.state.push.publicar("aba_aberta", term.tid)
@@ -2754,6 +2828,7 @@ def criar_app(
         ids = list(dict.fromkeys(body.session_ids))
         # Antes de abrir: as linhas novas desta execução esconderiam as antigas.
         st().resolver_anteriores(ids, app.state.execucao, FECHADO_REABERTO)
+        _descartar_outros_da_partida()
         abertos, avisos = [], []
         grupos: dict[int, None] = {}  # grupos adotados, na ordem em que apareceram
         for sid in ids:
@@ -2781,7 +2856,235 @@ def criar_app(
         ids = body.session_ids
         if ids is None:
             ids = [t["session_id"] for t in st().terminais_anteriores(app.state.execucao)]
-        return {"ok": True, "descartadas": st().resolver_anteriores(ids, app.state.execucao, FECHADO_DESCARTADO)}
+        descartadas = st().resolver_anteriores(ids, app.state.execucao, FECHADO_DESCARTADO)
+        _descartar_outros_da_partida()
+        return {"ok": True, "descartadas": descartadas}
+
+    # ---- restauração automática na partida ---------------------------------------
+    #   O front pede as levas (POST .../proximos) depois de a janela aparecer; cada leva abre as próximas abas
+    #   pendentes das execuções de origem, na ordem, sob uma trava (F5 no meio não abre duas vezes). Cada linha
+    #   é resolvida antes de abrir: falha vira aviso e não insiste na próxima partida.
+
+    def _retomar_ligado() -> bool:
+        return st().preferencia(PREF_RETOMAR, "1") != "0"
+
+    @app.get("/api/preferencias/retomar")
+    def obter_retomar() -> dict[str, bool]:
+        return {"ligada": _retomar_ligado()}
+
+    @app.put("/api/preferencias/retomar")
+    def definir_retomar(body: RetomarIn) -> dict[str, bool]:
+        st().definir_preferencia(PREF_RETOMAR, bool(body.ligada))
+        return {"ligada": _retomar_ligado()}
+
+    def _estado_ui() -> dict[str, str]:
+        try:
+            salvo = json.loads(st().preferencia(PREF_ESTADO_UI) or "{}")
+        except ValueError:
+            salvo = {}
+        if not isinstance(salvo, dict):
+            return {}
+        return {k: v for k, v in salvo.items() if k in CHAVES_ESTADO_UI and isinstance(v, str)}
+
+    @app.get("/api/preferencias/estado-ui")
+    def obter_estado_ui() -> dict[str, str]:
+        """Projeto selecionado, Bordo (aberto, vista, largura, seções), aba e grupo ativos da janela principal."""
+        return _estado_ui()
+
+    @app.put("/api/preferencias/estado-ui")
+    def definir_estado_ui(body: EstadoUiIn) -> dict[str, str]:
+        """Mescla: valor None apaga a chave. Chaves fora da lista são recusadas (400)."""
+        estranhas = [k for k in body.valores if k not in CHAVES_ESTADO_UI]
+        if estranhas:
+            raise HTTPException(400, M("api.requisicao_invalida", campos=", ".join(estranhas)))
+        atual = _estado_ui()
+        for k, v in body.valores.items():
+            if v is None:
+                atual.pop(k, None)
+            else:
+                atual[k] = str(v)[:ESTADO_UI_MAX]
+        st().definir_preferencia(PREF_ESTADO_UI, json.dumps(atual, ensure_ascii=False))
+        return atual
+
+    def _restauraveis() -> list[dict[str, Any]]:
+        return [t for t in st().terminais_para_restaurar(app.state.execucao, app.state.restauracao_origens)
+                if t["tid"] not in app.state.restauracao_adiadas]
+
+    def _descartar_outros_da_partida() -> int:
+        """Faixa: Terminais e agentes das origens não são oferecidos nela; decidir a faixa (reabrir ou "Agora
+        não") os descarta também, senão voltariam numa partida depois (a execução vazia cai na de antes)."""
+        if not app.state.origens_partida:
+            return 0
+        tids = [t["tid"] for t in st().terminais_para_restaurar(app.state.execucao, app.state.origens_partida)
+                if t["modo"] == "shell" or (t.get("cli") or clis.PADRAO) != clis.PADRAO]
+        return st().resolver_terminais(tids, FECHADO_DESCARTADO) if tids else 0
+
+    def _hub_da_linha(t: dict[str, Any]) -> dict[str, Any] | None:
+        s = st().sessao(t["session_id"]) if t.get("session_id") else None
+        hub_id = (s or {}).get("hub_id") or t.get("hub_id")
+        return st().hub(hub_id) if hub_id else None
+
+    def _transcript_da_linha(t: dict[str, Any], hub: dict[str, Any] | None) -> Path | None:
+        sid = t.get("session_id")
+        if not sid:
+            return None
+        s = st().sessao(sid)
+        caminho = _transcript_de(s) if s else None
+        if caminho is None and hub is not None:
+            esperado = sessions.caminho_longo(sessions.transcript_esperado(hub["pasta"], sid))
+            caminho = esperado if esperado.exists() else None
+        return caminho
+
+    def _tipo_da_linha(t: dict[str, Any]) -> str:
+        if t["modo"] == "shell":
+            return "terminal"
+        return "claude" if (t.get("cli") or clis.PADRAO) == clis.PADRAO else "agente"
+
+    def _item_restauracao(t: dict[str, Any], idioma: str) -> dict[str, Any]:
+        hub = _hub_da_linha(t)
+        tipo = _tipo_da_linha(t)
+        titulo = None
+        if tipo == "claude":
+            caminho = _transcript_da_linha(t, hub)
+            if caminho is not None:
+                s = st().sessao(t["session_id"])
+                titulo = _enriquecer(dict(s or {"session_id": t["session_id"]}), caminho)["titulo"]
+        elif tipo == "agente":
+            try:
+                titulo = launcher.perfil_de(t.get("cli"), st()).nome
+            except ValueError:
+                titulo = t.get("cli")
+        motivo = None
+        if hub is None:
+            motivo = i18n.t("reabrir.projeto_removido", idioma)
+        elif not os.path.isdir(hub["pasta"]):
+            motivo = i18n.t("reabrir.pasta_sumiu", idioma, pasta=hub["pasta"])
+        gid = t.get("grupo_aba_id")
+        return {
+            "chave": t["tid"],
+            "tipo": tipo,
+            "cli": t.get("cli") or clis.PADRAO,
+            "session_id": t.get("session_id"),
+            "titulo": i18n.no_idioma(titulo, idioma) if titulo is not None else None,
+            "hub_id": hub["id"] if hub else None,
+            "hub_nome": hub["nome"] if hub else None,
+            "ordem": t["ordem"],
+            "grupo_aba_id": gid,
+            "posicao": t.get("posicao") if gid else None,
+            "disponivel": motivo is None,
+            "motivo": motivo,
+        }
+
+    def _alias_da_pasta(hub: dict[str, Any], pasta: str | None) -> str | None:
+        """Workspace: a pasta (alias) em que a aba abriu; fora dele (ou pasta que saiu do workspace) = padrão."""
+        if not pasta or not _eh_workspace(hub):
+            return None
+        alvo = os.path.normcase(os.path.abspath(pasta))
+        for p in st().pastas_workspace(hub["id"]):
+            if os.path.normcase(os.path.abspath(p["pasta"])) == alvo:
+                return p["alias"]
+        return None
+
+    def _restaurar_linha(t: dict[str, Any], cols: int, rows: int, idioma: str) -> tuple[Any, str | None]:
+        """Abre a aba de novo. Devolve (terminal, nota discreta) ou levanta HTTPException com o motivo."""
+        hub = _hub_da_linha(t)
+        if hub is None:
+            raise HTTPException(404, M("reabrir.projeto_removido"))
+        tipo = _tipo_da_linha(t)
+        alias = _alias_da_pasta(hub, t.get("pasta"))
+        if tipo == "terminal":
+            return _abrir(hub, "shell", None, cols, rows, idioma=idioma, pasta_principal=alias), None
+        if tipo == "claude":
+            sid = t.get("session_id")
+            if sid and (_transcript_da_linha(t, hub) is not None or st().sessao_teve_conversa(sid)):
+                # conversa real cujo transcript a busca não achou: tenta o resume (o espelho pode trazê-la de
+                # volta; se não, o próprio Claude diz na aba) em vez de trocar calado por uma conversa nova
+                return _abrir(hub, "resume", sid, cols, rows, idioma=idioma), None
+            # aba de Claude que nunca recebeu prompt: nada a retomar; abre uma conversa nova no mesmo lugar
+            return _abrir(hub, "novo", None, cols, rows, perfil=clis.obter(clis.PADRAO), idioma=idioma,
+                          pasta_principal=alias), None
+        try:
+            perfil = launcher.perfil_de(t.get("cli"), st())
+        except ValueError as exc:
+            raise HTTPException(400, M("restauracao.agente_removido", cli=t.get("cli") or "?")) from exc
+        if t.get("session_id") and "resume" in perfil.modos():
+            return _abrir(hub, "resume", t["session_id"], cols, rows, perfil=perfil, idioma=idioma), None
+        term = _abrir(hub, "novo", None, cols, rows, perfil=perfil, idioma=idioma, pasta_principal=alias)
+        return term, i18n.t("restauracao.agente_de_novo", idioma, agente=perfil.nome)
+
+    def _marcar_pendente(restam: int) -> None:
+        st().definir_preferencia(PREF_RESTAURACAO_PENDENTE, json.dumps(
+            {"exec": app.state.execucao, "de": app.state.restauracao_origens if restam else []}
+        ))
+
+    @app.get("/api/restauracao")
+    def plano_restauracao(request: Request) -> dict[str, Any]:
+        """O que a partida vai restaurar: abas pendentes (todas as do tipo), grupos com a marca de destacado,
+        a preferência e o estado da interface salvo."""
+        idioma = _idioma(request)
+        if not _retomar_ligado():
+            app.state.restauracao_origens = []  # desligada: esta execução não restaura mais (nem num F5)
+        itens = [_item_restauracao(t, idioma) for t in _restauraveis()]
+        gids = list(dict.fromkeys(i["grupo_aba_id"] for i in itens if i["grupo_aba_id"]))
+        grupos = []
+        for gid in gids:
+            g = st()._one("SELECT id, nome, layout, ordem FROM grupos_abas WHERE id = ?", (gid,))
+            if g is not None:
+                grupos.append({**g, "destacado": gid in app.state.destacados_antes})
+        return {"ligada": _retomar_ligado(), "itens": itens, "grupos": grupos, "ui": _estado_ui(),
+                "lote": app.state.restauracao_lote, "outra_instancia": app.state.outra_instancia}
+
+    @app.post("/api/restauracao/proximos")
+    def restaurar_proximos(body: RestaurarIn, request: Request) -> dict[str, Any]:
+        """Abre a próxima leva de abas pendentes (na ordem). Erro numa aba vira aviso e não para as outras."""
+        idioma = _idioma(request)
+        n = max(1, min(int(body.n or app.state.restauracao_lote), RESTAURACAO_LOTE_MAX))
+        abertos: list[dict[str, Any]] = []
+        avisos: list[dict[str, Any]] = []
+        mapa: dict[str, str] = {}
+        grupos: dict[int, None] = {}
+        with app.state.restauracao_trava:
+            leva = _restauraveis()[:n] if _retomar_ligado() else []
+            for t in leva:
+                item = _item_restauracao(t, idioma)
+                if item["hub_id"] is not None and not item["disponivel"]:
+                    # pasta ausente agora (disco externo, OneDrive): aviso sem resolver; volta na próxima partida
+                    app.state.restauracao_adiadas.add(t["tid"])
+                    avisos.append({"chave": t["tid"], "titulo": item["titulo"], "tipo": item["tipo"],
+                                   "motivo": i18n.t("projeto.pasta_sumiu", idioma,
+                                                    pasta=(_hub_da_linha(t) or {}).get("pasta", ""))})
+                    continue
+                st().resolver_terminais([t["tid"]], FECHADO_REABERTO)  # antes de abrir: nunca abre duas vezes
+                try:
+                    term, nota = _restaurar_linha(t, body.cols, body.rows, idioma)
+                except HTTPException as exc:
+                    avisos.append({"chave": t["tid"], "titulo": item["titulo"], "tipo": item["tipo"],
+                                   "motivo": i18n.traduzir(exc.detail, idioma)})
+                    continue
+                except Exception as exc:  # noqa: BLE001 — uma aba quebrada não derruba a leva
+                    avisos.append({"chave": t["tid"], "titulo": item["titulo"], "tipo": item["tipo"],
+                                   "motivo": i18n.t("terminal.falha_abrir", idioma, erro=exc)})
+                    continue
+                gid = t.get("grupo_aba_id")
+                if gid and (gid in grupos or st().adotar_grupo_aba(gid, app.state.execucao) is not None):
+                    grupos[gid] = None
+                    st().vincular_terminal_grupo_aba(term.tid, gid, t.get("posicao"))
+                st().herdar_canais_tunel(t["tid"], term.tid)
+                mapa[t["tid"]] = term.tid
+                abertos.append({"chave": t["tid"], "terminal": _resumo_terminal(term), "nota": nota})
+            restam = len(_restauraveis())
+            if leva:
+                # as adiadas mantêm as origens pendentes: a próxima partida ainda as procura
+                _marcar_pendente(restam + len(app.state.restauracao_adiadas))
+        if abertos:
+            app.state.push.publicar(CUTUCAR)
+        return {
+            "abertos": abertos,
+            "avisos": avisos,
+            "mapa": mapa,
+            "grupos": [_grupo_aba_dto(st().grupo_aba(g)) for g in grupos],
+            "restam": restam,
+        }
 
     # ---- grupos de abas (faixa do topo; não confundir com Tópicos) ---------------
 
@@ -2906,7 +3209,7 @@ def criar_app(
             adiado.cancel()
         if j is None:
             return None
-        if j["grupo_aba_id"] is not None:
+        if j["grupo_aba_id"] is not None and not getattr(app.state, "encerrando", False):
             try:
                 st().editar_grupo_aba(j["grupo_aba_id"], destacado=False)
             except NaoEncontrado:

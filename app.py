@@ -194,6 +194,8 @@ def main() -> int:
             # O pywebview só encerra quando TODAS as janelas fecham: fechar a principal
             # fecha as destacadas (senão o processo fica vivo com uma janela sem rail).
             def fechar_destacadas():
+                # saída do app: o grupo destacado continua marcado no banco e a próxima partida o destaca de novo
+                app.state.encerrando = True
                 for w in list(destacadas):
                     try:
                         w.destroy()
