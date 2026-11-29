@@ -5,6 +5,10 @@ barra de tarefas sob o Python. Três peças, todas tolerantes a falha (ícone nu
 o app de abrir):
 
 - `definir_app_id()`: AppUserModelID próprio, chamado ANTES de criar a primeira janela.
+- `gravar_aumid_atalho(lnk)`: o mesmo AppUserModelID na propriedade System.AppUserModel.ID do
+  atalho (.lnk) que o Iniciar-Cais.ps1 -Atalho cria. Sem ela, o atalho fixado e a janela viram
+  dois botões na barra de tarefas (o atalho aponta para o powershell.exe, a janela tem o ID
+  Cais.App). Rodável como script: `python co/icone.py --atalho <caminho.lnk>`.
 - `caminho_icone()`: assets/cais.ico, para `webview.start(icon=...)` (o backend winforms
   do pywebview 6.x usa `_state['icon']` em toda BrowserForm que cria).
 - `aplicar_icone(janela)`: reforço via Win32 (WM_SETICON pequeno e grande) numa janela já
@@ -50,16 +54,148 @@ def caminho_icone() -> str | None:
 
 
 def definir_app_id(app_id: str = APP_ID) -> bool:
-    """Dá ao processo um AppUserModelID próprio (barra de tarefas não agrupa sob o Python)."""
+    """Dá ao processo um AppUserModelID próprio (barra de tarefas não agrupa sob o Python). True só com S_OK."""
     if not _windows():
         return False
     try:
         import ctypes
 
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
-        return True
+        fn = ctypes.WinDLL("shell32").SetCurrentProcessExplicitAppUserModelID
+        fn.argtypes = [ctypes.c_wchar_p]
+        fn.restype = ctypes.c_long
+        return fn(app_id) == 0
     except Exception:
         return False
+
+
+def app_id_do_processo() -> str | None:
+    """O AppUserModelID explícito do processo (None se nenhum foi definido ou fora do Windows)."""
+    if not _windows():
+        return None
+    try:
+        import ctypes
+
+        shell32, ole32 = ctypes.WinDLL("shell32"), ctypes.WinDLL("ole32")
+        saida = ctypes.c_void_p()
+        fn = shell32.GetCurrentProcessExplicitAppUserModelID
+        fn.argtypes = [ctypes.POINTER(ctypes.c_void_p)]
+        fn.restype = ctypes.c_long
+        if fn(ctypes.byref(saida)) != 0 or not saida.value:
+            return None
+        try:
+            return ctypes.wstring_at(saida.value)
+        finally:
+            ole32.CoTaskMemFree.argtypes = [ctypes.c_void_p]
+            ole32.CoTaskMemFree(saida)
+    except Exception:
+        return None
+
+
+# ---- System.AppUserModel.ID num atalho (.lnk), por IPropertyStore (ctypes puro, sem pywin32) ------------
+_IID_IPROPERTYSTORE = "{886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99}"
+_PKEY_AUMID = ("{9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3}", 5)  # PKEY_AppUserModel_ID
+_GPS_DEFAULT, _GPS_READWRITE = 0, 2
+_VT_LPWSTR = 31
+
+
+def _com_property_store(caminho: str, modo: int):
+    """IPropertyStore do arquivo: (ps, vtable, chave, PROPVARIANT, PROPERTYKEY, ole32). O chamador faz Release.
+    Vtable do IPropertyStore: 0-2 IUnknown, 3 GetCount, 4 GetAt, 5 GetValue, 6 SetValue, 7 Commit."""
+    import ctypes
+    from ctypes import wintypes
+
+    class GUID(ctypes.Structure):
+        _fields_ = [("d1", wintypes.DWORD), ("d2", wintypes.WORD), ("d3", wintypes.WORD), ("d4", ctypes.c_ubyte * 8)]
+
+    class PROPERTYKEY(ctypes.Structure):
+        _fields_ = [("fmtid", GUID), ("pid", wintypes.DWORD)]
+
+    class PROPVARIANT(ctypes.Structure):  # 16 bytes no x86, 24 no x64 (a união tem 2 ponteiros de espaço)
+        _fields_ = [("vt", ctypes.c_ushort), ("r1", ctypes.c_ushort), ("r2", ctypes.c_ushort),
+                    ("r3", ctypes.c_ushort), ("p", ctypes.c_void_p), ("p2", ctypes.c_void_p)]
+
+    ole32, shell32 = ctypes.WinDLL("ole32"), ctypes.WinDLL("shell32")
+    ole32.CLSIDFromString.argtypes = [ctypes.c_wchar_p, ctypes.POINTER(GUID)]
+    ole32.CLSIDFromString.restype = ctypes.c_long
+    ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wintypes.DWORD]
+    ole32.CoInitializeEx.restype = ctypes.c_long
+    ole32.CoInitializeEx(None, 0x2)  # STA; S_FALSE / RPC_E_CHANGED_MODE: a thread já tinha COM, serve igual
+
+    def guid(texto: str) -> GUID:
+        g = GUID()
+        if ole32.CLSIDFromString(texto, ctypes.byref(g)) != 0:
+            raise OSError("GUID inválido")
+        return g
+
+    fn = shell32.SHGetPropertyStoreFromParsingName
+    fn.argtypes = [ctypes.c_wchar_p, ctypes.c_void_p, ctypes.c_int, ctypes.POINTER(GUID), ctypes.POINTER(ctypes.c_void_p)]
+    fn.restype = ctypes.c_long
+    ps = ctypes.c_void_p()
+    hr = fn(caminho, None, modo, ctypes.byref(guid(_IID_IPROPERTYSTORE)), ctypes.byref(ps))
+    if hr != 0 or not ps.value:
+        raise OSError(f"SHGetPropertyStoreFromParsingName: 0x{hr & 0xFFFFFFFF:08X}")
+    vt = ctypes.cast(ps, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+    chave = PROPERTYKEY(guid(_PKEY_AUMID[0]), _PKEY_AUMID[1])
+    return ps, vt, chave, PROPVARIANT, PROPERTYKEY, ole32
+
+
+def gravar_aumid_atalho(lnk: str | Path, app_id: str = APP_ID) -> bool:
+    """Grava System.AppUserModel.ID = app_id no atalho .lnk (o atalho e a janela viram um botão só).
+    Não cria nem move o atalho: só a propriedade. True se gravou; nunca levanta."""
+    if not _windows():
+        return False
+    try:
+        import ctypes
+
+        caminho = str(Path(lnk).resolve())
+        if not Path(caminho).is_file():
+            return False
+        ps, vt, chave, PROPVARIANT, PROPERTYKEY, _ = _com_property_store(caminho, _GPS_READWRITE)
+        HR = ctypes.c_long
+        release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vt[2])
+        try:
+            set_value = ctypes.WINFUNCTYPE(HR, ctypes.c_void_p, ctypes.POINTER(PROPERTYKEY),
+                                           ctypes.POINTER(PROPVARIANT))(vt[6])
+            commit = ctypes.WINFUNCTYPE(HR, ctypes.c_void_p)(vt[7])
+            texto = ctypes.create_unicode_buffer(app_id)
+            pv = PROPVARIANT()
+            pv.vt = _VT_LPWSTR
+            pv.p = ctypes.cast(texto, ctypes.c_void_p).value
+            # SUCCEEDED (>= 0): o SetValue devolve S_FALSE quando o atalho já tem esse mesmo ID
+            if set_value(ps, ctypes.byref(chave), ctypes.byref(pv)) < 0:
+                return False
+            return commit(ps) >= 0
+        finally:
+            release(ps)
+    except Exception:
+        return False
+
+
+def ler_aumid_atalho(lnk: str | Path) -> str | None:
+    """System.AppUserModel.ID do atalho (None se ausente ou fora do Windows)."""
+    if not _windows():
+        return None
+    try:
+        import ctypes
+
+        caminho = str(Path(lnk).resolve())
+        ps, vt, chave, PROPVARIANT, PROPERTYKEY, ole32 = _com_property_store(caminho, _GPS_DEFAULT)
+        release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vt[2])
+        try:
+            get_value = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(PROPERTYKEY),
+                                           ctypes.POINTER(PROPVARIANT))(vt[5])
+            pv = PROPVARIANT()
+            if get_value(ps, ctypes.byref(chave), ctypes.byref(pv)) != 0:
+                return None
+            try:
+                return ctypes.wstring_at(pv.p) if pv.vt == _VT_LPWSTR and pv.p else None
+            finally:
+                ole32.PropVariantClear.argtypes = [ctypes.POINTER(PROPVARIANT)]
+                ole32.PropVariantClear(ctypes.byref(pv))
+        finally:
+            release(ps)
+    except Exception:
+        return None
 
 
 def _carregar_hicons() -> tuple[int, int] | None:
@@ -153,3 +289,10 @@ def registrar_icone(janela) -> None:
         janela.events.shown += lambda: aplicar_icone(janela)
     except Exception:
         pass
+
+
+if __name__ == "__main__":  # Iniciar-Cais.ps1 -Atalho: python co/icone.py --atalho <caminho.lnk>
+    if len(sys.argv) == 3 and sys.argv[1] == "--atalho":
+        sys.exit(0 if gravar_aumid_atalho(sys.argv[2]) else 1)
+    print("uso: python co/icone.py --atalho <caminho.lnk>", file=sys.stderr)
+    sys.exit(2)

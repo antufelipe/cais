@@ -54,6 +54,21 @@ class HookHttpTests(TesteApi):
         self.assertEqual(len(self.store.checkpoints(self.sid)), 1, "pos_processar rodou na fila")
         self.assertEqual(Path(s["espelho_path"]).read_bytes(), self.transcript.read_bytes())
 
+    def test_notification_e_stopfailure_por_http_mudam_o_estado(self):
+        """Caminho de produção desde o lote Estados (launcher.EVENTOS_SO_COMMAND só tem SessionStart)."""
+        from co import estado
+
+        self.post_hook("SessionStart", source="startup")
+        self.post_hook("UserPromptSubmit", prompt="apague a pasta dist")
+        r = self.post_hook("Notification", notification_type="permission_prompt", message="Permitir Bash?")
+        self.assertEqual((r.status_code, r.json()), (200, {}))
+        res = estado.de_eventos(self.store.eventos_do_terminal("aba1"))
+        self.assertEqual((res["estado"], res["detalhe"]), ("aguardando_permissao", "Permitir Bash?"))
+        r = self.post_hook("StopFailure", error="overloaded", error_details="529")
+        self.assertEqual((r.status_code, r.json()), (200, {}))
+        res = estado.de_eventos(self.store.eventos_do_terminal("aba1"))
+        self.assertEqual((res["estado"], res["detalhe"]), ("erro", "overloaded — 529"))
+
     def test_devolve_session_title(self):
         self.post_hook("SessionStart", source="startup")
         self.cli.put(f"/api/sessoes/{self.sid}", json={"hub_id": self.hid, "titulo": "Nome dado"})

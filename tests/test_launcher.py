@@ -163,6 +163,26 @@ class ModosDoHookTests(TesteIsolado):
                          {"CO_HOOK_TOKEN", "CO_TID", "CO_HUB_ID", "CO_ORIGEM", "CO_SESSAO_ALVO", "CO_CLI"})
         self.assertEqual(cfg["hooks"]["Notification"][0]["matcher"], launcher.MATCHERS["Notification"])
 
+    def test_http_estado_por_http_e_sessionstart_em_exec(self):
+        """Notification e StopFailure por http (2.1.332 aceita); SessionStart segue em exec (o Claude descarta http)."""
+        os.environ.pop(launcher.ENV_HOOK_ESTADO_EXEC, None)
+        cfg = launcher.hook_settings(data_dir=Path(r"C:\dd"), porta=8123)
+        for ev in ("Notification", "StopFailure", "UserPromptSubmit", "Stop", "SessionEnd"):
+            self.assertEqual(cfg["hooks"][ev][0]["hooks"][0]["type"], "http", ev)
+        self.assertEqual(cfg["hooks"]["Notification"][0]["matcher"], launcher.MATCHERS["Notification"])
+        h = cfg["hooks"]["SessionStart"][0]["hooks"][0]
+        self.assertEqual((h["type"], h["command"]), ("command", launcher.python_base()))
+        # válvula: os dois voltam ao exec
+        os.environ[launcher.ENV_HOOK_ESTADO_EXEC] = "1"
+        try:
+            cfg = launcher.hook_settings(data_dir=Path(r"C:\dd"), porta=8123)
+        finally:
+            os.environ.pop(launcher.ENV_HOOK_ESTADO_EXEC, None)
+        for ev in ("Notification", "StopFailure", "SessionStart"):
+            self.assertEqual(cfg["hooks"][ev][0]["hooks"][0]["type"], "command", ev)
+        self.assertEqual(cfg["hooks"]["Notification"][0]["matcher"], launcher.MATCHERS["Notification"])
+        self.assertEqual(cfg["hooks"]["Stop"][0]["hooks"][0]["type"], "http")
+
     def test_escrever_em_data_dir_com_porta(self):
         dd = self.tmp / "outro"
         path = launcher.escrever_hook_settings(dd, porta=8123)

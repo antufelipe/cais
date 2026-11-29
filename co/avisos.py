@@ -13,6 +13,15 @@ sofrem o estrangulamento de setTimeout que o WebView2 aplica em janela oculta/mi
 - PRONTO, app sem foco: sem flash; notificação agrupada (espera AGRUPAR_PRONTO_S para juntar) e no máximo
   uma a cada TETO_PRONTO_S — o que chega no intervalo entra na seguinte.
 - Mesma entrada (tid + chave do estado) não avisa duas vezes.
+- Lembrete único de N1 (§4.6): a entrada relatada arma um timer de LEMBRETE_N1_S (mesmo com o app em foco,
+  quando o relato vem de uma aba fora da vista). Se ao fim a aba segue no MESMO N1, ninguém a visitou
+  (`visto`) e o app está sem foco: um segundo toast ("Ainda precisa de você", chave aindaPrecisaVoce), um
+  novo flash e o som do Cais (o front toca, pela preferência dele, via `ao_lembrar`). Antes de soltar, a
+  janela que relatou confirma (`conferir`) que a aba segue no mesmo N1 sem visita: um cancelamento perdido
+  (esquecer processado antes de um avisar atrasado, janela que fechou) não vira lembrete falso. Uma vez por
+  episódio (tid + chave); com o app em foco na hora, o episódio se dá por lembrado (o toast fixo e a linha
+  acesa já estão à vista).
+- Selo numérico (co/selo.py) no botão da barra de tarefas de cada janela: o número de N1 do título dela.
 
 Notificação = toast do WinRT (ToastNotificationManager) por um powershell.exe 5.1 de curta duração, com o
 AppUserModelID do app (co.icone.APP_ID, o mesmo da barra de tarefas). Textos vêm do agente (título,
@@ -22,14 +31,23 @@ interpolados no script. Toast sempre silencioso: o som é o do próprio Cais (We
 Sem toast (notificações desligadas no Windows, AUMID sem registro, sem PowerShell): só o flash. Um app sem
 pacote precisa do AUMID registrado em HKCU\\Software\\Classes\\AppUserModelId\\<id> (DisplayName, IconUri) —
 o mesmo padrão do Firefox. A chave só é gravada quando o Windows aceita notificações (sonda `.Setting`) e
-na hora do primeiro toast; nenhum atalho é criado. Clicar na notificação não foca a aba (exigiria um
-ativador COM): fica para depois.
+na hora do primeiro toast; nenhum atalho é criado.
+
+Clicar na notificação não foca a aba, de propósito. Os caminhos possíveis e por que ficaram de fora:
+ativação por protocolo (cais://) exige registrar o esquema em HKCU\\Software\\Classes; ativação em segundo
+plano/primeiro plano de app sem pacote exige um ativador COM registrado (CLSID em HKCU + ToastActivatorCLSID
+no atalho); e o evento Activated em memória só dispara no processo que mostrou o toast enquanto ele vive —
+aqui é um powershell de curta duração, e mantê-lo vivo (um host PowerShell permanente lendo comandos) seria
+um processo a mais sem nenhum jeito de validar nesta máquina (notificações desligadas: DisabledForUser).
+Clicar só dispensa o toast; o flash e o selo levam o usuário de volta, e o Ctrl+Shift+A e o toast fixo de
+N1 dentro do app levam à aba.
 
 Tudo tolerante a falha: aviso nunca derruba o app nem a ponte.
 """
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -41,11 +59,14 @@ from typing import Any, Callable
 from xml.sax.saxutils import escape
 
 from co import icone
+from co.selo import Selo
 
 JUNTAR_N1_S = 1.5          # N1 em rajada (vários pedidos de permissão juntos): uma notificação só
 AGRUPAR_PRONTO_S = 10.0    # PRONTO espera para juntar ("3 conversas terminaram")
 TETO_PRONTO_S = 30.0       # no máximo uma notificação de PRONTO a cada 30 s
 SONDA_VALIDA_S = 300.0     # a resposta do Windows (notificações ligadas?) vale 5 min
+LEMBRETE_N1_S = 300.0      # N1 sem visita nem resposta há 5 min, app sem foco: um lembrete (uma vez só)
+CONFERIR_S = 2.0           # resposta da janela que relatou, na hora do lembrete (evaluate_js sem prazo próprio)
 PS_PRAZO_S = 15.0          # powershell que não volta em 15 s é abandonado
 MAX_TITULO = 120
 MAX_CORPO = 240
@@ -197,6 +218,7 @@ class Avisos:
         em_fundo: Callable[[Callable[[], None]], None] | None = None,
         app_id: str = icone.APP_ID,
         windows: bool | None = None,
+        selo: Selo | None = None,
     ) -> None:
         self.windows = (sys.platform == "win32") if windows is None else windows
         self.pid = os.getpid() if pid is None else pid
@@ -218,6 +240,12 @@ class Avisos:
         self._sonda: tuple[float, str] | None = None
         self._registrado = False
         self.enviados: list[dict[str, str]] = []      # histórico curto (diagnóstico e testes)
+        self._lembretes: dict[str, dict[str, Any]] = {}  # tid -> {chave, item, hwnd, ao_lembrar, timer}
+        self._lembrados: dict[str, str] = {}          # tid -> chave do episódio já lembrado (ou visto)
+        self._lote_lembrete: list[dict[str, Any]] = []
+        self._lembrete_timer: Any = None
+        self.pontes: list[Any] = []  # ApiJanela vivas (lembrete de janela que fechou: outra confere)
+        self.selo = selo if selo is not None else Selo(windows=self.windows)
 
     # ---- peças Win32 -----------------------------------------------------------------------
 
@@ -318,10 +346,16 @@ class Avisos:
 
     # ---- política ----------------------------------------------------------------------------
 
-    def avisar(self, dados: dict[str, Any], hwnd: int | None = None) -> dict[str, Any]:
-        """Relato do front: {tipo: "n1"|"pronto", tid, chave, titulo, corpo, varios}.
+    def avisar(
+        self, dados: dict[str, Any], hwnd: int | None = None, ao_lembrar: Callable[[str], None] | None = None,
+        conferir: Callable[[str, str], bool | None] | None = None,
+    ) -> dict[str, Any]:
+        """Relato do front: {tipo: "n1"|"pronto", tid, chave, titulo, corpo, varios, lembrete, varios_lembrete}.
 
-        `varios` é o modelo plural com {n} ("{n} conversas aguardam você"). Devolve o que foi feito."""
+        `varios` é o modelo plural com {n} ("{n} conversas aguardam você"); `lembrete`/`varios_lembrete`, os
+        textos do lembrete de 5 min. `ao_lembrar(tid)`: o lembrete saiu (a janela toca o som).
+        `conferir(tid, chave)`: na hora do lembrete, a janela diz se a aba segue no mesmo N1 sem visita (False
+        cancela; None = não soube, segue). Devolve o que foi feito."""
         if not isinstance(dados, dict):
             return {"ok": False}
         tipo = dados.get("tipo")
@@ -329,6 +363,10 @@ class Avisos:
         chave = str(dados.get("chave") or "")
         if tipo not in ("n1", "pronto") or not tid:
             return {"ok": False}
+        if tipo == "n1":
+            self._armar_lembrete(tid, chave, dados, hwnd, ao_lembrar, conferir)
+        else:  # terminou: o N1 que havia nesta aba acabou (rede para quando o front não mandou o visto)
+            self._desarmar_lembrete(tid)
         if self.foco_no_app():
             return {"ok": True, "foco": True}
         with self._trava:
@@ -363,7 +401,113 @@ class Avisos:
             self._ja_avisados.pop(tid, None)
             self._n1 = [x for x in self._n1 if x["tid"] != tid]
             self._pronto.pop(tid, None)
+            self._lembrados.pop(tid, None)
+            self._lote_lembrete = [x for x in self._lote_lembrete if x["tid"] != tid]
+        self._desarmar_lembrete(tid)
         self.parar_piscar(tid)
+
+    # ---- lembrete único de N1 ----------------------------------------------------------------
+
+    @staticmethod
+    def _cancelar(timer: Any) -> None:
+        try:
+            timer.cancel()
+        except Exception:
+            pass
+
+    def _armar_lembrete(self, tid: str, chave: str, dados: dict[str, Any], hwnd: int | None,
+                        ao_lembrar: Callable[[str], None] | None,
+                        conferir: Callable[[str, str], bool | None] | None = None) -> None:
+        with self._trava:
+            if self._lembrados.get(tid) == chave:
+                return  # este episódio já foi lembrado (ou visto)
+            atual = self._lembretes.get(tid)
+            if atual is not None and atual["chave"] == chave:
+                return  # já armado para este episódio
+            if atual is not None:
+                self._cancelar(atual["timer"])
+            item = {
+                "tid": tid,
+                "titulo": limpar_texto(dados.get("lembrete") or dados.get("titulo"), MAX_TITULO),
+                "corpo": limpar_texto(dados.get("corpo"), MAX_CORPO),
+                "varios": limpar_texto(dados.get("varios_lembrete") or dados.get("varios"), MAX_TITULO),
+            }
+            reg = {"tid": tid, "chave": chave, "item": item, "hwnd": hwnd, "ao_lembrar": ao_lembrar,
+                   "conferir": conferir, "timer": None}
+            self._lembretes[tid] = reg
+        reg["timer"] = self._timer(LEMBRETE_N1_S, lambda: self._lembrar(tid, chave))
+
+    def _desarmar_lembrete(self, tid: str) -> None:
+        with self._trava:
+            reg = self._lembretes.pop(tid, None)
+        if reg is not None:
+            self._cancelar(reg["timer"])
+
+    def visto(self, tid: str, chave: str | None = None) -> None:
+        """O usuário viu a aba em N1 (visitou): o lembrete deste episódio não sai mais. Não mexe no flash
+        nem no "já avisado" (a aba segue em N1; o painel e o selo seguem dizendo)."""
+        with self._trava:
+            reg = self._lembretes.get(tid)
+            if reg is not None and chave is not None and reg["chave"] != chave:
+                return  # visto de um episódio antigo
+            if reg is not None:
+                self._lembrados[tid] = reg["chave"]
+            elif chave is not None:
+                self._lembrados[tid] = chave
+        self._desarmar_lembrete(tid)
+
+    def _lembrar(self, tid: str, chave: str) -> None:
+        with self._trava:
+            reg = self._lembretes.get(tid)
+            if reg is None or reg["chave"] != chave:
+                return  # saiu de N1, foi visto ou virou outro episódio
+            del self._lembretes[tid]
+            self._lembrados[tid] = chave
+        if self.foco_no_app():
+            return  # o usuário está no Cais: toast fixo e linha acesa à vista; não lembra depois
+        with self._trava:
+            self._lote_lembrete = [x for x in self._lote_lembrete if x["tid"] != tid] + [reg]
+            if self._lembrete_timer is None:
+                self._lembrete_timer = self._timer(JUNTAR_N1_S, self._soltar_lembretes)
+
+    def _soltar_lembretes(self) -> None:
+        with self._trava:
+            regs, self._lote_lembrete, self._lembrete_timer = self._lote_lembrete, [], None
+        if not regs or self.foco_no_app():
+            return
+        regs = [r for r in regs if self._ainda_em_n1(r)]
+        if not regs:
+            return
+        titulo, corpo = self._texto_grupo([r["item"] for r in regs])
+        self._enviar(titulo, corpo, "lembrete")
+        for r in regs:
+            if r["hwnd"] and self.piscar(r["hwnd"]):
+                with self._trava:
+                    self._piscando[r["tid"]] = int(r["hwnd"])
+        tocar = next((r["ao_lembrar"] for r in regs if r["ao_lembrar"]), None)
+        if tocar is not None:  # um som só para o lote (o front ainda aplica preferência e anti-spam)
+            primeiro = regs[0]["tid"]
+            self._em_fundo(lambda: self._chamar_seguro(tocar, primeiro))
+
+    def _ainda_em_n1(self, reg: dict[str, Any]) -> bool:
+        """A janela que relatou confirma o episódio (mesmo N1, sem visita) e nada o cancelou na junção."""
+        with self._trava:
+            if self._lembrados.get(reg["tid"]) != reg["chave"]:
+                return False  # esquecer (saiu de N1, aba fechada) chegou durante a junção
+        fn = reg.get("conferir")
+        if fn is None:
+            return True
+        try:
+            return fn(reg["tid"], reg["chave"]) is not False
+        except Exception:
+            return True
+
+    @staticmethod
+    def _chamar_seguro(fn: Callable[[str], None], tid: str) -> None:
+        try:
+            fn(tid)
+        except Exception:
+            pass
 
     @staticmethod
     def _texto_grupo(itens: list[dict[str, Any]]) -> tuple[str, str]:
@@ -400,14 +544,35 @@ class ApiJanela:
         self._janela = janela
         self._hwnd: int | None = None
         self._titulo: str | None = None
+        self._fechada = False
+        pontes = getattr(avisos, "pontes", None)
+        if isinstance(pontes, list):
+            pontes.append(self)
+
+    def _janela_fechou(self) -> None:
+        """Evento closed da janela (app.py): sem evaluate_js num form destruído (prenderia a thread do aviso)
+        e o hwnd sai do dedup do selo (o Windows pode reaproveitá-lo noutra janela)."""
+        self._fechada = True
+        try:
+            self._avisos.pontes.remove(self)
+        except Exception:
+            pass
+        try:
+            self._avisos.selo.esquecer(self._hwnd)
+        except Exception:
+            pass
 
     def _w(self):
+        if self._fechada:
+            return None
         try:
             return self._janela()
         except Exception:
             return None
 
     def _hwnd_atual(self) -> int | None:
+        if self._fechada:
+            return None  # chamada atrasada da ponte: não devolve o hwnd ao dedup do selo
         if self._hwnd is None:
             w = self._w()
             self._hwnd = icone._hwnd_da_janela(w) if w is not None else None
@@ -433,13 +598,68 @@ class ApiJanela:
     def avisar(self, dados: dict[str, Any]) -> dict[str, Any]:
         """Transição para N1/PRONTO de uma aba desta janela (ver Avisos.avisar)."""
         try:
-            return self._avisos.avisar(dados, self._hwnd_atual())
+            return self._avisos.avisar(dados, self._hwnd_atual(), self._lembrar_js, self._conferir_js)
         except Exception:
             return {"ok": False}
+
+    def _lembrar_js(self, tid: str) -> None:
+        """O lembrete de N1 saiu: a janela que hospeda a aba toca o som (preferência e foco ficam com o front)."""
+        w = self._w()
+        if w is None:
+            return
+        try:
+            w.evaluate_js(f"window.caisLembrete && window.caisLembrete({json.dumps(str(tid))})")
+        except Exception:
+            pass
+
+    def _conferir_js(self, tid: str, chave: str) -> bool | None:
+        """Na hora do lembrete: a aba segue no mesmo N1 e ninguém a visitou? None = sem resposta.
+
+        Janela que relatou já fechada (grupo voltou à principal, por exemplo): outra janela viva responde (as
+        visitas feitas na que fechou já chegaram ao Python pelo `visto`). O evaluate_js do pywebview espera sem
+        prazo pela resposta: roda numa thread à parte, com CONFERIR_S de espera."""
+        if self._fechada:
+            outra = next((p for p in list(getattr(self._avisos, "pontes", ())) if p is not self and not p._fechada), None)
+            return outra._conferir_js(tid, chave) if outra is not None else None
+        w = self._w()
+        if w is None:
+            return None
+        codigo = (f"window.caisN1Pendente ? window.caisN1Pendente({json.dumps(str(tid))}, "
+                  f"{json.dumps(str(chave))}) : null")
+        saida: list[Any] = []
+
+        def avaliar() -> None:
+            try:
+                saida.append(w.evaluate_js(codigo))
+            except Exception:
+                pass
+
+        t = threading.Thread(target=avaliar, daemon=True, name="cais-conferir")
+        t.start()
+        t.join(CONFERIR_S)
+        r = saida[0] if saida else None
+        return r if isinstance(r, bool) else None
 
     def esquecer(self, tid: str) -> bool:
         self._avisos.esquecer(str(tid or ""))
         return True
+
+    def visto(self, tid: str, chave: str | None = None) -> bool:
+        """A aba em N1 foi vista nesta janela: sem lembrete para este episódio."""
+        try:
+            self._avisos.visto(str(tid or ""), None if chave is None else str(chave))
+        except Exception:
+            return False
+        return True
+
+    def selo(self, n: int, descricao: str = "", forcar: bool = False) -> str:
+        """Selo numérico (N1 desta janela) no botão da barra de tarefas; 0 tira. "ok"/"repetido" = pedido
+        valendo; "" = não deu (o front pede de novo). `forcar`: reaplica mesmo repetido."""
+        try:
+            return self._avisos.selo.aplicar(self._hwnd_atual(), int(n or 0), limpar_texto(descricao, 120),
+                                             bool(forcar))
+        except Exception:
+            return ""
 
     def focou(self) -> bool:
         """Uma janela do Cais ganhou foco: o app está em foco, nenhuma janela segue piscando."""

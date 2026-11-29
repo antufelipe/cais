@@ -27,7 +27,7 @@
       var m = /[?&]v=([^&#]+)/.exec((document.currentScript && document.currentScript.src) || "");
       if (m) return decodeURIComponent(m[1]);
     } catch (e) {}
-    return "4.5.1-voz";
+    return "4.5.3-estados";
   })();
 
   var dicionarios = {};   // codigo -> { nome, textos }

@@ -66,7 +66,7 @@ HEADERS_CONTEXTO = {
 }
 EVENTOS_PESADOS = ("Stop", "SessionEnd")
 # Push (GET /api/eventos/stream): heartbeat e intervalo da conferência de eventos novos no banco
-# (os do hook exec — SessionStart, Notification, StopFailure — não passam por /api/hook).
+# (os do hook exec — SessionStart, e Notification/StopFailure com CO_HOOK_ESTADO_EXEC=1 — não passam por /api/hook).
 SSE_HEARTBEAT_S = 20.0
 SSE_TICK_S = 1.0
 CUTUCAR = "_cutucar"  # item interno do barramento: "confira o banco já" (não vai para o front)
@@ -1822,6 +1822,7 @@ def criar_app(
                 hooks=perfil.caps.hooks,
                 subagentes_mtime=(lambda: estado.mtime_subagentes(caminho, sid)) if caminho else None,
                 interrompido=(lambda: _cauda_interrompida(caminho)) if caminho else None,
+                subagentes_confirmados=lambda ids: st().subagentes_confirmados(term.tid, ids) > 0,
             )
         )
         r["titulo_sessao"] = _enriquecer(s, caminho)["titulo"] if s else None
@@ -2408,8 +2409,8 @@ def criar_app(
         tipos: ola (abriu: ressincronize), evento (o hook gravou evento da aba; `evento` = o tipo do hook),
         subagente, aba_aberta, aba_fechada, visto, dispensado, tunel, ressincronizar (o assinante ficou para
         trás e perdeu itens) e ping (heartbeat a cada ~20 s). Token por ?token= (EventSource não manda header).
-        Eventos gravados pelo hook exec (SessionStart, Notification, StopFailure) entram pela conferência do
-        banco a cada SSE_TICK_S; os do hook http cutucam o stream e saem na hora.
+        Eventos gravados pelo hook exec (SessionStart; Notification/StopFailure só com CO_HOOK_ESTADO_EXEC=1)
+        entram pela conferência do banco a cada SSE_TICK_S; os do hook http cutucam o stream e saem na hora.
 
         O front usa /ws/eventos (mesmo conteúdo): um SSE por janela conta no limite de 6 conexões HTTP/1.1
         por host do WebView2/Chromium, que todas as janelas do app dividem; WebSocket não conta. Este

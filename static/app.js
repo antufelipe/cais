@@ -3704,6 +3704,7 @@ function atualizarTituloJanela() {
   const titulo = (n1 ? `(${n1}) ` : n.pronto ? "• " : "") + base;
   if (document.title !== titulo) document.title = titulo;
   nativo.titulo(titulo); // janela nativa: o pywebview não espelha document.title (só envia quando muda)
+  nativo.selo(n1); // o mesmo n no botão da barra de tarefas (selo numérico; 0 tira)
 }
 
 /**
@@ -3784,9 +3785,19 @@ function marcarPaineisAVista() {
 
 function marcarVisto(t) {
   registrarVisto(t.info);
-  // visitar NÃO apaga AGUARDA/ERRO (ficam acesos enquanto durarem); só tira o toast de N1 desta aba
+  // visitar NÃO apaga AGUARDA/ERRO (ficam acesos enquanto durarem); só tira o toast de N1 desta aba e
+  // cancela o lembrete de 5 min deste episódio (o usuário viu)
+  const chave = estado.avisoN1.get(t.info.tid) ?? (ehN1(codigoPartida(t)) ? chaveAvisoN1(t) : null);
   estado.avisoN1.delete(t.info.tid);
+  if (chave) encerrarLembrete(t.info.tid, chave);
   atualizarAba(t);
+}
+
+/** O episódio de N1 `chave` foi visto, resolvido ou dispensado: o lembrete de 5 min dele não sai (Python e
+ * navegador). Uma chamada de ponte por episódio; o Python ignora chave de episódio antigo. */
+function encerrarLembrete(tid, chave) {
+  if (nativo.vistos.get(tid) !== chave) { nativo.vistos.set(tid, chave); nativo.chamar("visto", tid, chave); }
+  lembreteNavegador.cancelar(tid);
 }
 
 /** Repinta tudo que depende da classificação (visita, fim da carência, Dispensar): faixa, Partidas, resumo, título, aviso. */
@@ -3805,6 +3816,9 @@ function dispensarErro(t) {
   if (!t || codigoPartida(t) !== "erro") return;
   const tid = t.info.tid;
   const chave = chaveErro(t);
+  nativo.chamar("esquecer", tid); // saiu de N1 por aqui: sem lembrete nem flash pendente
+  nativo.vistos.delete(tid);
+  lembreteNavegador.esquecer(tid);
   estado.dispensados.set(tid, chave);
   api("POST", `/api/terminais/${encodeURIComponent(tid)}/dispensado`, { estado_desde: t.info.estado_desde || null })
     .then(() => sincronizarTerminais())
@@ -3843,7 +3857,12 @@ function atualizarAvisoN1() {
   for (const [tid, chave] of estado.avisoN1) {
     const t = estado.terminais.get(tid);
     // abaEmOutraJanela: o grupo pode ter sido destacado depois do aviso; quem avisa agora é a janela dele
-    if (!t || !ehN1(codigoPartida(t)) || chaveAvisoN1(t) !== chave || olhandoAba(tid) || abaEmOutraJanela(t)) estado.avisoN1.delete(tid);
+    if (!t || !ehN1(codigoPartida(t)) || chaveAvisoN1(t) !== chave || olhandoAba(tid) || abaEmOutraJanela(t)) {
+      estado.avisoN1.delete(tid);
+      // resolvido (inclusive AGUARDA → concluído direto), visto num painel da grade, aba fechada: sem lembrete.
+      // Grupo destacado depois do aviso: o lembrete fica com a janela que relatou (o Python decide pelo foco).
+      if (!t || !abaEmOutraJanela(t)) encerrarLembrete(tid, chave);
+    }
   }
   const ts = [...estado.avisoN1.keys()].map((tid) => estado.terminais.get(tid));
   if (!ts.length) {
@@ -3862,7 +3881,11 @@ function atualizarAvisoN1() {
     : { rotulo: tx("proxima"), icone: "arrow-right", atalho: "Ctrl Shift A", manter: true, fn: () => irParaProximaAguardando() };
   const novo = toast(msg, aguarda ? "precisa" : "erro", {
     acao, sub, fixo: true, semAnuncio: true, // sem "linha": a frase quebra em até 2 linhas, o verbo não some
-    aoDispensar: () => { estado.avisoN1.clear(); if (toastN1 === novo) toastN1 = null; },
+    aoDispensar: () => {
+      for (const [tid, chave] of estado.avisoN1) encerrarLembrete(tid, chave); // fechou o toast: "já sei"
+      estado.avisoN1.clear();
+      if (toastN1 === novo) toastN1 = null;
+    },
   });
   novo.dataset.sigN1 = sig;
   toastN1 = novo;
@@ -3911,7 +3934,11 @@ function notificarTransicao(t, kAntes, chaveAntes) {
   const i = t.info;
   const k = codigoPartida(t);
   // saiu de N1/PRONTO: o aviso nativo ainda na fila (junção/agrupamento) não sai mais
-  if ((ehN1(kAntes) || kAntes === "pronto") && !ehN1(k) && k !== "pronto") nativo.chamar("esquecer", i.tid);
+  if ((ehN1(kAntes) || kAntes === "pronto") && !ehN1(k) && k !== "pronto") {
+    nativo.chamar("esquecer", i.tid);
+    nativo.vistos.delete(i.tid);
+    lembreteNavegador.esquecer(i.tid);
+  }
   if (!i.vivo) return;
   // a janela que hospeda a aba avisa: na principal, aba destacada (sozinha ou membro de grupo destacado)
   // fica para a janela dela
@@ -5023,6 +5050,9 @@ async function fecharTerminal(tid, { confirmar: pedirConfirmacao = true } = {}) 
   estado.dispensados.delete(tid);
   if (estado.saiuNoTurno.delete(tid)) gravarMapaLocal(CHAVE_SAIU_NO_TURNO, estado.saiuNoTurno);
   estado.avisoN1.delete(tid);
+  nativo.chamar("esquecer", tid); // aba fechada: nada de aviso, lembrete ou flash por ela
+  nativo.vistos.delete(tid);
+  lembreteNavegador.esquecer(tid);
   atualizarAvisoN1();
   desligarWebgl(t);
   // o backend tira a aba fechada do grupo sozinho; aqui só o espelho local (grupo vazio é apagado)
@@ -5170,6 +5200,7 @@ async function sincronizarTerminaisAgora() {
 // janela voltou ao foco: a aba ativa e os painéis da grade à vista contam como vistos
 window.addEventListener("focus", () => {
   nativo.chamar("focou"); // o app voltou ao foco: nenhuma janela do Cais segue piscando na barra de tarefas
+  nativo.seloForcar = true; // reaplica o selo (Explorer reiniciado ou falha depois do "ok"); o repintar envia
   const t = estado.terminais.get(estado.abaAtiva);
   if (t) marcarVisto(t);
   marcarPaineisAVista();
@@ -10569,6 +10600,9 @@ $("#conexao-tentar").addEventListener("click", () => { conexao.tentativa = 0; co
 // =========================================================================
 const nativo = {
   tituloEnviado: "",
+  seloEnviado: "", // `${n}|${descrição}` aceito pelo Python
+  seloForcar: false,
+  vistos: new Map(), // tid -> chave do N1 já relatado como visto (um POST de ponte por episódio)
   api() { return window.pywebview?.api || null; },
   /** Chamada à ponte sem nunca lançar (método ausente, janela fechando, ponte ainda não pronta). */
   chamar(metodo, ...args) {
@@ -10584,8 +10618,26 @@ const nativo = {
     if (!texto || texto === this.tituloEnviado) return;
     if (this.chamar("titulo", texto)) this.tituloEnviado = texto;
   },
+  /** Selo numérico no botão da barra de tarefas (co/selo.py). Modo navegador: sem ponte, não faz nada.
+   * Dedup por número + descrição (a frase acessível acompanha o idioma). Só fica "enviado" se o Python
+   * aceitou ("ok"/"repetido"); "" (sem hwnd, botão ainda não criado, TaskbarList indisponível) pede de novo
+   * na próxima pintura. `seloForcar` (foco da janela): reaplica mesmo repetido, porque o overlay se perde
+   * quando o Explorer reinicia ou quando a aplicação na thread do selo falhou depois do "ok". */
+  selo(n) {
+    const desc = n ? txp("seloPrecisam", n) : "";
+    const chave = `${n}|${desc}`;
+    if (chave === this.seloEnviado && !this.seloForcar) return;
+    const r = this.chamar("selo", n, desc, this.seloForcar);
+    if (!r) return;
+    this.seloForcar = false;
+    this.seloEnviado = chave; // otimista enquanto a resposta não chega
+    r.then((ok) => { if (!ok && this.seloEnviado === chave) this.seloEnviado = ""; });
+  },
 };
-window.addEventListener("pywebviewready", () => { nativo.tituloEnviado = ""; nativo.titulo(document.title); });
+window.addEventListener("pywebviewready", () => {
+  nativo.tituloEnviado = ""; nativo.seloEnviado = "";
+  nativo.titulo(document.title); atualizarTituloJanela();
+});
 
 /** Alguma janela do Cais em primeiro plano? Nativo: pergunta ao Python (vale para as destacadas também). */
 async function appEmFoco() {
@@ -10611,6 +10663,7 @@ function dadosAviso(t, tipo) {
     titulo: tipo === "n1" ? fraseN1(t) : tx("terminouAnuncio", { rot }),
     corpo: [t.info.hub_nome, tipo === "n1" ? det : ""].filter(Boolean).join(" · "),
     varios: modeloPlural(tipo === "n1" ? "conversasAguardamVoce" : "conversasTerminaram"),
+    ...(tipo === "n1" ? { lembrete: tx("aindaPrecisaVoce", { rot }), varios_lembrete: modeloPlural("conversasAindaPrecisam") } : {}),
   };
 }
 
@@ -10618,9 +10671,61 @@ function dadosAviso(t, tipo) {
 function avisarFora(t, tipo) {
   som.aoTransitar(tipo === "n1" ? "precisa" : "terminou");
   const dados = dadosAviso(t, tipo);
-  if (nativo.chamar("avisar", dados)) return; // janela nativa: o Python decide (foco, junção, teto)
+  // janela nativa: o Python decide (foco, junção, teto e o lembrete único de 5 min)
+  if (nativo.chamar("avisar", dados)) { nativo.vistos.delete(t.info.tid); return; }
   notificacaoNavegador.avisar(dados);
+  if (tipo === "n1") lembreteNavegador.armar(t, dados);
 }
+
+/** N1 que segue no mesmo episódio e ninguém visitou (o toast fixo dele ainda está de pé). */
+function n1SemVisita(tid, chave) {
+  const t = estado.terminais.get(tid);
+  return !!t && ehN1(codigoPartida(t)) && chaveAvisoN1(t) === chave && estado.avisoN1.get(tid) === chave;
+}
+
+/** O lembrete de N1 saiu (Python, co/avisos.py): a janela que hospeda a aba toca o som, pela preferência. */
+window.caisLembrete = (tid) => {
+  const t = estado.terminais.get(tid);
+  if (t && ehN1(codigoPartida(t))) som.aoTransitar("precisa");
+};
+
+/** O Python pergunta, na hora do lembrete, se o episódio `chave` segue de pé nesta janela (a que relatou): mesma
+ * aba, mesmo N1 e nenhuma visita/resolução registrada. False cancela toast, flash e som (cancelamento perdido no
+ * caminho da ponte). Não exige o toast fixo: o grupo pode ter sido destacado depois do aviso. */
+window.caisN1Pendente = (tid, chave) => {
+  const t = estado.terminais.get(tid);
+  return !!t && ehN1(codigoPartida(t)) && chaveAvisoN1(t) === chave && nativo.vistos.get(tid) !== chave;
+};
+
+// ---- modo navegador: o mesmo lembrete único de 5 min (no nativo é o Python, sem estrangulamento de timer) ---
+const LEMBRETE_N1_MS = 5 * 60 * 1000;
+const lembreteNavegador = {
+  timers: new Map(), // tid -> {chave, timer}
+  lembrados: new Map(), // tid -> chave do episódio já lembrado ou visto
+  armar(t, dados) {
+    const tid = t.info.tid;
+    const chave = dados.chave;
+    if (this.lembrados.get(tid) === chave || this.timers.get(tid)?.chave === chave) return;
+    this.cancelar(tid, false);
+    const timer = setTimeout(() => {
+      this.timers.delete(tid);
+      this.lembrados.set(tid, chave);
+      if (!n1SemVisita(tid, chave) || document.hasFocus()) return;
+      som.aoTransitar("precisa");
+      if (notificacaoNavegador.permitida()) {
+        notificacaoNavegador.alvo = tid;
+        notificacaoNavegador.mostrar(dados.lembrete || dados.titulo, dados.corpo, "cais-lembrete");
+      }
+    }, LEMBRETE_N1_MS);
+    this.timers.set(tid, { chave, timer });
+  },
+  /** Visto (marca o episódio) ou saiu de N1 (`marcar` false: o próximo episódio lembra de novo). */
+  cancelar(tid, marcar = true) {
+    const r = this.timers.get(tid);
+    if (r) { clearTimeout(r.timer); this.timers.delete(tid); if (marcar) this.lembrados.set(tid, r.chave); }
+  },
+  esquecer(tid) { this.cancelar(tid, false); this.lembrados.delete(tid); },
+};
 
 // ---- modo navegador: Notification API (só com permissão dada num gesto, nas preferências) ------------
 const notificacaoNavegador = {

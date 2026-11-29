@@ -111,6 +111,15 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
     "=1": "1 conversa terminou",
     "other": "{n} conversas terminaram"
   },
+  "aindaPrecisaVoce": "Ainda precisa de você: “{rot}”",
+  "conversasAindaPrecisam": {
+    "=1": "1 conversa ainda precisa de você",
+    "other": "{n} conversas ainda precisam de você"
+  },
+  "seloPrecisam": {
+    "=1": "1 conversa precisa de você",
+    "other": "{n} conversas precisam de você"
+  },
   "haTempo": "há {tempo}",
   "proxima": "Próxima",
   "saiuInesperadoAviso": "“{rot}”: {nomeAgente} saiu inesperadamente",

@@ -14,7 +14,11 @@
 Redes de segurança (sem hook que as dispare):
     aguardando_subagentes sem evento nenhum há > SUBAG_TETO_S e nenhum
       <sessão>/subagents/*.jsonl mexido nesse tempo  → concluido, detalhe "subagentes_sem_atividade"
-      (tarefa de fundo morta sem task-notification: o último Stop diria "running" para sempre)
+      (tarefa de fundo morta sem task-notification: o último Stop diria "running" para sempre).
+      Se algum dos subagentes running do último Stop segue aberto por hook (SubagentStart/PostToolUse
+      com agent_id e sem SubagentStop: ver Store.subagentes_confirmados), ele está calado mas vivo
+      (ex.: uma ferramenta longa, que só grava no transcript quando volta): o teto passa a
+      SUBAG_TETO_CONFIRMADO_S. Fica um teto mesmo assim, para o SubagentStop perdido (app fechado).
     trabalhando (do hook, não otimista), transcript parado há > ESC_PARADO_S e a
       cauda do JSONL terminando em "[Request interrupted by user"  → concluido, detalhe "interrompido"
       (Esc no meio do turno não gera Stop)
@@ -65,6 +69,7 @@ FIM_SEM_SAIDA = {"clear", "resume"}
 MOTIVO_PROCESSO = "processo_encerrado"  # claude.exe sumiu sem SessionEnd (crash, kill, não abriu)
 MOTIVO_TERMINAL = "terminal_encerrado"  # o PowerShell da aba morreu
 SUBAG_TETO_S = 15 * 60.0  # aguardando_subagentes sem sinal de vida por mais que isso = tarefa de fundo morta
+SUBAG_TETO_CONFIRMADO_S = 2 * 3600.0  # idem, com o subagente aberto por hook (sem SubagentStop): calado, não morto
 ESC_PARADO_S = 20.0  # trabalhando com o transcript parado há mais que isso: confere se foi Esc
 CAUDA_BYTES = 8192
 MARCA_INTERRUPCAO = "[Request interrupted by user"
@@ -264,6 +269,7 @@ def calcular(
     agora: float | None = None,
     subagentes_mtime: Callable[[], float | None] | None = None,
     interrompido: Callable[[], float | bool] | None = None,
+    subagentes_confirmados: Callable[[list[str]], bool] | None = None,
 ) -> dict[str, Any]:
     """Estado final da aba de Claude, com `precisa_de_voce`, `claude_ativo` e `saida`.
 
@@ -275,6 +281,9 @@ def calcular(
     (ocioso / claude_saiu / encerrado); eventos de turno e o otimista não contam.
     Redes de segurança (só leem arquivo quando o estado pede, por isso callables):
     `subagentes_mtime()` = maior mtime dos transcripts de subagentes (SUBAG preso);
+    `subagentes_confirmados(ids)` = algum dos ids running do último Stop segue aberto por hook (sem
+    SubagentStop): estende o teto para SUBAG_TETO_CONFIRMADO_S (só consultado com ids; Stop sem id de
+    subagente fica no teto curto); None = só o teto curto (modo exec);
     `interrompido()` = a cauda do transcript termina no Esc (trabalhando preso): False, True ou o instante
     (epoch) da linha da marca, que vira o estado_desde (sem ele, o mtime do transcript). `agora`: testes.
     """
@@ -313,11 +322,19 @@ def calcular(
                 sub = subagentes_mtime()
                 if sub is not None and sub > ultimo:
                     ultimo = sub
-            if momento - ultimo > SUBAG_TETO_S:
+            teto = SUBAG_TETO_S
+            if momento - ultimo > teto and subagentes_confirmados is not None:
+                itens = (res.get("segundo_plano") or {}).get("itens") or []
+                ids = [str(x["id"]) for x in itens if x.get("type") == "subagent" and x.get("id")]
+                # sem id no Stop não há o que confirmar: "qualquer linha aberta" contaria uma antiga com o
+                # SubagentStop perdido, e o teto encolheria quando a rede a fechasse (estado_desde mudaria)
+                if ids and subagentes_confirmados(ids):
+                    teto = SUBAG_TETO_CONFIRMADO_S
+            if momento - ultimo > teto:
                 # estado_desde estável (não "agora"): senão o front veria um "terminou" novo a cada consulta
                 itens = (res.get("segundo_plano") or {}).get("itens") or []
                 shells = [x for x in itens if x.get("type") != "subagent"]
-                res = {"estado": "concluido", "estado_desde": iso(ultimo + SUBAG_TETO_S),
+                res = {"estado": "concluido", "estado_desde": iso(ultimo + teto),
                        "detalhe": DET_SUBAG_SEM_ATIVIDADE, "evento": "subagentes_sem_atividade",
                        "segundo_plano": {"subagentes": 0, "shells": len(shells), "itens": shells} if shells else None}
         if (

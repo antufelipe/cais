@@ -120,9 +120,8 @@ def main() -> int:
         from co import icone
 
         ref: dict = {"w": None}
-        w = webview.create_window(
-            titulo, url, width=1200, height=800, min_size=(640, 400), js_api=ApiJanela(avisos, lambda: ref["w"])
-        )
+        ponte = ApiJanela(avisos, lambda: ref["w"])
+        w = webview.create_window(titulo, url, width=1200, height=800, min_size=(640, 400), js_api=ponte)
         ref["w"] = w
         if w is None:
             return None
@@ -134,6 +133,9 @@ def main() -> int:
             pass
 
         def fechou():
+            # sem evaluate_js no form destruído e o hwnd fora do dedup do selo (o Windows reaproveita hwnd)
+            ponte._janela_fechou()
+            ref["w"] = None
             if w in destacadas:
                 destacadas.remove(w)
             ao_fechar()
@@ -167,9 +169,9 @@ def main() -> int:
 
             # Antes da primeira janela: o botão da barra de tarefas vira "Cais", não "Python".
             icone.definir_app_id()
+            ponte_principal = ApiJanela(avisos, lambda: janela["w"])
             janela["w"] = webview.create_window(
-                config.NOME_PRODUTO, url, width=1400, height=900, min_size=(900, 600),
-                js_api=ApiJanela(avisos, lambda: janela["w"]),
+                config.NOME_PRODUTO, url, width=1400, height=900, min_size=(900, 600), js_api=ponte_principal,
             )
             # Toda janela criada pelo app passa por registrar_icone (WM_SETICON ao ser mostrada).
             icone.registrar_icone(janela["w"])
@@ -184,6 +186,7 @@ def main() -> int:
                         pass
 
             janela["w"].events.closed += fechar_destacadas
+            janela["w"].events.closed += ponte_principal._janela_fechou
             # pywebview 6.x no winforms usa este ícone em todo form que cria.
             opcoes_start = {}
             try:

@@ -40,12 +40,24 @@ EVENTOS_HOOK = ("SessionStart", "UserPromptSubmit", "Stop", "SessionEnd", "Notif
 # idle_prompt ficou de fora (onda 3): chega depois de todo fim de turno e não muda o estado.
 MATCHERS = {"Notification": "permission_prompt|agent_needs_input|elicitation_dialog"}
 MODOS = ("novo", "resume", "fork", "shell")
-# No modo http, estes eventos continuam como command (exec): no Claude Code 2.1.332 real o
-# hook http de SessionStart não é chamado (smoke do L3: UserPromptSubmit, Stop e SessionEnd
-# chegam por http; SessionStart nunca). Sem ele, fork e /clear não ligam o ID novo à aba.
-# Notification e StopFailure também ficam em exec até serem validados por http no Claude real:
-# são eles que acendem "Aguardando você" e "erro", e estão fora do caminho de cada prompt.
-EVENTOS_SO_COMMAND = ("SessionStart", "Notification", "StopFailure")
+# No modo http, SessionStart continua como command (exec): o Claude Code descarta hook http
+# em SessionStart e Setup ("HTTP hooks are not supported for SessionStart", no binário 2.1.332;
+# smoke do L3 confirmou). Sem ele, fork e /clear não ligam o ID novo à aba.
+EVENTOS_SO_COMMAND = ("SessionStart",)
+# Notification e StopFailure vão por http desde o lote Estados: o 2.1.332 os roda pelo mesmo
+# executor dos outros eventos (o filtro de http só pega SessionStart/Setup) e o StopFailure por
+# http foi visto chegar num smoke local (API stub devolvendo 400, sem LLM). Chegam ao servidor na
+# hora (cutucam o push) em vez de esperar a conferência do banco. Válvula: CO_HOOK_ESTADO_EXEC=1
+# devolve os dois ao exec (o caminho antigo, que segue funcionando pela conferência do banco).
+ENV_HOOK_ESTADO_EXEC = "CO_HOOK_ESTADO_EXEC"
+EVENTOS_ESTADO = ("Notification", "StopFailure")
+
+
+def eventos_so_command() -> tuple[str, ...]:
+    """Eventos que ficam em exec mesmo no modo http (SessionStart; + Notification/StopFailure pela válvula)."""
+    if os.environ.get(ENV_HOOK_ESTADO_EXEC, "").strip() in ("1", "true", "sim"):
+        return EVENTOS_SO_COMMAND + EVENTOS_ESTADO
+    return EVENTOS_SO_COMMAND
 HOOK_ENTRY = config.RAIZ / "hook_entry.py"
 
 # Marcador de fim do claude: quando o `claude` retorna ao PowerShell da aba, a
@@ -149,8 +161,9 @@ def hook_settings(
     modo = resolver_modo_hook(modo, porta)
     entrada = entrada_hook(modo, python, data_dir, porta)
     hooks = {}
+    so_command = eventos_so_command()
     for evento in EVENTOS_HOOK:
-        if modo == "http" and evento in EVENTOS_SO_COMMAND:
+        if modo == "http" and evento in so_command:
             grupo: dict = {"hooks": [entrada_hook("exec", python, data_dir)]}
         else:
             grupo = {"hooks": [dict(entrada)]}

@@ -74,6 +74,10 @@ if ($Atalho) {
     $s.IconLocation = (Join-Path $app "assets\cais.ico")
     $s.Description = "Cais - onde seus agentes de IA atracam"
     $s.Save()
+    # Mesmo AppUserModelID da janela (co/icone.py APP_ID = Cais.App): fixado na barra de tarefas, o
+    # atalho e a janela aberta viram um botao so.
+    & $py (Join-Path $app "co\icone.py") --atalho $lnk
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Nao foi possivel gravar o AppUserModelID no atalho." }
     Write-Host "Atalho criado: $lnk"
 }
 

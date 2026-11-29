@@ -5,7 +5,8 @@ SessionStart, UserPromptSubmit, Stop, SessionEnd, Notification e StopFailure.
 Chega por três caminhos (CO_HOOK_MODO, co/launcher.py): `exec` (este módulo
 via hook_entry.py, JSON no stdin), `powershell` (idem, pelo shell) e `http`
 (POST /api/hook no servidor, que chama `processar` com um `Contexto` montado
-dos headers e põe `pos_processar` numa fila). Faz:
+dos headers e põe `pos_processar` numa fila). No modo http só o SessionStart
+fica em exec (o Claude Code não chama hook http nele). Faz:
 
 - SessionStart     registra/reabre a sessão (fork vira sessão filha)
 - UserPromptSubmit guarda o prompt; o primeiro vira título provisório; pede o título

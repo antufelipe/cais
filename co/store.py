@@ -776,6 +776,24 @@ class Store:
             self.conn.commit()
         return n
 
+    def subagentes_confirmados(self, tid: str, ids: list[str] | set[str] | None = None) -> int:
+        """Quantos subagentes da aba seguem abertos com o agent_id dado por hook (SubagentStart ou PostToolUse
+        async_launched) e sem SubagentStop. `ids`: só os que o último Stop listou como running (vazio = qualquer
+        um aberto com id). É o sinal "silencioso mas vivo" da rede de segurança do SUBAG (co/estado.py).
+
+        Com `ids`, também conta o que a própria rede fechou (motivo "sem_atividade"): o teto usado no cálculo
+        não pode encolher depois que os chips fecham, senão o estado_desde do "concluído" mudaria (visto perdido)."""
+        lista = sorted(x for x in (ids or ()) if x)
+        if not lista:
+            return int(self.conn.execute(
+                "SELECT COUNT(*) FROM subagentes WHERE tid = ? AND fim IS NULL AND agent_id IS NOT NULL", (tid,)
+            ).fetchone()[0])
+        return int(self.conn.execute(
+            "SELECT COUNT(*) FROM subagentes WHERE tid = ? AND agent_id IN (SELECT value FROM json_each(?)) "
+            "AND (fim IS NULL OR motivo_fim = 'sem_atividade')",
+            (tid, json.dumps(lista)),
+        ).fetchone()[0])
+
     def encerrar_subagentes_da_aba(self, tid: str, motivo: str = "sessao") -> int:
         cur = self.conn.execute(
             "UPDATE subagentes SET fim = ?, motivo_fim = ? WHERE tid = ? AND fim IS NULL", (agora(), motivo, tid)

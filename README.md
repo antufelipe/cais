@@ -129,6 +129,7 @@ O estado vivo, o título, a Linha do tempo, a cópia de segurança e a busca vê
 | `powershell` | o comportamento da v1: `shell: "powershell"` + `& python hook_entry.py`. | ~420 ms **[medido]** |
 
 - **No modo `http`, o `SessionStart` continua por `exec`**: o Claude Code (2.1.332, conferido no smoke real) não chama hook http nesse evento. Sem ele, Duplicar e `/clear` não ligariam o ID novo da conversa à aba.
+- **`Notification` e `StopFailure` vão por http** (desde o lote Estados): o 2.1.332 só descarta hook http em `SessionStart` e `Setup`, e o `StopFailure` por http foi visto chegar num smoke local (API falsa devolvendo 400, sem modelo). Assim "aguardando você" e "erro" chegam na hora pelo push, sem esperar a conferência do banco. `CO_HOOK_ESTADO_EXEC=1` devolve os dois ao `exec`.
 - **Ordem preservada**: nenhum hook é `async`. No modo http o evento é registrado no banco **dentro da requisição** e só então a resposta sai; o Claude Code espera a resposta, então a ordem no banco é a de chegada, e é ela que define o estado.
 - **Trabalho pesado fora do caminho crítico**: no `Stop` e no `SessionEnd`, cópia de segurança, marco da Linha do tempo, título e busca vão para uma **fila FIFO com uma única thread**, na ordem dos eventos. Ao fechar, o app espera até 10 s a fila esvaziar.
 - `http` sem porta conhecida (testes) cai para `exec`; valor inválido vira `http`.
@@ -193,6 +194,7 @@ O que a V2 mudou, com a origem de cada número (**[medido]** nesta máquina ou *
 |---|---|
 | `CO_DATA_DIR` | pasta de dados (padrão `%LOCALAPPDATA%\CentroOperacoes`) |
 | `CO_HOOK_MODO` | `http` (padrão), `exec` ou `powershell`: como os hooks do Claude Code chegam ao app |
+| `CO_HOOK_ESTADO_EXEC` | `1` põe `Notification` e `StopFailure` de volta no `exec` mesmo no modo `http` (válvula) |
 | `CO_CLAUDE_BIN` | executável do Claude Code (padrão `claude`); é um caminho, não uma linha com argumentos |
 | `CO_USE_PWSH` | usa `pwsh.exe` (PowerShell 7) nas abas, se existir |
 | `CLAUDE_CONFIG_DIR` | a do próprio Claude Code: se definida, as conversas ficam em `<CLAUDE_CONFIG_DIR>\projects` e o app lê e grava (Duplicar num turno) ali; os terminais herdam a variável. Padrão: `~/.claude/projects` |

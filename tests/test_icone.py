@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import struct
+import subprocess
+import sys
+import tempfile
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -99,6 +103,44 @@ class TestAplicarIcone(unittest.TestCase):
         icone.registrar_icone(j)
         self.assertEqual(len(j.events.shown.funcs), 1)
         j.events.shown.funcs[0]()  # sem handle: não aplica, não levanta
+
+
+@unittest.skipUnless(sys.platform == "win32", "AppUserModelID é do Windows")
+class TestAppUserModelId(unittest.TestCase):
+    """O mesmo ID no processo da janela e no atalho do Iniciar-Cais.ps1 -Atalho (toast e agrupamento)."""
+
+    def test_processo_recebe_o_id_antes_da_janela(self):
+        # num processo à parte: o ID explícito vale para o processo inteiro
+        codigo = "from co import icone; print(icone.definir_app_id(), icone.app_id_do_processo())"
+        r = subprocess.run([sys.executable, "-c", codigo], cwd=RAIZ, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.stdout.strip(), f"True {icone.APP_ID}", r.stderr)
+
+    def test_app_py_define_o_id_antes_de_criar_a_janela(self):
+        fonte = (RAIZ / "app.py").read_text(encoding="utf-8")
+        self.assertLess(fonte.index("icone.definir_app_id()"), fonte.index("janela[\"w\"] = webview.create_window("))
+
+    def test_atalho_ganha_o_mesmo_id(self):
+        with tempfile.TemporaryDirectory() as d:
+            lnk = Path(d) / "Cais teste.lnk"
+            ps = (
+                "$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK_TESTE); "
+                "$s.TargetPath = \"$env:SystemRoot\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\"; $s.Save()"
+            )
+            subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps],
+                           env={**os.environ, "LNK_TESTE": str(lnk)}, capture_output=True, timeout=60, check=True)
+            self.assertTrue(lnk.is_file())
+            self.assertIsNone(icone.ler_aumid_atalho(lnk), "atalho do WScript.Shell nasce sem ID")
+            self.assertTrue(icone.gravar_aumid_atalho(lnk))
+            self.assertEqual(icone.ler_aumid_atalho(lnk), icone.APP_ID)
+            # pelo script, como o Iniciar-Cais.ps1 chama
+            r = subprocess.run([sys.executable, str(RAIZ / "co" / "icone.py"), "--atalho", str(lnk)], timeout=60)
+            self.assertEqual(r.returncode, 0)
+        self.assertFalse(icone.gravar_aumid_atalho(Path(d) / "nao-existe.lnk"))
+
+    def test_iniciar_cais_grava_o_id_no_atalho(self):
+        ps1 = (RAIZ / "Iniciar-Cais.ps1").read_text(encoding="utf-8")
+        self.assertIn('co\\icone.py") --atalho $lnk', ps1)
+        self.assertLess(ps1.index("$s.Save()"), ps1.index("--atalho $lnk"))
 
 
 if __name__ == "__main__":

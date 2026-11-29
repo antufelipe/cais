@@ -106,6 +106,15 @@ CO_I18N.registrar("en", "English", {
     "one": "1 conversation is waiting on you",
     "other": "{n} conversations are waiting on you"
   },
+  "aindaPrecisaVoce": "Still needs you: “{rot}”",
+  "conversasAindaPrecisam": {
+    "one": "1 conversation still needs you",
+    "other": "{n} conversations still need you"
+  },
+  "seloPrecisam": {
+    "one": "1 conversation needs you",
+    "other": "{n} conversations need you"
+  },
   "conversasTerminaram": {
     "one": "1 conversation finished",
     "other": "{n} conversations finished"

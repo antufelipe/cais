@@ -82,6 +82,45 @@ class SubagTetoTests(TesteIsolado):
         self.assertEqual((r["segundo_plano"]["subagentes"], r["segundo_plano"]["shells"]), (0, 1))
         self.assertEqual([x["type"] for x in r["segundo_plano"]["itens"]], ["shell"])
 
+    def test_confirmado_por_hook_estende_o_teto(self):
+        vistos = []
+
+        def conf(ids):
+            vistos.append(ids)
+            return True
+
+        evs = [ev("Stop", T0, background_tasks=[bg_sub("ag1"), bg_shell()])]
+        r = estado.calcular(evs, vivo=True, criado_em=T0 - 600, agora=T0 + estado.SUBAG_TETO_S + 600,
+                            subagentes_confirmados=conf)
+        self.assertEqual(r["estado"], "aguardando_subagentes")
+        self.assertEqual(vistos, [["ag1"]], "só os ids de subagente do último Stop")
+        r = estado.calcular(evs, vivo=True, criado_em=T0 - 600, agora=T0 + estado.SUBAG_TETO_CONFIRMADO_S + 1,
+                            subagentes_confirmados=conf)
+        self.assertEqual((r["estado"], r["detalhe_codigo"]), ("concluido", "subagentes_sem_atividade"))
+        self.assertEqual(r["estado_desde"], estado.iso(T0 + estado.SUBAG_TETO_CONFIRMADO_S))
+
+    def test_nao_confirmado_mantem_o_teto_curto(self):
+        evs = [ev("Stop", T0, background_tasks=[bg_sub()])]
+        r = estado.calcular(evs, vivo=True, criado_em=T0 - 600, agora=T0 + estado.SUBAG_TETO_S + 1,
+                            subagentes_confirmados=lambda ids: False)
+        self.assertEqual(r["detalhe_codigo"], "subagentes_sem_atividade")
+
+    def test_stop_sem_id_de_subagente_nao_consulta_a_confirmacao(self):
+        """Sem id no Stop, "qualquer linha aberta" contaria uma antiga (SubagentStop perdido) e o teto
+        encolheria quando a rede a fechasse: o estado_desde do concluído mudaria."""
+        chamado = []
+        r = estado.calcular([ev("Stop", T0, background_tasks=[bg_sub(None)])], vivo=True, criado_em=T0 - 600,
+                            agora=T0 + estado.SUBAG_TETO_S + 1,
+                            subagentes_confirmados=lambda ids: chamado.append(ids) or True)
+        self.assertEqual(chamado, [])
+        self.assertEqual(r["estado_desde"], estado.iso(T0 + estado.SUBAG_TETO_S))
+
+    def test_confirmacao_so_e_consultada_alem_do_teto_curto(self):
+        chamado = []
+        estado.calcular([ev("Stop", T0, background_tasks=[bg_sub()])], vivo=True, criado_em=T0,
+                        agora=T0 + 60, subagentes_confirmados=lambda ids: chamado.append(ids) or True)
+        self.assertEqual(chamado, [])
+
     def test_nao_le_arquivo_fora_do_subag(self):
         chamado = []
         estado.calcular([ev("Stop", T0)], vivo=True, criado_em=T0, agora=T0 + 99999,
@@ -325,15 +364,47 @@ class RedesApiTests(ApiBase):
         sub = p.parent / sid / "subagents" / "agent-ag1.jsonl"
         escrever_jsonl(sub, [a("trabalhando")])
         self.assertEqual(self.resumo(tid)["estado"], "aguardando_subagentes")
-        # sem sinal de vida nenhum além do teto
+        # calado além do teto curto, mas aberto por hook (agentId, sem SubagentStop): vivo, segura
         velho = time.time() - estado.SUBAG_TETO_S - 60
         os.utime(sub, (velho, velho))
+        r = self.resumo(tid)
+        self.assertEqual(r["estado"], "aguardando_subagentes", "subagente legítimo calado não vira concluído falso")
+        self.assertEqual(len(r["subagentes_ativos"]), 1)
+        # além do teto longo: morreu sem SubagentStop (app fechado no meio, por exemplo)
+        extra = estado.SUBAG_TETO_CONFIRMADO_S - estado.SUBAG_TETO_S
+        self.recuar_eventos(tid, extra)
+        velho = time.time() - estado.SUBAG_TETO_CONFIRMADO_S - 180
+        os.utime(sub, (velho, velho))
+        os.utime(p, (velho, velho))
         r = self.resumo(tid)
         self.assertEqual((r["estado"], r["detalhe_codigo"]), ("concluido", "subagentes_sem_atividade"))
         self.assertEqual(r["subagentes_ativos"], [])
         fim = self.store.subagentes_do_terminal(tid)[0]
         self.assertEqual(fim["motivo_fim"], "sem_atividade")
-        self.assertEqual(self.resumo(tid)["estado"], "concluido", "fechar os chips não reacende o SUBAG")
+        r2 = self.resumo(tid)
+        self.assertEqual(r2["estado"], "concluido", "fechar os chips não reacende o SUBAG")
+        self.assertEqual(r2["estado_desde"], r["estado_desde"], "fechar os chips não encolhe o teto (visto estável)")
+
+    def test_subag_sem_confirmacao_por_hook_usa_o_teto_curto(self):
+        """Stop com subagente running, mas nenhum SubagentStart/PostToolUse (modo exec, CLI antigo): teto curto."""
+        t = self.abrir()
+        tid, sid = t["tid"], t["session_id"]
+        self.hook(tid, "UserPromptSubmit", sid, prompt="x")
+        self.hook(tid, "Stop", sid, background_tasks=[bg_sub("ag9")])
+        self.recuar_eventos(tid, estado.SUBAG_TETO_S + 120)
+        self.transcript(sid, [u("x")], idade_s=estado.SUBAG_TETO_S + 120)
+        self.assertEqual(self.resumo(tid)["detalhe_codigo"], "subagentes_sem_atividade")
+
+    def test_subagentstop_tira_a_confirmacao(self):
+        t = self.abrir()
+        tid, sid = t["tid"], t["session_id"]
+        self.hook(tid, "SubagentStart", sid, agent_id="ag2", agent_type="general-purpose")
+        self.assertEqual(self.store.subagentes_confirmados(tid, ["ag2"]), 1)
+        self.assertEqual(self.store.subagentes_confirmados(tid, ["outro"]), 0)
+        self.assertEqual(self.store.subagentes_confirmados(tid), 1)
+        self.hook(tid, "SubagentStop", sid, agent_id="ag2", agent_type="general-purpose")
+        self.assertEqual(self.store.subagentes_confirmados(tid, ["ag2"]), 0)
+        self.assertEqual(self.store.subagentes_confirmados(tid), 0)
 
 
 class PromptInicialTests(ApiBase):
