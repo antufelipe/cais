@@ -2,6 +2,8 @@
 
 > Onde seus agentes de IA atracam.
 
+![Visão geral do Cais: uma conversa nasce, trabalha com um subagente e as outras abas aguardam ou terminam](docs/img/visao-geral.gif)
+
 Aplicativo desktop para Windows que organiza as sessões dos CLIs de IA usados no desenvolvimento. Você cadastra **Projetos** (nome + pasta) e, numa janela só:
 
 - abre **conversas** com o agente de sua escolha (Claude Code, Codex CLI, Cursor Agent, Gemini CLI ou um comando seu), cada uma numa **aba** com um terminal real (ConPTY) já na pasta do Projeto;
@@ -10,6 +12,22 @@ Aplicativo desktop para Windows que organiza as sessões dos CLIs de IA usados n
 - **busca** em tudo que foi conversado e guarda uma **cópia de segurança** de cada conversa, devolvida se o agente apagar o original.
 
 > **Guia de uso:** [`USO.md`](./USO.md). Este README é a referência técnica.
+
+## Funcionalidades
+
+Uma página por funcionalidade, com GIF, em [`docs/`](./docs/README.md):
+
+- [Visão geral](./docs/visao-geral.md) e [estados das abas](./docs/estados.md) (`ATIVO`, `AGUARDA`, `SUBAG`, `PRONTO`…)
+- [Abas, grupos e grade](./docs/abas-e-grupos.md) · [Paleta "Ir para…"](./docs/paleta.md) · [Janela destacada](./docs/janela-destacada.md)
+- [Bordo](./docs/bordo.md) (o painel da conversa) e [Conferir com o git](./docs/conferir-git.md) (só leitura, sob demanda)
+- [Túnel entre abas](./docs/tunel.md): agentes de abas diferentes trocando mensagens
+- [Retomar onde parei](./docs/restaurar-estado.md) · [Abertura](./docs/splash.md)
+- [Comando de voz](./docs/voz.md) (local, sem LLM) · [Preferências, tema e idioma](./docs/preferencias-e-tema.md)
+- [Notificações e sons](./docs/notificacoes.md) · [Protocolo `cais://`](./docs/protocolo.md)
+
+![Bordo acompanhando uma conversa](docs/img/bordo.gif)
+
+Os detalhes técnicos de cada uma estão em [Funcionalidades: detalhes técnicos](#funcionalidades-detalhes-técnicos), mais abaixo.
 
 ## Agentes suportados
 
@@ -53,7 +71,7 @@ Os perfis ficam em `co/clis/`: as capacidades (`caps`) de cada um decidem o que 
 | **cópia de segurança** | cópia automática do arquivo da conversa, feita a cada turno; restaurada se o agente apagar o original. |
 | **Linha do tempo** | os marcos da conversa, um por turno que mudou algo, com "ver até aqui" e "duplicar daqui". |
 
-## Funcionalidades
+## Funcionalidades: detalhes técnicos
 
 - **Tópicos**: conversas agrupadas por assunto dentro do Projeto, com cor, ordem, recolher, arrastar e soltar, seleção múltipla e desfazer (Ctrl+Z). Arquivar e renomear conversa.
 - **Estado vivo por aba** (agente completo): `trabalhando`, `concluido`, `aguardando_permissao`, `ocioso`, `erro`, `claude_saiu` ou `encerrado`, com o texto da notificação ou o início da última resposta. "Precisa de você" vale **só** para `aguardando_permissao` e `erro` (contador no título da janela e destaque do Projeto na lateral); conversa concluída, parada ou encerrada fica neutra. A aba mostra o título real da conversa.
@@ -367,3 +385,15 @@ Colunas e tabelas novas entram por migração idempotente (`ALTER TABLE … ADD 
 | `co/voz.py` | voz: instalação sob demanda (`pip --target`), download do modelo, captura (sounddevice) e transcrição (faster-whisper), tudo importado só com a voz ligada |
 | `co/voz_parser.py` | comando de voz: prefixo "Cais", verbos e busca aproximada (rapidfuzz, ou difflib sem ele) contra os nomes vivos; sem LLM |
 | `toolkit/` | plugin do Claude Code do app (skill `titulo-da-sessao`) |
+
+## Licença
+
+O Cais é distribuído sob a **[PolyForm Noncommercial License 1.0.0](./LICENSE)**. Em linguagem simples:
+
+- **Pode:** usar, estudar, alterar e compartilhar o Cais (inclusive versões alteradas) para **fins não comerciais**: uso pessoal, estudo, pesquisa, projetos de hobby e uso por organizações sem fins lucrativos, instituições de ensino e órgãos públicos.
+- **Não pode sem autorização:** usar comercialmente ou vender o Cais, ou uma versão alterada dele. Para isso, fale com o autor ([antufelipe](https://github.com/antufelipe)).
+- **Ao compartilhar:** quem receber uma cópia, inteira ou em parte, precisa receber também os termos da licença (ou o link para eles) e a linha `Required Notice: Copyright (c) 2026 antufelipe (https://github.com/antufelipe/cais)`.
+- **Não é open source no sentido da OSI:** a licença restringe o uso comercial, então o Cais é "código disponível", não software livre nem open source pela definição da Open Source Initiative.
+- O software vem **como está, sem garantia**.
+
+Este resumo só ajuda a entender; o que vale é o texto integral, em inglês, do arquivo [`LICENSE`](./LICENSE). Componentes de terceiros incluídos no repositório continuam sob as próprias licenças, por exemplo o xterm.js em `static/vendor/` ([`LICENSE-xterm.txt`](./static/vendor/LICENSE-xterm.txt), MIT).

@@ -177,8 +177,8 @@ Sem microfone, o app avisa ao segurar a tecla. A voz entende os nomes que estão
 |---|---|
 | Ctrl+T | nova conversa no Projeto atual, com o agente padrão do Projeto (ou o último usado) |
 | Ctrl+W | fechar a aba atual (fora do terminal) |
-| Ctrl+K | buscar Projeto na lateral |
-| Ctrl+Tab / Ctrl+Shift+Tab | próxima / aba anterior |
+| Ctrl+K | paleta **Ir para…**: Projeto, aba, conversa ou ação |
+| Ctrl+Tab / Ctrl+Shift+Tab | próximo / anterior grupo (ou aba solta) |
 | Ctrl+Shift+T / W / K | o mesmo que Ctrl+T/W/K, também de dentro do terminal |
 | Alt+Shift+← / → | mover a aba |
 | Ctrl+Shift+F | busca em todas as conversas |
