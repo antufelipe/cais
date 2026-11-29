@@ -433,6 +433,19 @@ class ValidacaoTests(ApiBase):
         r = self.cli.post(f"/api/hubs/{self.hid}/terminais", json={"cols": "muitas"})
         self.assertEqual((r.status_code, r.json()["campos"]), (422, ["cols"]))
 
+    def test_422_json_malformado_e_preferencia_salva(self):
+        t = self.abrir()
+        url = f"/api/terminais/{t['tid']}/estado"
+        r = self.cli.post(url, content=b"{nao json", headers={"content-type": "application/json"})
+        self.assertEqual(r.status_code, 422)
+        self.assertEqual(r.json(), {"detail": "Requisição inválida: o corpo não é um JSON válido.", "campos": ["body"]})
+        # sem X-CO-Lang: vale o idioma salvo do app
+        self.assertEqual(self.cli.put("/api/preferencias/idioma", json={"idioma": "en"}).status_code, 200)
+        r = self.cli.post(url, json={})
+        self.assertEqual(r.json()["detail"], "Invalid request: estado.")
+        r = self.cli.post(url, content=b"[", headers={"content-type": "application/json"})
+        self.assertEqual(r.json()["detail"], "Invalid request: the body isn't valid JSON.")
+
 
 # ---- 6. json MCP de túnel órfão ---------------------------------------------------------------------
 
@@ -475,6 +488,21 @@ class OrfaosTests(TesteIsolado):
         app = criar_app(token=TOKEN)
         try:
             self.assertFalse(p.exists())
+        finally:
+            app.state.store.close()
+
+    def test_json_real_de_aba_com_token_some_apos_crash(self):
+        """O arquivo como o launcher grava (token do app + porta de um app que morreu): a próxima partida apaga."""
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        porta_morta = srv.getsockname()[1]
+        srv.close()  # o app do crash não ouve mais nessa porta
+        ctx = launcher.contexto_tunel("abacrash", porta_morta, "token-da-execucao-morta")
+        caminho = Path(ctx["mcp_config"])
+        self.assertIn("token-da-execucao-morta", caminho.read_text(encoding="utf-8"))
+        app = criar_app(token=TOKEN)
+        try:
+            self.assertFalse(caminho.exists())
         finally:
             app.state.store.close()
 

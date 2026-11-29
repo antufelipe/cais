@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from . import config
+from .i18n import M
 
 TITULO_MAX = 80
 
@@ -758,7 +759,7 @@ def bifurcar_no_turno(origem: Path, destino: Path, turno: int, novo_id: str) -> 
     linhas = [d for _b, d in linhas_completas(origem)]
     inicios = [i for i, d in enumerate(linhas) if prompt_da_linha(d) is not None]
     if turno < 1 or turno > len(inicios):
-        raise ValueError(f"A conversa tem {len(inicios)} turno(s); o turno {turno} não existe.")
+        raise ValueError(M("conversa.turno_inexistente", total=len(inicios), turno=turno))
     corte = inicios[turno] if turno < len(inicios) else len(linhas)
     prefixo = [d for d in linhas[:corte] if isinstance(d, dict)]
     uuids = {d["uuid"] for d in prefixo if d.get("uuid")}

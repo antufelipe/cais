@@ -14,7 +14,12 @@ const MODO_JANELA = (() => {
   const g = Number(p.get("grupo"));
   return { id, grupo: Number.isInteger(g) && g > 0 ? g : null, aba: p.get("aba") || null };
 })();
-if (MODO_JANELA) document.documentElement.dataset.janela = "1";
+if (MODO_JANELA) {
+  document.documentElement.dataset.janela = "1";
+  // o mesmo nome do window.open da principal: uma principal recarregada (modo navegador) reencontra esta janela
+  // com window.open("", nome) em vez de abrir outra para o mesmo grupo
+  try { window.name = `cais-${MODO_JANELA.id}`; } catch {}
+}
 
 const TOKEN = (() => {
   const url = new URL(location.href);
@@ -23,8 +28,9 @@ const TOKEN = (() => {
     if (t) {
       sessionStorage.setItem("co-token", t);
       url.searchParams.delete("token");
-      // só o token sai da barra de endereço: ?janela=…&grupo=… continuam na URL. Atenção: um F5 na janela
-      // destacada dispara o pagehide (beacon "fechada"), o grupo volta para a principal e esta janela fecha.
+      // só o token sai da barra de endereço: ?janela=…&grupo=… continuam na URL. Um F5 na janela destacada
+      // dispara o pagehide (beacon "fechada"), mas o servidor espera uma carência e a página recarregada se
+      // apresenta (POST /api/janelas/<id>/presente): ela volta com o mesmo grupo (o token fica no sessionStorage).
       history.replaceState(null, "", url.pathname + url.search);
       return t;
     }
@@ -612,6 +618,13 @@ function aplicarIdioma() {
     abrirLeitor(sid, hubId, { ateTurno: ate }).catch(() => {});
   }
   if (conexao.fora) conexao.pintar();
+  // títulos montados pelo servidor (aba "Retomar: …", "↳ … (turno N)", "Continuação: …") vêm no idioma do
+  // X-CO-Lang: busca de novo, já no idioma novo (o que o usuário digitou volta igual). Só depois da primeira
+  // sincronização do boot: a troca de idioma da partida (preferência do servidor) vem antes dos agentes carregarem
+  if (!estado.primeiraSinc) {
+    sincronizarTerminais()?.catch?.(() => {});
+    if (estado.hubAtual) carregarSessoes().catch(() => {});
+  }
 }
 I18N.aoMudar(() => aplicarIdioma());
 
@@ -7967,6 +7980,16 @@ function abrirMenuNovaAba() {
 const refsJanelas = new Map(); // janela_id -> Window (modo navegador)
 let janelaEncerrando = false;
 
+/** A janela destacada viva com esse id (window.name = "cais-<id>"), sem navegar nela; null se bloqueado. */
+function adotarJanela(jid) {
+  try { return window.open("", `cais-${jid}`, "popup=yes,width=1200,height=800"); } catch { return null; }
+}
+
+/** Janela recém-criada por adotarJanela (o nome não existia): about:blank, ainda sem a página do Cais. */
+function janelaEmBranco(w) {
+  try { return !w.location.href || w.location.href === "about:blank"; } catch { return false; }
+}
+
 function fecharRefJanela(jid) {
   const w = jid && refsJanelas.get(jid);
   refsJanelas.delete(jid);
@@ -7988,9 +8011,17 @@ async function destacarAgora({ gid = null, tid = null } = {}) {
   // modo navegador: a janela abre já, no clique (depois do await o navegador trata como pop-up e bloqueia);
   // o endereço vem quando o servidor responder
   const jaConhecida = (gid != null ? g?.janela_id : t?.info.janela_id) || null;
-  const refAntes = jaConhecida && refsJanelas.get(jaConhecida);
+  let refAntes = jaConhecida && refsJanelas.get(jaConhecida);
   let previa = null;
-  if (estado.janelaNativa === false && !(refAntes && !refAntes.closed)) {
+  if (estado.janelaNativa === false && jaConhecida && !(refAntes && !refAntes.closed)) {
+    // principal recarregada: a janela destacada continua viva, só a referência se perdeu. Ainda no clique,
+    // window.open("", nome) devolve a janela com esse nome sem recarregá-la; se ela não existe mais, abre uma
+    // em branco, que serve de prévia (recebe o endereço quando o servidor responder)
+    refAntes = adotarJanela(jaConhecida);
+    if (refAntes && !refAntes.closed && !janelaEmBranco(refAntes)) refsJanelas.set(jaConhecida, refAntes);
+    else { previa = refAntes; refAntes = null; }
+  }
+  if (estado.janelaNativa === false && !previa && !(refAntes && !refAntes.closed)) {
     try { previa = window.open("about:blank", "", "popup=yes,width=1200,height=800"); } catch { previa = null; }
   }
   let r;
@@ -8009,7 +8040,8 @@ async function destacarAgora({ gid = null, tid = null } = {}) {
     else {
       w = window.open(r.url, `cais-${jid}`, "popup=yes,width=1200,height=800");
       if (!w) {
-        api("POST", `/api/janelas/${encodeURIComponent(jid)}/fechada`).catch(() => {});
+        // "trazer de volta" é imediato; o beacon "fechada" esperaria a carência do F5 com o grupo marcado destacado
+        api("DELETE", `/api/janelas/${encodeURIComponent(jid)}`).catch(() => {});
         return toast(tx("janelaBloqueada"), "erro");
       }
       refsJanelas.set(jid, w);
@@ -11586,6 +11618,11 @@ document.addEventListener("visibilitychange", () => {
     toast(tx("abraPeloTokenAusente", { NOME_PRODUTO }), "erro", { duracao: 60000 });
     return;
   }
+  // janela destacada recarregada (F5): se apresenta já, antes da carência do pagehide devolver o grupo à
+  // principal. 404 = a janela não existe mais; a primeira sincronização mostra "voltou" e fecha
+  const apresentou = MODO_JANELA
+    ? api("POST", `/api/janelas/${encodeURIComponent(MODO_JANELA.id)}/presente`).catch(() => null)
+    : null;
   // servidor fora na partida: o banner já está tentando; espera ele voltar em vez de desistir
   for (;;) {
     try {
@@ -11606,6 +11643,7 @@ document.addEventListener("visibilitychange", () => {
   carregarRegistrosTunel().catch(() => {});
   api("GET", "/api/janelas").then((r) => { estado.janelaNativa = !!r?.nativo; }).catch(() => {});
   renderPainel();
+  await apresentou;
   await sincronizarTerminais();
   ligarPush(); // push (WebSocket): mudanças de estado chegam na hora (o polling vira rede de segurança)
   // janela destacada: só a grade do grupo (ou a aba); nada de Início, reabrir ou Projeto selecionado

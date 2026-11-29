@@ -7,9 +7,14 @@ que quiser traduzir; o que faltar cai no pt-BR.
 
 Exceções de domínio carregam uma `Mensagem` (str com o texto pt-BR + chave e
 variáveis): `str(exc)` continua idêntico ao de antes e a rota traduz com
-`traduzir(valor, idioma)` no idioma da requisição. Texto que chega de módulo
-que não usa `Mensagem` (sessions, repo, anexos) é reconhecido pelo molde pt-BR
-(`de_texto`).
+`traduzir(valor, idioma)` no idioma da requisição. Todos os módulos do app
+levantam `Mensagem` (sessions, repo e anexos inclusive); texto pt-BR solto que
+ainda chegue (código antigo, terceiros) é reconhecido pelo molde (`de_texto`),
+só como rede de segurança.
+
+Títulos montados pelo app (aba, conversa duplicada, continuação) também são
+`Mensagem`: guardados com chave e variáveis (`para_json`/`de_json`), voltam no
+idioma de quem lê; o título digitado pelo usuário é texto puro e não muda.
 
 Não passa por aqui: payloads de hook, nomes de eventos, dados de transcript,
 identificadores e códigos (estados, motivos), que o front traduz.
@@ -19,8 +24,10 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import contextmanager
+from contextvars import ContextVar
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 PADRAO = "pt-BR"
 HEADER = "X-CO-Lang"
@@ -32,6 +39,7 @@ PT_BR: dict[str, str] = {
     # ---- API / geral
     "api.token_invalido": "token inválido",
     "api.requisicao_invalida": "Requisição inválida: {campos}.",
+    "api.json_invalido": "Requisição inválida: o corpo não é um JSON válido.",
     "idioma.nao_suportado": "Idioma não suportado: {codigo}.",
     "pasta.nao_encontrada": "Pasta não encontrada: {pasta}",
     "pasta.seletor_indisponivel": "Seletor de pasta indisponível no modo navegador.",
@@ -122,6 +130,10 @@ PT_BR: dict[str, str] = {
     "aba.duplicar": "Duplicar: {rotulo}",
     "aba.continuar": "Continuar: {nome}",
     "aba.continuacao": "Continuação: {nome}",
+    # título montado pelo app (re-renderizado no idioma atual; o digitado pelo usuário não muda)
+    "aba.titulo_composto": "{projeto} · {rotulo}",
+    "aba.titulo_conversa": "{modo}: {nome}",
+    "fork.titulo_sessao": "↳ {rotulo}",
     "aba.nao_encontrada": "Aba não encontrada.",
     "aba.eh_terminal": "Esta aba é um terminal, não uma conversa com um agente.",
     "aba.terminal_encerrado": "O terminal desta aba já foi encerrado.",
@@ -257,6 +269,7 @@ PT_BR: dict[str, str] = {
 EN: dict[str, str] = {
     "api.token_invalido": "invalid token",
     "api.requisicao_invalida": "Invalid request: {campos}.",
+    "api.json_invalido": "Invalid request: the body isn't valid JSON.",
     "idioma.nao_suportado": "Unsupported language: {codigo}.",
     "pasta.nao_encontrada": "Folder not found: {pasta}",
     "pasta.seletor_indisponivel": "The folder picker isn't available in browser mode.",
@@ -339,6 +352,9 @@ EN: dict[str, str] = {
     "aba.duplicar": "Duplicate: {rotulo}",
     "aba.continuar": "Continue: {nome}",
     "aba.continuacao": "Continued: {nome}",
+    "aba.titulo_composto": "{projeto} · {rotulo}",
+    "aba.titulo_conversa": "{modo}: {nome}",
+    "fork.titulo_sessao": "↳ {rotulo}",
     "aba.nao_encontrada": "Tab not found.",
     "aba.eh_terminal": "This tab is a terminal, not a conversation with an agent.",
     "aba.terminal_encerrado": "This tab's terminal has already exited.",
@@ -660,8 +676,80 @@ def traduzir(valor: Any, idioma: str | None) -> Any:
     return valor
 
 
+def no_idioma(valor: Any, idioma: str | None) -> Any:
+    """Mensagem → texto no idioma; qualquer outro valor volta como veio (sem reconhecer molde).
+
+    Para títulos: o que o usuário digitou nunca é "reconhecido" e traduzido por acaso."""
+    return valor.em(idioma) if isinstance(valor, Mensagem) else valor
+
+
+# ---- Mensagem guardada (títulos montados pelo app) ---------------------------------------------
+
+
+def _var_para_json(v: Any) -> Any:
+    if isinstance(v, Mensagem):
+        return {"$m": _dict_da_mensagem(v)}
+    if v is None or isinstance(v, (bool, int, float)):
+        return v
+    return str(v)
+
+
+def _dict_da_mensagem(m: Mensagem) -> dict[str, Any]:
+    return {"chave": m.chave, "vars": {k: _var_para_json(v) for k, v in m.vars.items()}}
+
+
+def para_json(m: Mensagem) -> str:
+    """Chave + variáveis (Mensagens aninhadas inclusive) num JSON curto, para guardar no banco."""
+    return json.dumps(_dict_da_mensagem(m), ensure_ascii=False, separators=(",", ":"))
+
+
+def _mensagem_do_dict(d: Any) -> Mensagem:
+    if not isinstance(d, dict) or not isinstance(d.get("chave"), str):
+        raise ValueError("mensagem guardada inválida")
+    vars_ = {}
+    for k, v in (d.get("vars") or {}).items():
+        vars_[str(k)] = _mensagem_do_dict(v["$m"]) if isinstance(v, dict) and "$m" in v else v
+    return Mensagem(d["chave"], **vars_)
+
+
+def de_json(texto: Any) -> Mensagem | None:
+    """A Mensagem de `para_json`; None se vazio ou ilegível (o chamador fica com o texto gravado)."""
+    if not texto:
+        return None
+    try:
+        return _mensagem_do_dict(json.loads(texto))
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return None
+
+
+# ---- idioma de quem está lendo (a requisição em curso) -----------------------------------------
+#   O servidor põe aqui o X-CO-Lang da requisição (middleware); quem monta DTO longe da rota (o Store,
+#   ao devolver título de conversa) lê sem precisar receber o request. Fora de requisição: None.
+
+_IDIOMA_LEITOR: ContextVar[str | None] = ContextVar("co_idioma_leitor", default=None)
+
+
+def definir_idioma_leitor(codigo: str | None) -> Any:
+    return _IDIOMA_LEITOR.set(normalizar(codigo, None))
+
+
+def idioma_leitor(store: Any = None) -> str:
+    """X-CO-Lang da requisição em curso > preferência salva > pt-BR."""
+    return _IDIOMA_LEITOR.get() or idioma_salvo(store) or PADRAO
+
+
+@contextmanager
+def como_leitor(codigo: str | None) -> Iterator[None]:
+    """Lê no idioma dado (ex.: o rótulo de aba que vai para o agente, no idioma do app)."""
+    marca = definir_idioma_leitor(codigo)
+    try:
+        yield
+    finally:
+        _IDIOMA_LEITOR.reset(marca)
+
+
 __all__ = [
     "HEADER", "IDIOMAS", "M", "Mensagem", "NOMES", "PADRAO", "PREF_IDIOMA", "TEXTOS",
-    "de_excecao", "de_texto", "disponiveis", "idioma_da_requisicao", "idioma_salvo",
-    "normalizar", "t", "traduzir",
+    "como_leitor", "de_excecao", "de_json", "de_texto", "definir_idioma_leitor", "disponiveis", "idioma_da_requisicao",
+    "idioma_leitor", "idioma_salvo", "no_idioma", "normalizar", "para_json", "t", "traduzir",
 ]

@@ -69,6 +69,9 @@ EVENTOS_PESADOS = ("Stop", "SessionEnd")
 # (os do hook exec — SessionStart, e Notification/StopFailure com CO_HOOK_ESTADO_EXEC=1 — não passam por /api/hook).
 SSE_HEARTBEAT_S = 20.0
 SSE_TICK_S = 1.0
+# Janela destacada: carência entre o pagehide (beacon "fechada") e devolver o grupo; o F5 se reapresenta antes.
+JANELA_GRACA_S = 4.0
+JANELA_PRESENCA_FOLGA_S = 1.5  # "fechada" até este tempo depois de um "presente" é o beacon atrasado do F5
 CUTUCAR = "_cutucar"  # item interno do barramento: "confira o banco já" (não vai para o front)
 
 
@@ -78,6 +81,26 @@ def valor_header(valor: str | None) -> str | None:
     if not texto or texto.startswith("$"):
         return None
     return texto
+
+
+def rascunho_da_tecla(term: Any, d: str) -> tuple[int, bool]:
+    """Rascunho da aba depois de uma mensagem de digitação, ciente do diálogo de permissão.
+
+    `term.permissao_aberta` (posto por _resumo_terminal) = o diálogo à vista; `term.permissao_respondida` = o
+    diálogo que já recebeu a tecla que escolhe a opção. Depois dela, até o próximo diálogo, tudo volta a contar
+    como rascunho (o diálogo fechou, inclusive por Esc/Ctrl+C; um "1" a seguir já é texto na caixa, mesmo que o estado ainda não
+    tenha virado). Seta e Tab só navegam: o diálogo continua aberto."""
+    atual = getattr(term, "rascunho", None) or (0, False)
+    aberta = getattr(term, "permissao_aberta", None)
+    em_permissao = bool(aberta) and aberta != getattr(term, "permissao_respondida", None)
+    fecha = tecla_de_resposta(d) == "fecha" or d in ("\x1b", "\x03")  # Esc/Ctrl+C cancelam o diálogo
+    if fecha:
+        # o _resumo_terminal pode gravar o diálogo só depois desta tecla (push fora, polling lento): ele compara
+        # este instante com o estado_desde para saber que o diálogo já foi respondido
+        term.ultima_tecla_fecha = time.time()
+    if em_permissao and fecha:
+        term.permissao_respondida = aberta
+    return rascunho_apos(atual, d, em_permissao)
 
 
 def contexto_dos_headers(headers: Any) -> "hook.Contexto":
@@ -92,8 +115,28 @@ _RESPOSTAS_TERMINAL = re.compile(r"\x1b\[(?:I|O|\d+;\d+R|0n|[?>]?[\d;]*c)")
 _CSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|O.|.)?", re.S)
 
 
-def rascunho_apos(estado_rascunho: tuple[int, bool], d: str) -> tuple[int, bool]:
+# Teclas curtas que respondem um diálogo de permissão do CLI (opção numerada, y/n, setas, Tab/Shift+Tab, Enter):
+# as que fecham o diálogo (escolhem a opção) e as que só navegam nele.
+_TECLA_FECHA_DIALOGO = re.compile(r"[1-9yYnN\r]")
+_TECLA_NAVEGA_DIALOGO = re.compile(r"\t|\x1b\[[ABCDZ]|\x1bO[ABCD]")
+
+
+def tecla_de_resposta(d: str) -> str | None:
+    """"fecha" (escolhe a opção), "navega" (move no diálogo) ou None (não é tecla de resposta)."""
+    d = _RESPOSTAS_TERMINAL.sub("", d)
+    if _TECLA_FECHA_DIALOGO.fullmatch(d):
+        return "fecha"
+    if _TECLA_NAVEGA_DIALOGO.fullmatch(d):
+        return "navega"
+    return None
+
+
+def rascunho_apos(estado_rascunho: tuple[int, bool], d: str, em_permissao: bool = False) -> tuple[int, bool]:
     """Acompanha a caixa de prompt pelo que o usuário digita (mensagens t="i" do websocket).
+
+    `em_permissao`: a aba mostra um diálogo de permissão do CLI. A tecla curta que responde a ele (1-9, y/n,
+    setas, Tab, Enter) vai para o diálogo, não para a caixa: o estado volta intacto (nem zera no Enter nem
+    vira desconhecido na seta; um rascunho de antes do diálogo continua sujo).
 
     Estado (n, barra): n = caracteres digitados desde o último envio (Enter/Ctrl+C), -1 = desconhecido
     (seta, histórico, Esc: a caixa pode ter texto) até o próximo envio; barra = o último caractere foi "\\"
@@ -101,6 +144,8 @@ def rascunho_apos(estado_rascunho: tuple[int, bool], d: str) -> tuple[int, bool]
     na dúvida conta como sujo, e a entrega automática do túnel deixa a mensagem na fila.
     """
     n, barra = estado_rascunho
+    if em_permissao and tecla_de_resposta(d):
+        return n, barra
     d = _RESPOSTAS_TERMINAL.sub("", d)
     if d == "\x1b":  # Esc sozinho (interromper o turno, fechar menu): não põe texto na caixa
         return n, False
@@ -412,6 +457,14 @@ def criar_app(
     app.state.escolher_pasta = escolher_pasta
     app.state.abrir_janela = abrir_janela
     app.state.janelas: dict[str, dict[str, Any]] = {}  # id → janela destacada aberta (estado em memória)
+    # "fechada" (beacon do pagehide) espera esta carência: o F5 da janela destacada também dispara o pagehide,
+    # e a página recarregada se apresenta (POST .../presente) antes de o grupo voltar para a principal
+    app.state.janela_graca_s = JANELA_GRACA_S
+    app.state.janelas_fechando: dict[str, threading.Timer] = {}  # id → fechamento adiado (carência)
+    # id → monotonic do último POST .../presente: o beacon "fechada" do F5 pode chegar DEPOIS do "presente" da
+    # página nova (conexões e threads diferentes); um "fechada" logo após uma presença é desse F5 e é ignorado
+    app.state.janelas_presenca: dict[str, float] = {}
+    app.state.janela_presenca_folga_s = JANELA_PRESENCA_FOLGA_S
     app.state.janelas_handles: dict[str, Any] = {}  # id → objeto devolvido por abrir_janela
     app.state.janelas_trava = threading.Lock()
     # Cada partida do app é uma execução: o que ficou aberto numa anterior é oferecido para reabrir.
@@ -478,7 +531,12 @@ def criar_app(
             if not enviado or not secrets.compare_digest(enviado, app.state.token):
                 idioma = i18n.normalizar(request.headers.get(i18n.HEADER))
                 return JSONResponse({"detail": i18n.t("api.token_invalido", idioma)}, status_code=401)
-        return await call_next(request)
+        # idioma de quem lê, para o que é montado longe da rota (títulos guardados como Mensagem: co/store.py)
+        marca = i18n.definir_idioma_leitor(request.headers.get(i18n.HEADER))
+        try:
+            return await call_next(request)
+        finally:
+            i18n._IDIOMA_LEITOR.reset(marca)
 
     def _idioma(request: Request) -> str:
         """Idioma da requisição: X-CO-Lang > preferência salva > Accept-Language > pt-BR."""
@@ -500,8 +558,15 @@ def criar_app(
     async def traduzir_validacao(request: Request, exc: RequestValidationError) -> JSONResponse:
         """422 do FastAPI: uma frase curta no idioma da requisição (os campos vão em `campos`)."""
         campos = []
-        for e in exc.errors()[:8]:
-            loc = [str(p) for p in (e.get("loc") or ()) if p not in ("body", "query", "path")]
+        erros = exc.errors()
+        if any(e.get("type") == "json_invalid" for e in erros):
+            # corpo que nem é JSON: o loc traz a posição do erro ("body", 1), não um campo
+            texto = i18n.t("api.json_invalido", _idioma(request))
+            return JSONResponse({"detail": texto, "campos": ["body"]}, status_code=422)
+        for e in erros[:8]:
+            loc = [str(p) for p in (e.get("loc") or ())]
+            if loc and loc[0] in ("body", "query", "path", "header", "cookie"):
+                loc = loc[1:]  # só a origem sai: um campo que se chame "path" dentro do corpo fica
             nome = ".".join(loc) or "body"
             if nome not in campos:
                 campos.append(nome)
@@ -774,8 +839,9 @@ def criar_app(
         titulo_aba = None
         if term is not None:
             sid = term.lancamento.session_id
-            s = st().sessao(sid) if sid else None
-            titulo_aba = (s or {}).get("titulo") or term.titulo
+            with i18n.como_leitor(idioma):
+                s = st().sessao(sid) if sid else None
+            titulo_aba = (s or {}).get("titulo") or i18n.no_idioma(term.titulo, idioma)
         return f"{tunel.id_curto(tid)} ({titulo_aba})" if titulo_aba else tunel.id_curto(tid)
 
     def _tunel_no_hook(tipo: str, tid: str, request: Request) -> Any:
@@ -1574,19 +1640,19 @@ def criar_app(
             raise HTTPException(500, M("fork.falha_gravar", erro=exc)) from exc
         idioma = _idioma(request)
         titulo_pai = sessions.resumir(_titulo_de(s, origem) or session_id[:8], 60)
-        rotulo = i18n.t("fork.rotulo", idioma, titulo=titulo_pai, turno=body.turno)
+        rotulo = M("fork.rotulo", titulo=titulo_pai, turno=body.turno)  # Mensagem: re-renderiza no idioma de quem lê
         try:
             st().registrar_sessao(
                 novo, hub["id"], origem="fork", pai_session_id=session_id, transcript_path=str(destino)
             )
-            st().atualizar_sessao(novo, titulo=f"↳ {rotulo}")
+            st().atualizar_sessao(novo, titulo=M("fork.titulo_sessao", rotulo=rotulo))
             if _eh_workspace(hub):
                 st().atualizar_sessao(novo, pasta_cwd=cwd)
             grupo_pai = (s or {}).get("grupo_id")
             if grupo_pai is not None and (st().grupo(grupo_pai) or {}).get("hub_id") == hub["id"]:
                 st().mover_sessoes(hub["id"], [novo], grupo_pai)  # o fork fica no assunto do pai
             term = _abrir(hub, "resume", novo, body.cols, body.rows,
-                          rotulo=i18n.t("aba.duplicar", idioma, rotulo=rotulo), idioma=idioma)
+                          rotulo=M("aba.duplicar", rotulo=rotulo), idioma=idioma)
         except Exception:
             # Não deixa fork órfão: nem transcript nem linha em `sessoes`.
             st().conn.rollback()
@@ -1717,8 +1783,8 @@ def criar_app(
         term = _abrir(
             hub, "novo", None, body.cols, body.rows,
             prompt=contexto.prompt_inicial(arquivo, grupo, idioma),
-            rotulo=i18n.t("aba.continuar", idioma, nome=grupo["nome"]),
-            titulo_sessao=i18n.t("aba.continuacao", idioma, nome=grupo["nome"]),
+            rotulo=M("aba.continuar", nome=grupo["nome"]),
+            titulo_sessao=M("aba.continuacao", nome=sessions.resumir(grupo["nome"], sessions.TITULO_MAX - 16)),
             idioma=idioma,
         )
         st().mover_sessoes(hub["id"], [term.lancamento.session_id or ""], grupo_id)
@@ -1786,6 +1852,7 @@ def criar_app(
     def _resumo_terminal(term) -> dict[str, Any]:
         _sincronizar_sessao(term)
         r = term.resumo()
+        r["titulo"] = i18n.no_idioma(term.titulo, i18n.idioma_leitor(st()))  # título do app: no idioma de quem lê
         perfil = _perfil_do_terminal(term)
         r.update(cli=perfil.id, cli_nome=perfil.nome, caps=perfil.caps.como_dict())
         hub = st().hub(term.hub_id)
@@ -1826,6 +1893,19 @@ def criar_app(
             )
         )
         r["titulo_sessao"] = _enriquecer(s, caminho)["titulo"] if s else None
+        # diálogo de permissão à vista, identificado pelo estado_desde (a Notification que o abriu): o
+        # WebSocket da digitação consulta isto sem recalcular o estado a cada tecla
+        aberta = r.get("estado_desde") if r.get("estado") == "aguardando_permissao" else None
+        term.permissao_aberta = aberta
+        if aberta and getattr(term, "permissao_respondida", None) != aberta:
+            # uma tecla que fecha o diálogo depois da Notification já o respondeu, mesmo antes desta gravação
+            # (senão a próxima tecla de texto seria engolida como resposta e a caixa ficaria "limpa" com texto).
+            # O estado_desde tem precisão de segundo: só vale a tecla depois do fim desse segundo, para o Enter
+            # que enviou o prompt um instante antes da Notification não passar por resposta.
+            desde_ts = estado._ts(aberta)
+            tecla_ts = getattr(term, "ultima_tecla_fecha", None)
+            if desde_ts is not None and tecla_ts is not None and tecla_ts >= desde_ts + 1:
+                term.permissao_respondida = aberta
         ativos = r.get("claude_ativo") and not term.encerrado and perfil.caps.hooks == "completo"
         linhas = st().subagentes_do_terminal(term.tid, ativos=True) if ativos else []
         if linhas and r.get("evento") == "subagentes_sem_atividade":
@@ -2201,7 +2281,8 @@ def criar_app(
         except OSError as exc:  # geração do plugin do workspace
             raise HTTPException(500, M("terminal.falha_abrir", erro=exc)) from exc
 
-        titulo = perfil.nome if lanc.modo == "novo" else i18n.t(f"aba.titulo.{lanc.modo}", idioma)
+        # Título montado pelo app = Mensagem (str pt-BR + chave): o DTO re-renderiza no idioma de quem lê.
+        titulo: Any = perfil.nome if lanc.modo == "novo" else M(f"aba.titulo.{lanc.modo}")
         if lanc.modo in ("resume", "fork"):
             existente = st().sessao(session_id or "")
             sessions.restaurar_se_preciso(
@@ -2216,7 +2297,7 @@ def criar_app(
                     cli=lanc.cli,
                 )
             lanc.extra["inicio"] = agora()
-            titulo = f"{titulo}: {(existente or {}).get('titulo') or (session_id or '')[:8]}"
+            titulo = M("aba.titulo_conversa", modo=titulo, nome=(existente or {}).get("titulo") or (session_id or "")[:8])
         elif lanc.modo == "novo" and lanc.session_id:
             # Agente básico (sem ID de conversa conhecido antes) não registra conversa: só a aba.
             st().registrar_sessao(
@@ -2228,10 +2309,12 @@ def criar_app(
                 cli=lanc.cli,
             )
             if titulo_sessao:  # o hook só grava título quando está vazio
-                st().atualizar_sessao(lanc.session_id, titulo=sessions.resumir(titulo_sessao))
+                if not isinstance(titulo_sessao, i18n.Mensagem):
+                    titulo_sessao = sessions.resumir(titulo_sessao)
+                st().atualizar_sessao(lanc.session_id, titulo=titulo_sessao)
             if _eh_workspace(projeto):
                 st().atualizar_sessao(lanc.session_id, pasta_cwd=hub["pasta"])
-        titulo = f"{hub['nome']} · {rotulo or titulo}"
+        titulo = M("aba.titulo_composto", projeto=hub["nome"], rotulo=rotulo or titulo)
 
         try:
             term = app.state.terminais.abrir(hub_id, titulo, lanc, cols=cols, rows=rows)
@@ -2665,6 +2748,10 @@ def criar_app(
         with app.state.janelas_trava:
             j = app.state.janelas.pop(janela_id, None)
             handle = app.state.janelas_handles.pop(janela_id, None)
+            adiado = app.state.janelas_fechando.pop(janela_id, None)
+            app.state.janelas_presenca.pop(janela_id, None)
+        if adiado is not None:
+            adiado.cancel()
         if j is None:
             return None
         if j["grupo_aba_id"] is not None:
@@ -2707,7 +2794,8 @@ def criar_app(
             if term is None:
                 raise HTTPException(404, M("aba.nao_encontrada"))
             existente = _janela_da_aba(term.tid)
-            titulo_janela = i18n.t("janela.titulo_aba", idioma, produto=config.NOME_PRODUTO, nome=term.titulo)
+            titulo_janela = i18n.t("janela.titulo_aba", idioma, produto=config.NOME_PRODUTO,
+                                   nome=i18n.no_idioma(term.titulo, idioma))
             consulta = {"aba": term.tid}
         modo = "nativo" if app.state.abrir_janela is not None else "navegador"
         if existente:
@@ -2764,11 +2852,74 @@ def criar_app(
             raise HTTPException(404, M("janela.nao_encontrada"))
         return {"ok": True, "janela": j}
 
+    def _cancelar_fechamento(janela_id: str) -> bool:
+        with app.state.janelas_trava:
+            tm = app.state.janelas_fechando.pop(janela_id, None)
+        if tm is not None:
+            tm.cancel()
+        return tm is not None
+
+    def _fechar_janela_adiada(janela_id: str, tm_esperado: threading.Timer) -> None:
+        """Fim da carência: ninguém se apresentou (a janela fechou de verdade). Roda na thread do Timer."""
+        try:
+            with app.state.janelas_trava:
+                if app.state.janelas_fechando.get(janela_id) is not tm_esperado:
+                    return  # a janela se apresentou (F5) ou já foi fechada por outro caminho
+                app.state.janelas_fechando.pop(janela_id, None)
+            if _fechar_janela(janela_id) is not None:
+                app.state.push.publicar("janela_fechada", None)
+        except Exception:  # noqa: BLE001 — o fechamento adiado nunca derruba nada
+            hook._log_excecao()
+        finally:
+            try:
+                st().liberar_thread()
+            except Exception:  # noqa: BLE001
+                pass
+
     @app.post("/api/janelas/{janela_id}/fechada")
     def janela_fechada(janela_id: str) -> dict[str, bool]:
-        """Aviso da própria janela ao fechar (pagehide + sendBeacon com ?token=); idempotente."""
-        _fechar_janela(janela_id)
+        """Aviso da própria janela ao sair da página (pagehide + sendBeacon com ?token=); idempotente.
+
+        O pagehide também vem no F5: com carência (janela_graca_s > 0) o grupo só volta para a principal se a
+        página não se apresentar de novo nesse prazo. Janela nativa fechada de verdade não depende disto
+        (o evento `closed` do pywebview fecha na hora)."""
+        graca = float(app.state.janela_graca_s or 0)
+        with app.state.janelas_trava:
+            conhecida = janela_id in app.state.janelas
+            visto = app.state.janelas_presenca.get(janela_id)
+        if not conhecida:
+            return {"ok": True}
+        folga = float(app.state.janela_presenca_folga_s or 0)
+        if graca > 0 and visto is not None and time.monotonic() - visto < folga:
+            return {"ok": True}  # beacon do F5 chegou depois da página nova se apresentar: a janela está viva
+        if graca <= 0:
+            _cancelar_fechamento(janela_id)
+            _fechar_janela(janela_id)
+            return {"ok": True}
+        tm = threading.Timer(graca, lambda: _fechar_janela_adiada(janela_id, tm))
+        tm.daemon = True
+        with app.state.janelas_trava:
+            velho = app.state.janelas_fechando.pop(janela_id, None)
+            app.state.janelas_fechando[janela_id] = tm
+        if velho is not None:
+            velho.cancel()
+        tm.start()
         return {"ok": True}
+
+    @app.post("/api/janelas/{janela_id}/presente")
+    def janela_presente(janela_id: str) -> dict[str, Any]:
+        """A janela destacada (re)carregou: cancela o fechamento adiado do pagehide (F5) e devolve a janela.
+
+        404 = a janela já não existe (o grupo voltou para a principal): a página mostra "voltou" e fecha."""
+        _cancelar_fechamento(janela_id)
+        with app.state.janelas_trava:
+            j = app.state.janelas.get(janela_id)
+            j = dict(j) if j is not None else None
+            if j is not None:
+                app.state.janelas_presenca[janela_id] = time.monotonic()
+        if j is None:
+            raise HTTPException(404, M("janela.nao_encontrada"))
+        return {"ok": True, "janela": j}
 
     # ---- anexos do terminal (arquivo/imagem → caminho no prompt) --------------
 
@@ -2882,7 +3033,7 @@ def criar_app(
                 if m.get("t") == "i":
                     d = m.get("d", "")
                     # a entrega automática do túnel não atropela o rascunho: tempo da última tecla e caixa suja
-                    term.rascunho = rascunho_apos(getattr(term, "rascunho", None) or (0, False), d)
+                    term.rascunho = rascunho_da_tecla(term, d)
                     if _RESPOSTAS_TERMINAL.sub("", d):
                         term.ultima_digitacao = time.time()
                     term.escrever(d)

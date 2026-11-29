@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from urllib.parse import parse_qs, urlparse
 
 from tests.fakes import TOKEN, TesteApi
@@ -28,6 +29,7 @@ class JanelaFalsa:
 
 class JanelasNavegadorTests(TesteApi):
     def test_sem_callback_devolve_url_para_window_open(self):
+        self.app.state.janela_graca_s = 0  # sem carência: o beacon "fechada" devolve na hora
         t = self.abrir()
         g = self.cli.post("/api/grupos-abas", json={"nome": "Front", "membros": [{"tid": t["tid"], "posicao": 0}]}).json()
         r = self.cli.post("/api/janelas", json={"grupo_aba_id": g["id"]})
@@ -72,6 +74,72 @@ class JanelasNavegadorTests(TesteApi):
         self.assertEqual(r.status_code, 404)
         self.assertEqual(r.json()["detail"], "Tab not found.")
         self.assertEqual(self.cli.delete("/api/janelas/nao-existe").status_code, 404)
+
+
+class JanelaRecarregadaTests(TesteApi):
+    """F5 na janela destacada: o pagehide manda "fechada", a página recarregada se apresenta e o grupo fica."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        t = self.abrir()
+        self.g = self.cli.post("/api/grupos-abas", json={"nome": "Front", "membros": [{"tid": t["tid"], "posicao": 0}]}).json()
+        self.jid = self.cli.post("/api/janelas", json={"grupo_aba_id": self.g["id"]}).json()["janela"]["id"]
+
+    def grupo(self):
+        return self.cli.get("/api/grupos-abas").json()["grupos"][0]
+
+    def test_f5_se_reapresenta_e_o_grupo_fica(self):
+        self.app.state.janela_graca_s = 0.3
+        self.assertEqual(self.cli.post(f"/api/janelas/{self.jid}/fechada").json(), {"ok": True})
+        self.assertTrue(self.grupo()["destacado"], "na carência o grupo continua destacado")
+        r = self.cli.post(f"/api/janelas/{self.jid}/presente")
+        self.assertEqual((r.status_code, r.json()["janela"]["id"]), (200, self.jid))
+        time.sleep(0.5)
+        self.assertEqual((self.grupo()["destacado"], self.grupo()["janela_id"]), (True, self.jid))
+        self.assertEqual([j["id"] for j in self.cli.get("/api/janelas").json()["janelas"]], [self.jid])
+
+    def test_beacon_do_f5_depois_do_presente_nao_fecha(self):
+        """Corrida do F5: o "presente" da página nova chega antes do "fechada" da velha."""
+        self.app.state.janela_graca_s = 0.2
+        self.assertEqual(self.cli.post(f"/api/janelas/{self.jid}/presente").status_code, 200)
+        self.assertEqual(self.cli.post(f"/api/janelas/{self.jid}/fechada").json(), {"ok": True})
+        self.assertEqual(self.app.state.janelas_fechando, {}, "nenhum fechamento armado")
+        time.sleep(0.4)
+        self.assertEqual((self.grupo()["destacado"], self.grupo()["janela_id"]), (True, self.jid))
+
+    def test_fechada_bem_depois_do_presente_ainda_fecha(self):
+        self.app.state.janela_graca_s = 0.2
+        self.app.state.janela_presenca_folga_s = 0.1
+        self.cli.post(f"/api/janelas/{self.jid}/presente")
+        time.sleep(0.15)
+        self.cli.post(f"/api/janelas/{self.jid}/fechada")
+        prazo = time.time() + 3
+        while self.grupo()["destacado"] and time.time() < prazo:
+            time.sleep(0.05)
+        self.assertFalse(self.grupo()["destacado"])
+        self.assertEqual(self.app.state.janelas_presenca, {})
+
+    def test_fechou_de_verdade_devolve_depois_da_carencia(self):
+        self.app.state.janela_graca_s = 0.2
+        self.cli.post(f"/api/janelas/{self.jid}/fechada")
+        self.cli.post(f"/api/janelas/{self.jid}/fechada")  # repetido: um fechamento só
+        prazo = time.time() + 3
+        while self.grupo()["destacado"] and time.time() < prazo:
+            time.sleep(0.05)
+        self.assertFalse(self.grupo()["destacado"])
+        self.assertEqual(self.cli.get("/api/janelas").json()["janelas"], [])
+        r = self.cli.post(f"/api/janelas/{self.jid}/presente", headers={i18n.HEADER: "en"})
+        self.assertEqual((r.status_code, r.json()["detail"]), (404, "Window not found."))
+
+    def test_trazer_de_volta_na_carencia_cancela_o_adiado(self):
+        self.app.state.janela_graca_s = 0.2
+        self.cli.post(f"/api/janelas/{self.jid}/fechada")
+        self.assertEqual(self.cli.delete(f"/api/janelas/{self.jid}").status_code, 200)
+        self.assertEqual(self.app.state.janelas_fechando, {})
+        # destacado de novo logo depois: o Timer velho não derruba a janela nova
+        jid2 = self.cli.post("/api/janelas", json={"grupo_aba_id": self.g["id"]}).json()["janela"]["id"]
+        time.sleep(0.35)
+        self.assertEqual((self.grupo()["destacado"], self.grupo()["janela_id"]), (True, jid2))
 
 
 class JanelasNativasTests(TesteApi):

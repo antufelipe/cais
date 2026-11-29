@@ -185,6 +185,8 @@ O que a V2 mudou, com a origem de cada número (**[medido]** nesta máquina ou *
 - Pastas muito profundas (caminhos de 250+ caracteres) são lidas e gravadas com o prefixo `\\?\`. Se o Claude Code encurtar nomes de pasta ainda maiores, o app não reproduz o encurtamento (não verificado).
 - Na primeira vez numa pasta, o próprio agente pergunta se você confia nela: responda no terminal.
 - Seletor de pasta nativo só na janela; no modo `-Browser`, digite o caminho.
+- **Janela destacada**: F5 nela recarrega com o mesmo grupo (o beacon de saída espera 4 s e a página recarregada se apresenta em `POST /api/janelas/<id>/presente`); fechada de verdade no modo navegador, o grupo volta para a principal depois desses 4 s. Principal recarregada no modo navegador reencontra a destacada pelo nome da janela (`cais-<id>`) no clique de focar ou destacar; outro navegador ou outra aba não a reencontram.
+- **Títulos montados pelo app** ("Retomar: …", "↳ … (turno N)", "Continuação: …", "Duplicar: …") acompanham o idioma atual; o título que você digita fica como está. Títulos gravados antes desta versão ficam no idioma em que nasceram. A busca de conversas acha esses títulos pelo texto em português ("Continuação", "Duplicar"), mesmo quando a lista os mostra em inglês.
 - No Duplicar do fim (`--fork-session`), o título gerado copiado da original pode vencer o rótulo `↳ <original>`.
 - Custo por conversa é a estimativa do CLI, não cobrança.
 

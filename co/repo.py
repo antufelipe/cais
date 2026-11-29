@@ -7,6 +7,8 @@ import shutil
 import subprocess
 import webbrowser
 
+from .i18n import M
+
 SEM_JANELA = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # app de janela: sem piscar console
 # `code` no Windows é code.cmd: o cmd.exe interpretaria estes caracteres na pasta.
 META_CMD = set('&|<>^%"!')
@@ -26,9 +28,9 @@ def abrir(tipo: str, alvo: str) -> None:
     elif tipo in ("vscode", "vscode_arquivo"):
         code = shutil.which("code")
         if not code:
-            raise FileNotFoundError("VS Code (code) não encontrado no PATH.")
+            raise FileNotFoundError(M("repo.vscode_ausente"))
         # arquivo: `code -g <arquivo>` abre no editor (na janela já aberta, se houver)
         args = [code, "-g", alvo] if tipo == "vscode_arquivo" else [code, alvo]
         subprocess.Popen(args, creationflags=SEM_JANELA, close_fds=True)
     else:
-        raise ValueError(f"tipo inválido: {tipo}")
+        raise ValueError(M("repo.tipo_invalido", tipo=tipo))

@@ -201,6 +201,14 @@ def main() -> int:
         pass
     finally:
         app.state.terminais.fechar_todos()
+        # json MCP do túnel por aba (leva o token desta execução): sem abas, nenhum serve mais a ninguém.
+        # Crash não passa aqui; a partida seguinte limpa (criar_app → limpar_configs_tunel_orfas).
+        try:
+            from co import launcher
+
+            launcher.limpar_configs_tunel_orfas(set(), porta_propria=porta)
+        except Exception:
+            pass
         # Os últimos Stop/SessionEnd ainda podem estar na fila (cópia de segurança final).
         app.state.pos_hook.esperar(timeout=10)
         servidor.should_exit = True

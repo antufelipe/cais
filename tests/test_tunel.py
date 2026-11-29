@@ -586,6 +586,107 @@ class RascunhoTests(TesteIsolado):
         self.assertFalse(self.r("\x1b"), "Esc sozinho não suja")
         self.assertFalse(self.r("\x1b[0n", "\x1b[>0;276;0c"))
 
+    def test_tecla_de_resposta(self):
+        for d in ("1", "9", "y", "N", "\r"):
+            self.assertEqual(server.tecla_de_resposta(d), "fecha", repr(d))
+        for d in ("\x1b[A", "\x1b[B", "\x1bOC", "\x1bOD", "\t", "\x1b[Z", "\x1b[I\x1b[A"):
+            self.assertEqual(server.tecla_de_resposta(d), "navega", repr(d))
+        for d in ("0", "12", "sim", "a", "\x1b", "\x03", "1\r", ""):
+            self.assertIsNone(server.tecla_de_resposta(d), repr(d))
+
+    def test_resposta_ao_dialogo_de_permissao_nao_suja(self):
+        """Bug: o "1" que aprova a permissão marcava a caixa como suja até o próximo Enter (atrasava a entrega)."""
+        def p(*partes, ini=(0, False)):
+            e = ini
+            for x in partes:
+                e = server.rascunho_apos(e, x, em_permissao=True)
+            return e
+
+        self.assertEqual(p("1"), (0, False))
+        self.assertEqual(p("\x1b[B", "\x1b[B", "\r"), (0, False), "setas + Enter no diálogo")
+        self.assertEqual(p("y"), (0, False))
+        self.assertEqual(p("1", ini=(3, False)), (3, False), "rascunho de antes do diálogo continua sujo")
+        self.assertEqual(p("\r", ini=(3, False)), (3, False), "o Enter do diálogo não envia a caixa")
+        self.assertEqual(p("\x1b[A", ini=(3, False)), (3, False), "a seta do diálogo não vira desconhecido")
+        self.assertEqual(p("oi"), (2, False), "texto de verdade conta mesmo com o diálogo à vista")
+        self.assertEqual(server.rascunho_apos((0, False), "1"), (1, False), "fora do diálogo: conta como sempre")
+
+    def test_rascunho_da_tecla_segue_o_dialogo(self):
+        class T:
+            rascunho = (0, False)
+            permissao_aberta = None
+
+        t = T()
+        t.rascunho = server.rascunho_da_tecla(t, "1")
+        self.assertEqual(t.rascunho, (1, False), "sem diálogo: o 1 é texto")
+        t.rascunho = (0, False)
+        t.permissao_aberta = "2026-11-29T10:00:00Z"
+        t.rascunho = server.rascunho_da_tecla(t, "\x1b[B")
+        t.rascunho = server.rascunho_da_tecla(t, "2")  # escolhe a opção: o diálogo fechou
+        self.assertEqual(t.rascunho, (0, False))
+        # o estado ainda não virou (mesmo estado_desde): o próximo "1" já é texto na caixa
+        t.rascunho = server.rascunho_da_tecla(t, "1")
+        self.assertEqual(t.rascunho, (1, False))
+        # diálogo novo (outra Notification): volta a não contar
+        t.rascunho = (0, False)
+        t.permissao_aberta = "2026-11-29T10:05:00Z"
+        t.rascunho = server.rascunho_da_tecla(t, "y")
+        self.assertEqual(t.rascunho, (0, False))
+        # Esc cancela o diálogo: depois dele o "1" é texto
+        t.permissao_aberta = "2026-11-29T10:09:00Z"
+        t.rascunho = server.rascunho_da_tecla(t, "\x1b")
+        t.rascunho = server.rascunho_da_tecla(t, "1")
+        self.assertEqual(t.rascunho, (1, False))
+
+
+class PermissaoAbertaTests(TesteApi):
+    def test_resumo_marca_o_dialogo_e_a_tecla_nao_suja(self):
+        t = self.abrir()
+        tid, sid = t["tid"], t["session_id"]
+        term = self.app.state.terminais.obter(tid)
+        self.hook(tid, "SessionStart", sid, source="startup")
+        self.hook(tid, "UserPromptSubmit", sid, prompt="rode os testes")
+        self.hook(tid, "Notification", sid, notification_type="permission_prompt", message="Bash: npm test")
+        info = self.terminais()[tid]
+        self.assertEqual(info["estado"], "aguardando_permissao")
+        self.assertEqual(term.permissao_aberta, info["estado_desde"])
+        term.rascunho = server.rascunho_da_tecla(term, "1")
+        self.assertEqual(term.rascunho, (0, False))
+        self.hook(tid, "Stop", sid)
+        self.terminais()
+        self.assertIsNone(term.permissao_aberta)
+
+    def test_resposta_antes_do_resumo_nao_engole_a_proxima_tecla(self):
+        """Enter no diálogo antes de o _resumo_terminal gravar permissao_aberta: o 'y' seguinte é texto."""
+        t = self.abrir()
+        tid, sid = t["tid"], t["session_id"]
+        term = self.app.state.terminais.obter(tid)
+        self.hook(tid, "SessionStart", sid, source="startup")
+        self.hook(tid, "UserPromptSubmit", sid, prompt="rode os testes")
+        self.hook(tid, "Notification", sid, notification_type="permission_prompt", message="Bash: npm test")
+        term.permissao_aberta = None  # o poll ainda não passou
+        term.rascunho = server.rascunho_da_tecla(term, "\r")  # responde o diálogo (opção padrão)
+        term.ultima_tecla_fecha += 1.5  # a resposta veio depois do segundo da Notification
+        info = self.terminais()
+        self.assertEqual(info[tid]["estado"], "aguardando_permissao", "o estado ainda não virou")
+        self.assertEqual(term.permissao_respondida, term.permissao_aberta)
+        term.rascunho = server.rascunho_da_tecla(term, "y")
+        self.assertEqual(term.rascunho, (1, False), "o y é texto na caixa, não resposta")
+
+    def test_enter_do_prompt_no_mesmo_segundo_nao_responde_o_dialogo(self):
+        t = self.abrir()
+        tid, sid = t["tid"], t["session_id"]
+        term = self.app.state.terminais.obter(tid)
+        self.hook(tid, "SessionStart", sid, source="startup")
+        term.rascunho = server.rascunho_da_tecla(term, "\r")  # o Enter que enviou o prompt
+        self.hook(tid, "UserPromptSubmit", sid, prompt="rode os testes")
+        self.hook(tid, "Notification", sid, notification_type="permission_prompt", message="Bash: npm test")
+        self.terminais()
+        self.assertIsNotNone(term.permissao_aberta)
+        self.assertNotEqual(getattr(term, "permissao_respondida", None), term.permissao_aberta)
+        term.rascunho = server.rascunho_da_tecla(term, "1")
+        self.assertEqual(term.rascunho, (0, False), "o 1 responde o diálogo")
+
 
 class RegistroCursorTests(TesteApi):
     def setUp(self) -> None:

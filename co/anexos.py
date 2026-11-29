@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 from . import area_transferencia, config
+from .i18n import M
 
 ENV_PASTA = "CO_ANEXOS_DIR"
 MAX_BYTES = 500 * 1024 * 1024  # por arquivo
@@ -42,7 +43,7 @@ def pasta_base() -> Path:
             return p
         except OSError:
             continue
-    raise OSError("Não foi possível criar a pasta de anexos.")
+    raise OSError(M("anexo.falha_pasta"))
 
 
 def _slug(texto: str, padrao: str = "anexo") -> str:
@@ -77,7 +78,7 @@ def destino_livre(pasta: Path, nome: str, agora: datetime | None = None) -> Path
         candidato = pasta / f"{raiz}-{i}{ext}"
         if not candidato.exists():
             return candidato
-    raise OSError("Nomes demais iguais na pasta de anexos.")
+    raise OSError(M("anexo.nomes_demais"))
 
 
 def _item(caminho: Path, nome_original: str, tipo: str) -> dict[str, Any]:
@@ -95,10 +96,10 @@ def copiar_arquivos(origens: list[str], hub_nome: str | None) -> dict[str, Any]:
             itens.append(_item(p, p.name, "pasta"))
             continue
         if not p.is_file():
-            avisos.append(f"{p.name}: não encontrado")
+            avisos.append(M("anexo.aviso_nao_encontrado", nome=p.name))
             continue
         if p.stat().st_size > MAX_BYTES:
-            avisos.append(f"{p.name}: maior que {MAX_BYTES // (1024 * 1024)} MB — vai o caminho original")
+            avisos.append(M("anexo.aviso_grande_original", nome=p.name, mb=MAX_BYTES // (1024 * 1024)))
             itens.append(_item(p, p.name, "original"))
             continue
         destino = destino_livre(pasta, p.name)
@@ -110,7 +111,7 @@ def copiar_arquivos(origens: list[str], hub_nome: str | None) -> dict[str, Any]:
 def salvar_bytes(nome: str, dados: bytes, hub_nome: str | None) -> dict[str, Any]:
     """Arquivo solto na aba (o navegador não dá o caminho de origem: os bytes vêm na requisição)."""
     if len(dados) > MAX_BYTES:
-        raise ValueError(f"{nome}: maior que {MAX_BYTES // (1024 * 1024)} MB")
+        raise ValueError(M("anexo.grande_demais_curto", nome=nome, mb=MAX_BYTES // (1024 * 1024)))
     pasta = pasta_do_dia(hub_nome)
     destino = destino_livre(pasta, nome or "arquivo")
     destino.write_bytes(dados)
@@ -126,7 +127,7 @@ def da_area_de_transferencia(hub_nome: str | None) -> dict[str, Any]:
     destino = destino_livre(pasta, "imagem.png")
     if area_transferencia.salvar_imagem_png(str(destino)):
         return {"arquivos": [_item(destino, destino.name, "imagem")], "avisos": [], "pasta": str(pasta)}
-    return {"arquivos": [], "avisos": ["A área de transferência não tem arquivos nem imagem."], "pasta": str(pasta)}
+    return {"arquivos": [], "avisos": [M("anexo.aviso_vazio")], "pasta": str(pasta)}
 
 
 def texto_para_o_prompt(arquivos: list[dict[str, Any]]) -> str:

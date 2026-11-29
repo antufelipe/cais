@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from . import busca, config
-from .i18n import M
+from . import i18n
+from .i18n import M, Mensagem
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS hubs (
@@ -216,6 +217,9 @@ COLUNAS_NOVAS = {
         # cwd em que a conversa nasceu (SessionStart): num workspace o transcript fica no slug dele,
         # e retomar/duplicar precisa reabrir na mesma pasta
         ("pasta_cwd", "TEXT"),
+        # título montado pelo app (Mensagem: chave + variáveis em JSON, co/i18n.para_json): volta no idioma de
+        # quem lê. Qualquer título gravado sem ela (usuário, hook, co/titulo.py) zera a coluna.
+        ("titulo_chave", "TEXT"),
     ],
     "eventos": [
         ("tid", "TEXT"),
@@ -809,12 +813,16 @@ class Store:
 
     # ---- sessões ----------------------------------------------------------
 
-    @staticmethod
-    def _fmt_sessao(s: dict[str, Any] | None) -> dict[str, Any] | None:
+    def _fmt_sessao(self, s: dict[str, Any] | None) -> dict[str, Any] | None:
         if s is not None:
             for k in ("arquivada", "titulo_manual"):
                 if k in s:
                     s[k] = bool(s[k])
+            guardada = s.pop("titulo_chave", None)
+            if guardada and not s.get("titulo_manual"):
+                m = i18n.de_json(guardada)
+                if m is not None:  # título do app: no idioma de quem lê (a requisição em curso)
+                    s["titulo"] = m.em(i18n.idioma_leitor(self))
         return s
 
     def sessao(self, session_id: str) -> dict[str, Any] | None:
@@ -859,11 +867,16 @@ class Store:
             "titulo", "transcript_path", "espelho_path", "encerrada_em",
             "motivo_fim", "ultimo_evento_em", "nome", "pai_session_id", "hub_id",
             "iniciada_em", "grupo_id", "arquivada", "ordem_grupo", "titulo_manual",
-            "titulo_fonte", "titulo_avaliado_em", "titulo_enviado", "cli", "pasta_cwd",
+            "titulo_fonte", "titulo_avaliado_em", "titulo_enviado", "cli", "pasta_cwd", "titulo_chave",
         }
         campos = {k: v for k, v in campos.items() if k in permitidos}
         if not campos:
             return
+        if "titulo" in campos and "titulo_chave" not in campos:
+            # um ponto só: título Mensagem (montado pelo app) guarda a chave; qualquer outro a apaga
+            v = campos["titulo"]
+            campos["titulo_chave"] = i18n.para_json(v) if isinstance(v, Mensagem) else None
+            campos["titulo"] = None if v is None else str(v)
         sets = ", ".join(f"{k} = ?" for k in campos)
         self.conn.execute(
             f"UPDATE sessoes SET {sets} WHERE session_id = ?",

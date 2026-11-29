@@ -40,6 +40,7 @@ from pathlib import Path
 from typing import Any
 
 from . import config, sessions
+from .i18n import M
 from .store import Store, agora
 
 # Variáveis que o launcher põe no ambiente do PowerShell embutido.
@@ -413,7 +414,9 @@ def processar(
         if origem == "fork" and pai and not sessao.get("titulo"):
             origem_pai = store.sessao(pai) or {}
             rotulo = origem_pai.get("titulo") or origem_pai.get("nome") or pai[:8]
-            store.atualizar_sessao(session_id, titulo=sessions.resumir(f"↳ {rotulo}"))
+            store.atualizar_sessao(
+                session_id, titulo=M("fork.titulo_sessao", rotulo=sessions.resumir(rotulo, sessions.TITULO_MAX - 2))
+            )
             sessao = store.sessao(session_id) or sessao
     if tipo == "SessionStart" and cwd and not sessao.get("pasta_cwd"):
         store.atualizar_sessao(session_id, pasta_cwd=str(cwd))
