@@ -240,8 +240,20 @@ def instante(valor: Any) -> datetime | None:
     return d.astimezone(timezone.utc)
 
 
+def _real(caminho: str) -> str:
+    """Com letra de drive passa pelo realpath: o git devolve o caminho longo e o transcript pode trazer o
+    nome curto 8.3 (C:\\Users\\RUNNER~1\\...). UNC fica de fora (o realpath abriria conexão de rede)."""
+    p = os.path.normpath(caminho)
+    if len(p) > 2 and p[1] == ":" and p[0].isalpha():
+        try:
+            p = os.path.realpath(p)
+        except (OSError, ValueError):
+            pass
+    return p
+
+
 def _chave(caminho: str) -> str:
-    return os.path.normcase(os.path.normpath(caminho))
+    return os.path.normcase(_real(caminho))
 
 
 def conferir(pasta: str, tocados: list[str] | None = None, *, sessao_desde: datetime | None = None,
@@ -297,7 +309,7 @@ def _conferir(pasta: str, tocados: list[str] | None, sessao_desde: datetime | No
             continue
         if k in mudados_chave:
             continue
-        rel = os.path.relpath(original, r).replace("\\", "/")
+        rel = os.path.relpath(_real(original), _real(r)).replace("\\", "/")
         limpos.append({"caminho": rel, "commitado": k in em_commits, "existe": os.path.exists(original)})
     limpos.sort(key=lambda x: x["caminho"].lower())
     # tocados primeiro (o que o agente fez), depois o resto; dentro de cada grupo, por caminho
