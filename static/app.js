@@ -3658,6 +3658,7 @@ function ativarAba(id, { focarTerminal = true, carregar = true } = {}) {
   // janela destacada: só as abas dela (o Início mora na janela principal)
   if (MODO_JANELA && !estado.terminais.has(id)) id = primeiraAbaDaJanela() || id;
   estado.abaAtiva = id;
+  sincronizarBotaoBordo();
   // grupos: a aba leva ao grupo dela (a grade inteira troca); aba solta = grupo de um, um painel só
   if (estado.terminais.has(id)) mostrarGrupoDaAba(id);
   // visita primeiro: PRONTO vira LIVRE antes de a faixa, o resumo e o título se pintarem
@@ -8563,7 +8564,7 @@ function pintarPasse(t) {
     ler ? botaoPasse("eye", tx("lerConversa"), () => abrirLeitor(i.session_id, i.hub_id), { class: "btn-icone btn-icone-xs ps-acao ps-sec" }) : null,
     btnDividir,
     btnJanela,
-    botaoPasse("files", tx("painelArquivosCtrlShift"), () => alternarGaveta(), { "aria-pressed": gaveta.aberta ? "true" : "false" }),
+    botaoPasse("sidebar", tx("painelArquivosCtrlShift"), () => alternarGaveta(), { "aria-pressed": gaveta.aberta ? "true" : "false" }),
     btnMais);
   p.replaceChildren(el("div", { class: "ps-segs" }, ...segs), el("span", { class: "ps-perf", "aria-hidden": "true" }), acoes);
   if (conexao.fora) pintarOffline(p);
@@ -8647,6 +8648,7 @@ function mostrarBordo(vista = "bordo") {
   bordo.sigs = {};
   bordo.sigCab = "";
   for (const t of estado.terminais.values()) pintarPasse(t); // botão do Bordo no canhoto (aria-pressed)
+  sincronizarBotaoBordo();
   renderBordo();
   const t = estado.terminais.get(estado.abaAtiva);
   if (vista === "bordo" && t) carregarBordo(t, { forcar: true });
@@ -8659,6 +8661,7 @@ function fecharBordo({ focarTerminal = true } = {}) {
   armazenamento.gravar(chaveBordo("co-bordo"), "0");
   $("#bordo").hidden = true;
   for (const t of estado.terminais.values()) pintarPasse(t);
+  sincronizarBotaoBordo();
   const t = estado.terminais.get(estado.abaAtiva);
   if (focarTerminal && t) requestAnimationFrame(() => t.term.focus());
 }
@@ -8667,7 +8670,17 @@ function fecharBordo({ focarTerminal = true } = {}) {
 function alternarGaveta(abrir = !gaveta.aberta) {
   if (abrir) mostrarBordo("bordo");
   else fecharBordo();
+  sincronizarBotaoBordo();
 }
+
+/** Botão "Bordo" da barra de abas: mostra o estado (aberto/fechado) e some sem aba de terminal ativa. */
+function sincronizarBotaoBordo() {
+  const b = $("#btn-bordo");
+  if (!b) return;
+  b.setAttribute("aria-pressed", bordo.aberto ? "true" : "false");
+  b.hidden = !estado.terminais.get(estado.abaAtiva);
+}
+$("#btn-bordo")?.addEventListener("click", () => alternarGaveta());
 
 /** Abre o Bordo rolado até uma seção (paleta, valor ARQUIVOS do cartão). Ação do usuário: o foco vai junto. */
 function abrirBordoEm(nome) {

@@ -1574,6 +1574,18 @@ body.arrastando-aba-grade .terminal-host.ativo, body.arrastando-aba-grade .grade
 }
 .btn-paleta:hover { border-color: var(--borda-forte); color: var(--texto-2); }
 .btn-paleta > span { margin-right: auto; }
+/* botão do Bordo ao lado do "Ir para…": mesma altura e borda; ligado = superfície mais forte, sem âmbar */
+.btn-bordo {
+  align-self: center; flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: 6px;
+  height: 28px; padding: 0 10px; background: var(--bg); border: 1px solid var(--borda); border-radius: var(--raio-xs);
+  color: var(--texto-2); font-size: var(--fs-sm);
+}
+.btn-bordo[hidden] { display: none; }
+.btn-bordo:hover { color: var(--texto); border-color: var(--borda-forte); }
+.btn-bordo[aria-pressed="true"] { color: var(--texto); background: var(--sup-3); border-color: var(--borda-forte); }
+.btn-bordo .ic { width: 14px; height: 14px; }
+.btn-bordo:focus-visible { outline: 2px solid var(--acento); outline-offset: 2px; }
+@media (forced-colors: active) { .btn-bordo[aria-pressed="true"] { border-color: Highlight; } }
 .btn-paleta .ic { width: 14px; height: 14px; }
 
 /* ---- área: conteúdo + gaveta ---- */

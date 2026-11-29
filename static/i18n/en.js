@@ -622,6 +622,7 @@ CO_I18N.registrar("en", "English", {
   "abrirProjetoVsCode": "Open the Project in VS Code",
   "abrirPastaExplorer": "Open the folder in Explorer",
   "painelArquivosCtrlShift": "Bordo (Ctrl+Shift+E)",
+  "bordoBotaoTitulo": "Bordo: what's happening in the tab — now, subagents, recap, files (Ctrl+Shift+E)",
   "lendoConversa": "Reading the conversation…",
   "nenhumArquivoEditadoAindaNesta": "No files edited in this conversation yet.",
   "arquivos": {
