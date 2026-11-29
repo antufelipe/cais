@@ -66,7 +66,7 @@ def novo(pid_frente=999, setting="Enabled"):
     u = User32Falso(pid_frente)
     a = avisos.Avisos(
         pid=42, user32=u, rodar_ps=ps, registrar=lambda: registros.append(True) or True,
-        relogio=relogio, timer=timers, em_fundo=lambda f: f(), windows=True,
+        relogio=relogio, timer=timers, em_fundo=lambda f: f(), windows=True, protocolo_registrado=lambda: False,
     )
     return a, u, chamadas, timers, relogio, registros
 
@@ -181,7 +181,8 @@ class PoliticaTests(unittest.TestCase):
         self.assertFalse(a.avisar({"tipo": "n1"})["ok"])
 
     def test_fora_do_windows_nao_faz_nada(self):
-        a = avisos.Avisos(windows=False, rodar_ps=lambda *x: (_ for _ in ()).throw(AssertionError("ps")))
+        a = avisos.Avisos(windows=False, rodar_ps=lambda *x: (_ for _ in ()).throw(AssertionError("ps")),
+                          protocolo_registrado=lambda: False)
         self.assertTrue(a.foco_no_app())
         self.assertTrue(a.avisar({"tipo": "n1", "tid": "t", "chave": "c"})["foco"])
         self.assertEqual(a.estado_toast(), "Unsupported")
@@ -453,7 +454,7 @@ class LembreteTests(unittest.TestCase):
         self.assertEqual(len(lembretes_de(chamadas)), 1, "sem resposta: segue como antes")
 
     def test_selo_depois_de_fechar_nao_volta_ao_dedup(self):
-        a = avisos.Avisos(windows=True, user32=User32Falso(1), selo=SeloFalso())
+        a = avisos.Avisos(windows=True, user32=User32Falso(1), selo=SeloFalso(), protocolo_registrado=lambda: False)
         api = avisos.ApiJanela(a, lambda: None)
         api._hwnd = 77
         api._janela_fechou()
@@ -490,7 +491,7 @@ class SeloFalso:
 
 class SeloPonteTests(unittest.TestCase):
     def test_ponte_repassa_hwnd_e_numero(self):
-        a = avisos.Avisos(windows=True, user32=User32Falso(1), selo=SeloFalso())
+        a = avisos.Avisos(windows=True, user32=User32Falso(1), selo=SeloFalso(), protocolo_registrado=lambda: False)
         api = avisos.ApiJanela(a, lambda: None)
         api._hwnd = 77
         self.assertEqual(api.selo(3, "3 aguardam você"), "ok")
@@ -506,7 +507,7 @@ class SeloPonteTests(unittest.TestCase):
                 self.js.append(codigo)
 
         w = W()
-        a = avisos.Avisos(windows=True, user32=User32Falso(1), selo=SeloFalso())
+        a = avisos.Avisos(windows=True, user32=User32Falso(1), selo=SeloFalso(), protocolo_registrado=lambda: False)
         api = avisos.ApiJanela(a, lambda: w)
         api._hwnd = 77
         api._janela_fechou()

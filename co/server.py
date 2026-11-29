@@ -28,7 +28,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, anexos, area_transferencia, bordo, titulo, busca, clis, config, contexto, estado, git_leitura, hook, i18n, launcher, push, repo, sessions, tunel, tunel_registro, voz, workspaces
+from . import __version__, anexos, area_transferencia, bordo, titulo, busca, clis, config, contexto, estado, git_leitura, hook, i18n, launcher, protocolo, push, repo, sessions, tunel, tunel_registro, voz, workspaces
 from .i18n import M
 from .pty_bridge import GerenciadorTerminais, ponte_async, sem_consultas
 from .store import (
@@ -268,6 +268,10 @@ class JanelaIn(BaseModel):
     tid: str | None = None
 
 
+class FocarProtocoloIn(BaseModel):
+    tid: str
+
+
 class GrupoIn(BaseModel):
     nome: str
     cor: str | None = None
@@ -445,6 +449,7 @@ def criar_app(
     iniciar_titulos: bool = False,
     porta: int | None = None,
     abrir_janela: Callable[..., Any] | None = None,
+    focar_principal: Callable[[], Any] | None = None,
 ) -> FastAPI:
     """`porta`: a porta real do servidor, para o hook HTTP (CO_HOOK_MODO=http, padrão).
 
@@ -454,6 +459,9 @@ def criar_app(
     um objeto com `focar()`/`fechar()` (opcionais); `ao_fechar()` deve ser chamado quando a
     janela fechar. Sem ele (modo navegador, testes), POST /api/janelas devolve a URL para o
     front abrir com window.open.
+
+    `focar_principal()`: traz a janela principal para a frente (restaura se minimizada); usado pelo
+    clique no toast (cais://aba/<tid>, POST /api/protocolo/focar). Sem ele, só o push ativa a aba.
     """
     app = FastAPI(title=config.NOME_PRODUTO, docs_url=None, redoc_url=None)
     app.state.token = token or secrets.token_urlsafe(24)
@@ -461,6 +469,7 @@ def criar_app(
     app.state.terminais = GerenciadorTerminais()
     app.state.escolher_pasta = escolher_pasta
     app.state.abrir_janela = abrir_janela
+    app.state.focar_principal = focar_principal
     app.state.janelas: dict[str, dict[str, Any]] = {}  # id → janela destacada aberta (estado em memória)
     # "fechada" (beacon do pagehide) espera esta carência: o F5 da janela destacada também dispara o pagehide,
     # e a página recarregada se apresenta (POST .../presente) antes de o grupo voltar para a principal
@@ -2978,6 +2987,43 @@ def criar_app(
                 if janela_id in app.state.janelas:
                     app.state.janelas_handles[janela_id] = handle
         return {"modo": modo, "url": url, "janela": dict(j), "ja_aberta": False}
+
+    def _janela_que_hospeda(tid: str) -> str | None:
+        """A janela destacada onde a aba está (solta ou pelo grupo dela); None = a principal."""
+        jid = _janela_da_aba(tid)
+        if jid:
+            return jid
+        for g in st().listar_grupos_abas(app.state.execucao):
+            if g.get("destacado") and any(m["tid"] == tid for m in g.get("membros") or []):
+                return _janela_do_grupo(g["id"])
+        return None
+
+    @app.post("/api/protocolo/focar")
+    def focar_pelo_protocolo(body: FocarProtocoloIn) -> dict[str, Any]:
+        """Clique no toast (cais://aba/<tid>, handler co/protocolo.py): foca a janela que hospeda a aba e o
+        push {tipo: "ativar_aba", tid, janela} manda essa janela ativá-la (janela ausente = a principal).
+        Aba que não existe mais: só a principal vem para a frente."""
+        if not protocolo.tid_valido(body.tid):
+            raise HTTPException(400, M("aba.nao_encontrada"))
+        term = app.state.terminais.obter(body.tid)
+        jid = _janela_que_hospeda(body.tid) if term is not None else None
+        focar = None
+        if jid:
+            with app.state.janelas_trava:
+                focar = getattr(app.state.janelas_handles.get(jid), "focar", None)
+        if not callable(focar):
+            focar = app.state.focar_principal
+        focou = False
+        if callable(focar):
+            try:
+                focar()
+                focou = True
+            except Exception:  # noqa: BLE001 — janela fechando: o push ainda ativa a aba
+                pass
+        if term is None:
+            return {"ok": False, "motivo": "aba_nao_encontrada", "focou": focou}
+        app.state.push.publicar("ativar_aba", body.tid, janela=jid)
+        return {"ok": True, "janela": jid, "focou": focou}
 
     @app.delete("/api/janelas/{janela_id}")
     def trazer_de_volta(janela_id: str) -> dict[str, Any]:

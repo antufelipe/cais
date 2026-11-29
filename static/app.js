@@ -11656,12 +11656,25 @@ function ligarPush() {
     vigiarPush();
     if (voltou) agendarPolling(); // ritmo de rede de segurança
     if (!m || m.tipo === "ping") return;
+    if (m.tipo === "ativar_aba") ativarAbaPeloProtocolo(m);
     if (["aba_aberta", "aba_fechada", "ola", "ressincronizar"].includes(m.tipo)
       || (m.tipo === "evento" && ["SessionStart", "SessionEnd", "Stop", "UserPromptSubmit"].includes(m.evento))) push.sessoes = true;
     sincronizarPeloPush();
   };
   // erro sempre vem seguido de close; o close (token recusado, servidor caiu ou reiniciou) refaz com espera
   es.onclose = () => { if (push.es === es) derrubarPush(); };
+}
+
+/**
+ * Clique no toast do Windows (cais://aba/<tid> → POST /api/protocolo/focar): o servidor já trouxe a janela que
+ * hospeda a aba para a frente; só ela ativa (`janela` ausente = a principal). Aba ainda não montada aqui:
+ * sincroniza antes.
+ */
+function ativarAbaPeloProtocolo(m) {
+  if ((m.janela || null) !== (MODO_JANELA?.id || null) || typeof m.tid !== "string") return;
+  const ir = () => { if (estado.terminais.has(m.tid)) ativarAba(m.tid); };
+  if (estado.terminais.has(m.tid)) ir();
+  else sincronizarTerminais().then(ir).catch(() => {});
 }
 
 function derrubarPush() {

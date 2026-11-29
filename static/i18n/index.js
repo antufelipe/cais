@@ -27,7 +27,7 @@
       var m = /[?&]v=([^&#]+)/.exec((document.currentScript && document.currentScript.src) || "");
       if (m) return decodeURIComponent(m[1]);
     } catch (e) {}
-    return "4.6.4-codex";
+    return "4.6.5-protocolo";
   })();
 
   var dicionarios = {};   // codigo -> { nome, textos }

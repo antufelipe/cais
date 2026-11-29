@@ -1,7 +1,9 @@
 # Cais V1 - inicia o app (janela nativa, sem console).
 # Uso:
 #   Clique direito > "Executar com o PowerShell"   ou   powershell -ExecutionPolicy Bypass -File ".\Iniciar-Cais.ps1"
-#   -Atalho    cria/atualiza o atalho "Cais" na Area de Trabalho (com o icone do app)
+#   -Atalho    cria/atualiza o atalho "Cais" na Area de Trabalho (com o icone do app) e registra o
+#              protocolo cais:// em HKCU\Software\Classes\cais (clicar no aviso do Windows leva a aba)
+#   -RemoverProtocolo  apaga HKCU\Software\Classes\cais (so se for do Cais) e sai, sem abrir o app
 #   -Console   abre com console (para ver erros)
 #   -Navegador abre no navegador padrao em vez da janela nativa
 # Dados: %LOCALAPPDATA%\Cais (override: variavel CO_DATA_DIR). Na primeira execucao, se existir
@@ -10,7 +12,8 @@
 param(
     [switch]$Atalho,
     [switch]$Console,
-    [switch]$Navegador
+    [switch]$Navegador,
+    [switch]$RemoverProtocolo
 )
 $ErrorActionPreference = "Continue"
 $app = $PSScriptRoot
@@ -23,6 +26,24 @@ function Sair-ComErro([string]$msg) {
     Write-Host "ERRO: $msg" -ForegroundColor Red
     Read-Host "Pressione Enter para fechar" | Out-Null
     exit 1
+}
+
+# 0. -RemoverProtocolo: so desfaz o registro do cais:// e sai (nao prepara ambiente nem abre o app)
+if ($RemoverProtocolo) {
+    if (Test-Path $py) {
+        & $py (Join-Path $app "co\protocolo.py") --remover
+        exit $LASTEXITCODE
+    }
+    # sem o ambiente Python: o mesmo cuidado (so apaga se o comando registrado tem exatamente a forma que o
+    # handler do Cais grava; mesma regex de _COMANDO_RE em co\protocolo.py)
+    $chave = "HKCU:\Software\Classes\cais"
+    if (-not (Test-Path $chave)) { Write-Host "protocolo cais:// nao estava registrado"; exit 0 }
+    $cmd = (Get-ItemProperty -Path "$chave\shell\open\command" -ErrorAction SilentlyContinue).'(default)'
+    $formaCais = '^"[^"]+\\pythonw?\.exe" "[^"]+\\co\\protocolo\.py" --data-dir "([^"]+)" "%1"$'
+    if (-not $cmd -or $cmd -notmatch $formaCais) { Write-Warning "HKCU\Software\Classes\cais nao e do Cais: nada removido"; exit 1 }
+    Remove-Item -Path $chave -Recurse -Force
+    Write-Host "protocolo cais:// removido"
+    exit 0
 }
 
 # 1. Ambiente virtual + dependencias (so na primeira vez ou quando requirements muda)
@@ -79,6 +100,14 @@ if ($Atalho) {
     & $py (Join-Path $app "co\icone.py") --atalho $lnk
     if ($LASTEXITCODE -ne 0) { Write-Warning "Nao foi possivel gravar o AppUserModelID no atalho." }
     Write-Host "Atalho criado: $lnk"
+    # Protocolo cais:// (HKCU, sem admin): o clique no aviso do Windows abre co\protocolo.py, que leva a aba
+    # no Cais aberto nesta pasta de dados. Desfazer: Iniciar-Cais.ps1 -RemoverProtocolo
+    # Pasta com barra no fim: o PowerShell 5.1 poe aspas num argumento com espaco e a barra antes da aspa vira
+    # aspa literal no lado nativo. "\." no lugar da barra da a mesma pasta (abspath normaliza, raiz de drive inclusa).
+    $dadosArg = $env:CO_DATA_DIR
+    if ($dadosArg.EndsWith("\")) { $dadosArg = $dadosArg.TrimEnd("\") + "\." }
+    & $py (Join-Path $app "co\protocolo.py") --registrar --data-dir $dadosArg
+    if ($LASTEXITCODE -ne 0) { Write-Warning "Nao foi possivel registrar o protocolo cais://." }
 }
 
 # 5. Abre o app

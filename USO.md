@@ -69,6 +69,8 @@ Na primeira vez o script cria `centro-operacoes\.venv` e instala as dependência
 
 Se o PowerShell bloquear o script (`execution policy`), rode uma vez: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
+**Atalho e clique no aviso.** `Iniciar-Cais.ps1 -Atalho` cria o atalho "Cais" na Área de Trabalho e registra o protocolo `cais://` só para o seu usuário (`HKCU\Software\Classes\cais`, sem pedir administrador): é ele que faz o clique no aviso do Windows abrir a aba certa. Para desfazer: `Iniciar-Cais.ps1 -RemoverProtocolo` (apaga só esse registro e não abre o app). Se você mover a pasta do app, rode `-Atalho` de novo.
+
 O app só escuta em `127.0.0.1` e exige um token gerado a cada partida; fechar a janela encerra o servidor e pede a cada agente para sair antes de fechar o terminal.
 
 ## 5. Primeiros passos
@@ -137,7 +139,7 @@ Cada aba de agente completo mostra o que está acontecendo:
 
 Abas de agente básico mostram o selo **estado básico**: ficam "aberto" até o agente encerrar.
 
-O título da janela mostra `(N)` com as abas que precisam de você, e a lateral destaca o Projeto correspondente. Se o app fechar ou cair com conversas do Claude Code abertas, na próxima partida ele oferece **Reabrir**.
+O título da janela mostra `(N)` com as abas que precisam de você, e a lateral destaca o Projeto correspondente. Com o app sem foco, uma aba que precisa de você pisca o botão na barra de tarefas e mostra um aviso do Windows; **clicar no aviso traz o Cais para a frente na aba que avisou** (num aviso agrupado, a primeira), desde que o protocolo `cais://` esteja registrado (seção 4). Se o app fechar ou cair com conversas do Claude Code abertas, na próxima partida ele oferece **Reabrir**.
 
 ### Bordo (o painel à direita)
 
@@ -215,4 +217,5 @@ Para começar do zero, feche o app e apague `%LOCALAPPDATA%\CentroOperacoes`.
 | A aba continua com o começo do prompt | o título pelo assunto leva alguns segundos (mais com a máquina carregada); veja `%LOCALAPPDATA%\CentroOperacoes\titulo.log` — cada tentativa fica registrada |
 | O anexo foi para outra pasta | sem permissão para criar `C:\CentroOperacoes`, o app usa `%LOCALAPPDATA%\CentroOperacoes\anexos`; para escolher, defina `CO_ANEXOS_DIR`. O aviso do anexo tem "Mostrar na pasta" |
 | Colar não faz nada | a área de transferência não tem texto nem imagem (o app avisa); se for texto de outro app que usa formato próprio, copie de novo como texto |
+| Clicar no aviso do Windows não abre a aba | o protocolo `cais://` não está registrado ou aponta para outra pasta: rode `Iniciar-Cais.ps1 -Atalho` de novo. Com o Cais fechado, o clique só abre o app |
 | Aba avisa "Servidor desconectado" | o app tenta reconectar sozinho; se o servidor reiniciou, ele oferece reabrir as abas |

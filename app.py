@@ -30,7 +30,7 @@ if sys.stdout is None or sys.stderr is None:
 
 import uvicorn  # noqa: E402
 
-from co import config  # noqa: E402
+from co import config, protocolo  # noqa: E402
 from co.server import criar_app  # noqa: E402
 
 
@@ -144,6 +144,14 @@ def main() -> int:
         destacadas.append(w)
         return JanelaNativa(w)
 
+    # Clique no toast (cais://aba/<tid>): a rota de foco traz a principal para a frente (JanelaNativa restaura
+    # quando minimizada). Criada junto com a janela principal, mais abaixo.
+    principal: dict = {"h": None}
+
+    def focar_principal() -> None:
+        if principal["h"] is not None:
+            principal["h"].focar()
+
     # A porta vem antes do app: o hook HTTP do agente (hook-settings.json) aponta para ela.
     porta = args.port or porta_livre()
     app = criar_app(
@@ -152,8 +160,14 @@ def main() -> int:
         iniciar_titulos=True,
         porta=porta,
         abrir_janela=None if args.browser else abrir_janela,
+        focar_principal=None if args.browser else focar_principal,
     )
     servidor = subir_servidor(app, porta)
+    # O handler do protocolo cais:// (co/protocolo.py) acha esta instância por aqui; apagado na saída.
+    try:
+        protocolo.escrever_instancia(config.data_dir(), porta, token)
+    except Exception:
+        pass
     url = f"http://127.0.0.1:{porta}/?token={token}"
 
     try:
@@ -175,6 +189,7 @@ def main() -> int:
             )
             # Toda janela criada pelo app passa por registrar_icone (WM_SETICON ao ser mostrada).
             icone.registrar_icone(janela["w"])
+            principal["h"] = JanelaNativa(janela["w"])
 
             # O pywebview só encerra quando TODAS as janelas fecham: fechar a principal
             # fecha as destacadas (senão o processo fica vivo com uma janela sem rail).
@@ -200,6 +215,10 @@ def main() -> int:
     except KeyboardInterrupt:
         pass
     finally:
+        try:
+            protocolo.remover_instancia(config.data_dir())
+        except Exception:
+            pass
         app.state.terminais.fechar_todos()
         # json MCP do túnel por aba (leva o token desta execução): sem abas, nenhum serve mais a ninguém.
         # Crash não passa aqui; a partida seguinte limpa (criar_app → limpar_configs_tunel_orfas).

@@ -33,14 +33,15 @@ pacote precisa do AUMID registrado em HKCU\\Software\\Classes\\AppUserModelId\\<
 o mesmo padrão do Firefox. A chave só é gravada quando o Windows aceita notificações (sonda `.Setting`) e
 na hora do primeiro toast; nenhum atalho é criado.
 
-Clicar na notificação não foca a aba, de propósito. Os caminhos possíveis e por que ficaram de fora:
-ativação por protocolo (cais://) exige registrar o esquema em HKCU\\Software\\Classes; ativação em segundo
-plano/primeiro plano de app sem pacote exige um ativador COM registrado (CLSID em HKCU + ToastActivatorCLSID
-no atalho); e o evento Activated em memória só dispara no processo que mostrou o toast enquanto ele vive —
-aqui é um powershell de curta duração, e mantê-lo vivo (um host PowerShell permanente lendo comandos) seria
-um processo a mais sem nenhum jeito de validar nesta máquina (notificações desligadas: DisabledForUser).
-Clicar só dispensa o toast; o flash e o selo levam o usuário de volta, e o Ctrl+Shift+A e o toast fixo de
-N1 dentro do app levam à aba.
+Clicar na notificação leva à aba: o toast sai com launch="cais://aba/<tid>" e activationType="protocol"
+(no N1 e no PRONTO agrupados e no lembrete, a primeira aba do lote). O Windows abre a URL pelo esquema
+registrado em HKCU\\Software\\Classes\\cais (o Iniciar-Cais.ps1 -Atalho registra; -RemoverProtocolo apaga), que
+chama o handler co/protocolo.py: ele valida a URL, acha a instância viva pelo instancia.json da pasta de dados
+e pede POST /api/protocolo/focar (foca a janela que hospeda a aba e o push manda o front ativá-la). Sem o
+esquema registrado para ESTE handler e ESTA pasta de dados (conferido a cada toast, só leitura), o toast sai
+sem launch e o clique só dispensa, como antes. Ativação em segundo plano (ativador COM com
+CLSID + ToastActivatorCLSID no atalho) e o evento Activated em memória (o powershell do toast é de curta
+duração) seguem de fora: o protocolo cobre o clique sem processo a mais.
 
 Tudo tolerante a falha: aviso nunca derruba o app nem a ponte.
 """
@@ -56,9 +57,9 @@ import threading
 import time
 from pathlib import Path
 from typing import Any, Callable
-from xml.sax.saxutils import escape
+from xml.sax.saxutils import escape, quoteattr
 
-from co import icone
+from co import config, icone, protocolo
 from co.selo import Selo
 
 JUNTAR_N1_S = 1.5          # N1 em rajada (vários pedidos de permissão juntos): uma notificação só
@@ -105,13 +106,18 @@ def limpar_texto(texto: Any, maximo: int) -> str:
     return s if len(s) <= maximo else s[: maximo - 1].rstrip() + "…"
 
 
-def xml_toast(titulo: str, corpo: str = "") -> str:
-    """XML ToastGeneric silencioso (o som é o do Cais). Textos escapados como conteúdo de nó."""
+def xml_toast(titulo: str, corpo: str = "", tid: str | None = None) -> str:
+    """XML ToastGeneric silencioso (o som é o do Cais). Textos escapados como conteúdo de nó.
+
+    Com `tid` de aba válido: launch="cais://aba/<tid>" activationType="protocol" (o clique leva à aba, pelo
+    handler co/protocolo.py). tid fora do formato: o toast sai sem launch (o clique só dispensa)."""
     t = escape(limpar_texto(titulo, MAX_TITULO))
     c = limpar_texto(corpo, MAX_CORPO)
     linha2 = f"<text>{escape(c)}</text>" if c else ""
+    url = protocolo.url_da_aba(tid)
+    abre = f'<toast launch={quoteattr(url)} activationType="protocol">' if url else "<toast>"
     return (
-        '<toast><visual><binding template="ToastGeneric">'
+        abre + '<visual><binding template="ToastGeneric">'
         f"<text>{t}</text>{linha2}"
         '</binding></visual><audio silent="true"/></toast>'
     )
@@ -219,6 +225,7 @@ class Avisos:
         app_id: str = icone.APP_ID,
         windows: bool | None = None,
         selo: Selo | None = None,
+        protocolo_registrado: Callable[[], bool] | None = None,
     ) -> None:
         self.windows = (sys.platform == "win32") if windows is None else windows
         self.pid = os.getpid() if pid is None else pid
@@ -246,6 +253,8 @@ class Avisos:
         self._lembrete_timer: Any = None
         self.pontes: list[Any] = []  # ApiJanela vivas (lembrete de janela que fechou: outra confere)
         self.selo = selo if selo is not None else Selo(windows=self.windows)
+        # o toast só leva launch="cais://..." quando o clique chega a ESTA instância (handler e pasta de dados)
+        self._protocolo_registrado = protocolo_registrado or (lambda: protocolo.registrado_para(config.data_dir()))
 
     # ---- peças Win32 -----------------------------------------------------------------------
 
@@ -325,24 +334,31 @@ class Avisos:
             self._sonda = (agora, valor)
         return valor
 
-    def _mostrar_toast(self, titulo: str, corpo: str, tag: str) -> bool:
+    def _mostrar_toast(self, titulo: str, corpo: str, tag: str, tid: str | None = None) -> bool:
         if self.estado_toast() != "Enabled":
             return False
         if not self._registrado:
             self._registrado = bool(self._registrar())
         env = {
-            "CAIS_TOAST_XML": xml_toast(titulo, corpo),
+            "CAIS_TOAST_XML": xml_toast(titulo, corpo, tid if tid and self._protocolo_ok() else None),
             "CAIS_TOAST_TAG": limpar_texto(tag, 60) or "cais",
             "CAIS_TOAST_APP": self.app_id,
         }
         codigo, _ = self._rodar_ps(_PS_TOAST, env)
         return codigo == 0
 
-    def _enviar(self, titulo: str, corpo: str, tag: str) -> None:
+    def _protocolo_ok(self) -> bool:
+        try:
+            return bool(self._protocolo_registrado())
+        except Exception:
+            return False
+
+    def _enviar(self, titulo: str, corpo: str, tag: str, tid: str | None = None) -> None:
+        """`tid`: a aba que o clique abre (num lote, a primeira)."""
         with self._trava:
-            self.enviados.append({"titulo": titulo, "corpo": corpo, "tag": tag})
+            self.enviados.append({"titulo": titulo, "corpo": corpo, "tag": tag, "tid": tid or ""})
             del self.enviados[:-20]
-        self._em_fundo(lambda: self._mostrar_toast(titulo, corpo, tag))
+        self._em_fundo(lambda: self._mostrar_toast(titulo, corpo, tag, tid))
 
     # ---- política ----------------------------------------------------------------------------
 
@@ -479,7 +495,7 @@ class Avisos:
         if not regs:
             return
         titulo, corpo = self._texto_grupo([r["item"] for r in regs])
-        self._enviar(titulo, corpo, "lembrete")
+        self._enviar(titulo, corpo, "lembrete", regs[0]["tid"])
         for r in regs:
             if r["hwnd"] and self.piscar(r["hwnd"]):
                 with self._trava:
@@ -522,7 +538,7 @@ class Avisos:
         if not itens or self.foco_no_app():
             return
         titulo, corpo = self._texto_grupo(itens)
-        self._enviar(titulo, corpo, "n1")
+        self._enviar(titulo, corpo, "n1", itens[0]["tid"])
 
     def _soltar_pronto(self) -> None:
         with self._trava:
@@ -532,7 +548,7 @@ class Avisos:
         with self._trava:
             self._ult_pronto = self._relogio()
         titulo, corpo = self._texto_grupo(itens)
-        self._enviar(titulo, corpo, "pronto")
+        self._enviar(titulo, corpo, "pronto", itens[0]["tid"])
 
 
 class ApiJanela:

@@ -97,6 +97,12 @@ Testes, a partir de `centro-operacoes`:
 
 Os testes não abrem PTY nem agente de verdade e só rodam no Windows (`pywinpty`).
 
+### Atalho e protocolo `cais://`
+
+`Iniciar-Cais.ps1 -Atalho` cria o atalho "Cais" na Área de Trabalho e registra o protocolo `cais://` em `HKCU\Software\Classes\cais` (`URL Protocol`, `DefaultIcon`, `shell\open\command` = `"<venv>\Scripts\pythonw.exe" "<app>\co\protocolo.py" --data-dir "<dados>" "%1"`; só HKCU, sem admin). Com ele, clicar no aviso do Windows leva à aba que avisou. `Iniciar-Cais.ps1 -RemoverProtocolo` apaga a chave inteira (com qualquer subchave) e sai sem abrir o app. Nenhum dos dois mexe num `cais://` cujo comando não tenha exatamente essa forma; toda cópia do Cais tem, então o último `-Atalho` (da fonte ou da instalação) fica com o protocolo.
+
+O handler (`co/protocolo.py`) recebe texto de fora, então aceita só `cais://aba/<tid>` (tid = 12 hex, a URL inteira casada por regex; argumento a mais é recusado) e nada da URL vira caminho ou comando. Ele lê `<dados>\instancia.json` (porta, token e pid que o app grava ao subir e apaga ao sair), repassa o direito de primeiro plano ao Cais (`AllowSetForegroundWindow`) e chama `POST /api/protocolo/focar` em `127.0.0.1` com o token. Sem instância viva (sem arquivo, pid morto, conexão recusada, 401 ou 404), abre o Cais nessa pasta de dados, sem parâmetro; instância que aceitou a conexão e não respondeu não ganha um segundo Cais ao lado (o clique não faz nada). O toast só leva o `launch` quando o registro aponta para este handler e para a pasta de dados da instância que avisa.
+
 ## Onde ficam os dados
 
 Fora do repositório, em `%LOCALAPPDATA%\CentroOperacoes` (override: `CO_DATA_DIR`). O nome do diretório ficou da versão anterior **por compatibilidade**: as cópias de segurança são gravadas com caminho absoluto no banco, e trocar a pasta exigiria uma migração.
@@ -267,6 +273,7 @@ Toda rota HTTP exige o token gerado na partida, no header `X-CO-Token` ou em `?t
 | Rota | Uso |
 |---|---|
 | `GET /api/saude` | `{ok, inicio, versao, produto: "Cais"}` (aviso de desconexão) |
+| `POST /api/protocolo/focar` | `{tid}` (12 hex; fora disso 400): clique no aviso do Windows via `cais://aba/<tid>`. Foca a janela que hospeda a aba (a destacada, solta ou pelo grupo; senão a principal, restaurando se minimizada) e publica no push `{tipo: "ativar_aba", tid, janela}`; só a janela indicada ativa a aba (`janela` ausente = a principal). Aba inexistente: `{ok: false, motivo: "aba_nao_encontrada"}` e só a principal vem para a frente |
 | `POST /api/hook` | evento do hook do agente (JSON no corpo; aba/Projeto/CLI nos headers `X-CO-Tid`, `X-CO-Hub`, `X-CO-Origem`, `X-CO-Alvo`, `X-CO-Cli`; header vazio ou `$VAR` literal = ausente). Responde `sessionTitle` só para o Claude Code; senão `{}` |
 | `GET /api/clis` | `[{id, nome, comando, disponivel, personalizado, modos, caps}]`; `caps` = `{id_controlavel, retomar, bifurcar, hooks: "completo"\|"basico", ler_conversa, bifurcar_em_turno, busca, titulo_remoto}` |
 | `GET/POST /api/clis/personalizados`, `PUT/DELETE /api/clis/personalizados/{id}` | comandos personalizados (`{nome, comando, processos}`); as respostas trazem `perfil_id` = `personalizado-<id>`. Inválido → 400, inexistente → 404 |
@@ -353,6 +360,8 @@ Colunas e tabelas novas entram por migração idempotente (`ALTER TABLE … ADD 
 | `co/anexos.py`, `co/area_transferencia.py` | anexos e leitura da área de transferência |
 | `co/repo.py` | abrir URL, pasta, VS Code e anexos |
 | `co/config.py` | nome do produto, diretório de dados, caminhos |
+| `co/avisos.py` | avisos nativos (flash, toast WinRT com `launch="cais://aba/<tid>"`, lembrete de N1) |
+| `co/protocolo.py` | protocolo `cais://`: `instancia.json`, handler (validação da URL, foco na instância viva) e registro em HKCU |
 | `co/voz.py` | voz: instalação sob demanda (`pip --target`), download do modelo, captura (sounddevice) e transcrição (faster-whisper), tudo importado só com a voz ligada |
 | `co/voz_parser.py` | comando de voz: prefixo "Cais", verbos e busca aproximada (rapidfuzz, ou difflib sem ele) contra os nomes vivos; sem LLM |
 | `toolkit/` | plugin do Claude Code do app (skill `titulo-da-sessao`) |
