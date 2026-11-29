@@ -24,7 +24,7 @@ class Capacidades:
     id_controlavel: bool = False  # ID da conversa conhecido antes do spawn
     retomar: bool = False
     bifurcar: bool = False  # "Duplicar" na interface
-    hooks: str = "basico"  # "completo" | "basico"
+    hooks: str = "basico"  # "completo" | "turno" (ATIVO/AGUARDA/PRONTO sem hooks: co/sinais_pty.py) | "basico"
     ler_conversa: bool = False
     bifurcar_em_turno: bool = False
     busca: bool = False
@@ -35,6 +35,8 @@ class Capacidades:
 
 
 CAPS_BASICO = Capacidades()
+HOOKS_TURNO = "turno"
+CAPS_TURNO = Capacidades(hooks=HOOKS_TURNO)
 
 
 def dividir_comando(comando: str) -> list[str]:
@@ -88,6 +90,10 @@ class PerfilCLI:
 
     def aceita_prompt(self) -> bool:
         return False
+
+    def fonte_sinais(self) -> str | None:
+        """Estado de turno lido da saída do PTY (co/sinais_pty.py); None = não lê."""
+        return None
 
     def suporta_tunel(self) -> bool:
         """O launcher injeta o servidor MCP do túnel na linha deste CLI (co/tunel_mcp.py)."""

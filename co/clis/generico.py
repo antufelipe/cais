@@ -23,6 +23,7 @@ class Generico(PerfilCLI):
         caps: Capacidades = CAPS_BASICO,
         flags_workspace: bool = False,
         tunel_codex: bool = False,
+        sinais_codex: bool = False,
     ) -> None:
         self.id = id
         self.nome = nome or id
@@ -35,6 +36,8 @@ class Generico(PerfilCLI):
         self.flags_workspace = flags_workspace
         # Túnel: `-c mcp_servers.cais.*` na linha (Codex). Cursor/Gemini: registro global.
         self.tunel_codex = tunel_codex
+        # Estado de turno: `-c tui.notification*` (OSC 9) na linha e o título lido do PTY (co/sinais_pty.py).
+        self.sinais_codex = sinais_codex
 
     @property
     def comando(self) -> str:
@@ -45,6 +48,9 @@ class Generico(PerfilCLI):
 
     def suporta_tunel(self) -> bool:
         return self.tunel_codex
+
+    def fonte_sinais(self) -> str | None:
+        return "codex" if self.sinais_codex else None
 
     def nomes_processo(self) -> set[str] | None:
         if self._processos is None:
@@ -66,6 +72,8 @@ class Generico(PerfilCLI):
             saida += ["--cd", launcher.ps_quote(workspace["cwd"])]
             for pasta in workspace.get("add_dirs") or []:
                 saida += ["--add-dir", launcher.ps_quote(pasta)]
+        if self.sinais_codex:
+            saida += [launcher.ps_quote(x) for x in launcher.flags_codex_sinais()]
         if tunel and self.tunel_codex:
             saida += [launcher.ps_quote(x) for x in launcher.flags_codex_tunel(tunel)]
         if prompt:

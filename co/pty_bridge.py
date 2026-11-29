@@ -30,7 +30,7 @@ from typing import Any, Callable
 
 from winpty import PtyProcess
 
-from . import clis, launcher, processos
+from . import clis, launcher, processos, sinais_pty
 from .launcher import Lancamento
 
 SCROLLBACK_MAX = 512 * 1024
@@ -133,6 +133,9 @@ class Terminal:
     claude_sumiu_em: float | None = None  # marcador de fim ou ausência > AUSENCIA_S
     claude_codigo: int | None = None  # exit code (marcador)
     otimista: tuple | None = None  # (quando, último evento id[, teto s]) — POST /estado, túnel
+    # Estado de turno lido do PTY (Codex, co/sinais_pty.py): o extrator roda na leitora, o vigia grava.
+    sinais: Any = None
+    vigia_sinais: Any = None
     _cauda: str = ""
 
     def __post_init__(self) -> None:
@@ -163,6 +166,23 @@ class Terminal:
         self.claude_novo_em = self.claude_ausente_desde = self.claude_sumiu_em = None
         self.claude_codigo = None
         self.otimista = None
+        self.reiniciar_sinais(self.partida_em)
+
+    def reiniciar_sinais(self, agora: float | None = None, prompt: bool = False) -> None:
+        """O CLI da aba saiu ou é outro: o detector de turno esquece o anterior (a carga do novo não é turno).
+        `prompt`: aba aberta com prompt (o primeiro spinner já é o turno)."""
+        vigia = self.vigia_sinais
+        if vigia is not None:
+            vigia.enviar(self.tid, "reiniciar_prompt" if prompt else "reiniciar", agora)
+
+    def ver_sinais(self, dado: str) -> None:
+        """Na leitora: só tira os OSC 0/9 do pedaço (um `in` quando não há nenhum) e põe na fila do vigia."""
+        extrator, vigia = self.sinais, self.vigia_sinais
+        if extrator is None or vigia is None:
+            return  # aba fechada (o fechar desliga os dois)
+        achados = extrator.alimentar(dado)
+        if achados:
+            vigia.enviar(self.tid, achados)
 
     def ver_marcador(self, dado: str, agora: float | None = None) -> None:
         """O launcher imprime um OSC com o exit code quando o claude volta ao PowerShell."""
@@ -182,12 +202,20 @@ class Terminal:
             bruto = fim.group(1)
             self.claude_codigo = int(bruto) if bruto.lstrip("-").isdigit() else None
             self.claude_presente = False
+            self.reiniciar_sinais(self.claude_sumiu_em)
             texto = texto[fim.end():]
         self._cauda = texto[-_CAUDA_MARCADOR:]
 
     def observar_claude(self, pids: set[int], agora: float) -> None:
         """Uma passada do vigia: `pids` = claude.exe descendentes do PowerShell da aba agora."""
         novos = pids - self.claude_pids
+        if novos and self.vigia_sinais is not None and self.claude_pids and not (pids & self.claude_pids):
+            # CLI aberto de novo na aba (Codex: o estado vem do PTY, sem SessionStart de hook). Se a saída do
+            # anterior não foi vista (kill e reabertura entre duas passadas), reinicia agora; o "ciclo" grava o
+            # início do novo, e a rodada anterior (Stop velho, turno preso) deixa de valer.
+            if self.claude_sumiu_em is None:
+                self.reiniciar_sinais(agora)
+            self.vigia_sinais.enviar(self.tid, "ciclo", agora)
         if novos:
             self.claude_pids |= novos
             self.claude_novo_em = agora
@@ -204,6 +232,7 @@ class Terminal:
             self.claude_ausente_desde = agora
         if self.claude_sumiu_em is None and agora - self.claude_ausente_desde > AUSENCIA_S:
             self.claude_sumiu_em = self.claude_ausente_desde
+            self.reiniciar_sinais(agora)  # saiu sem marcador (crash, kill): o próximo começa do zero
 
     def resumo(self) -> dict[str, Any]:
         return {
@@ -286,10 +315,26 @@ class GerenciadorTerminais:
         self._nomes_por_cli: dict[str, set[str] | None] = {}
         self._vigia: threading.Thread | None = None
         self._parar = threading.Event()
+        # Quem grava os eventos de turno lidos do PTY (o servidor liga em `ao_sinal(tid, tipo, payload)`).
+        self.ao_sinal: Callable[[str, str, dict[str, Any]], None] | None = None
+        self._sinais: sinais_pty.Vigia | None = None
+
+    def _vigia_sinais(self) -> sinais_pty.Vigia:
+        if self._sinais is None:
+            self._sinais = sinais_pty.Vigia(self._emitir_sinal)
+        return self._sinais
+
+    def _emitir_sinal(self, tid: str, tipo: str, payload: dict[str, Any]) -> None:
+        if self.ao_sinal is not None and tid in self.terminais:
+            self.ao_sinal(tid, tipo, payload)
 
     def abrir(self, hub_id: int, titulo: str, lanc: Lancamento, cols: int = 120, rows: int = 30) -> Terminal:
         proc = PtyProcess.spawn(lanc.argv, cwd=lanc.cwd, env=lanc.env, dimensions=(rows, cols))
         term = Terminal(tid=lanc.tid or uuid.uuid4().hex[:12], hub_id=hub_id, titulo=titulo, lancamento=lanc, proc=proc)
+        if lanc.modo != "shell" and lanc.extra.get("sinais") == sinais_pty.FONTE_CODEX:
+            term.sinais = sinais_pty.Extrator()
+            term.vigia_sinais = self._vigia_sinais()
+            term.reiniciar_sinais(term.criado_em, prompt=bool(lanc.extra.get("sinais_prompt")))
         with self.lock:
             self.terminais[term.tid] = term
         threading.Thread(target=self._ler, args=(term,), daemon=True, name=f"pty-{term.tid}").start()
@@ -379,6 +424,8 @@ class GerenciadorTerminais:
                 continue
             if dado:
                 if term.lancamento.modo != "shell":
+                    if term.sinais is not None:
+                        term.ver_sinais(dado)
                     term.ver_marcador(dado)
                 term._publicar(dado)
             elif not term.proc.isalive():
@@ -399,6 +446,9 @@ class GerenciadorTerminais:
             term = self.terminais.pop(tid, None)
         if not term:
             return
+        vigia, term.vigia_sinais, term.sinais = term.vigia_sinais, None, None
+        if vigia is not None:
+            vigia.enviar(tid, "fechar")  # a leitora ainda pode ler sobras: sem vigia, elas não chegam a ele
         if esperar:
             term.encerrar()
         else:

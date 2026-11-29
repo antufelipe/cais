@@ -710,7 +710,7 @@ function aplicarPendentes() {
 // =========================================================================
 // agentes (perfis de CLI de IA): GET /api/clis
 //   [{id, nome, comando, disponivel, personalizado, modos, caps}]
-//   caps: {id_controlavel, retomar, bifurcar, hooks: "completo"|"basico", ler_conversa,
+//   caps: {id_controlavel, retomar, bifurcar, hooks: "completo"|"turno"|"basico", ler_conversa,
 //          bifurcar_em_turno, busca, titulo_remoto}. As abas trazem cli, cli_nome e caps prontos.
 // =========================================================================
 const CLI_PADRAO = "claude";
@@ -739,8 +739,10 @@ function capsDoCli(id) {
 }
 const capsDaAba = (t) => t?.info?.caps || capsDoCli(t?.info?.cli);
 const capsDaSessao = (s) => capsDoCli(s?.cli);
-/** Aba de agente sem hooks completos: não há "trabalhando"/"precisa de você", só aberto/encerrado. */
-const abaBasica = (t) => t.info.modo !== "shell" && capsDaAba(t).hooks !== "completo";
+/** Aba de agente sem estado de turno: não há "trabalhando"/"precisa de você", só aberto/encerrado.
+ *  "turno" (Codex: título e notificações do TUI lidos do PTY pelo servidor) tem ATIVO/AGUARDA/PRONTO. */
+const temEstadoDeTurno = (caps) => caps.hooks === "completo" || caps.hooks === "turno";
+const abaBasica = (t) => t.info.modo !== "shell" && !temEstadoDeTurno(capsDaAba(t));
 
 function nomeAgente(t) {
   return t?.info?.cli_nome || cliPorId(t?.info?.cli)?.nome || tx("oAgente");
@@ -759,7 +761,7 @@ function glifoAgente({ cli, nome } = {}, classe = "") {
     AG_MONOGRAMA[id] || monograma(n));
 }
 
-/** Selo discreto "estado básico" (agente sem hooks completos). */
+/** Selo discreto "estado básico" (agente sem estado de turno). */
 const seloBasico = () => el("span", { class: "ag-basico", title: dicaBasico() }, tx("estadoBasico"));
 
 const cliUtilizavel = (id) => { const c = id && cliPorId(id); return !!c && c.disponivel !== false; };
@@ -2434,7 +2436,7 @@ function linhaSessao(s, aberta) {
         }, titulo || tx("conversaNova")),
         copia ? el("span", { class: "selo-copia", title: s.pai_session_id ? tx("copiaDe", { pai_session_id: s.pai_session_id }) : tx("copiaOutraConversa") }, tx("copia")) : null,
         externa ? el("span", { class: "selo-fora", title: tx("iniciadaForaApp"), role: "img", "aria-label": tx("iniciadaForaApp") }, icone("log-in")) : null,
-        caps.hooks !== "completo" ? seloBasico() : null),
+        !temEstadoDeTurno(caps) ? seloBasico() : null),
       el("div", { class: "meta-sessao" },
         el("button", {
           class: "id-sessao", type: "button", title: tx("cliqueCopiar", { session_id: s.session_id }),
@@ -4679,7 +4681,7 @@ function observarDigitacao(t, d) {
   const digitou = d.includes("\x1b[200~") || (d.charCodeAt(0) !== 0x1b && /[\r\x20-\x7e\u00a0-\uffff]/.test(d));
   if (digitou && t.preencher) t.preencher = null; // o usu\u00e1rio come\u00e7ou a escrever: o prompt sugerido n\u00e3o entra por cima
   if (t.info.modo !== "shell" && digitou) marcarDigitado(t);
-  if (t.info.modo === "shell" || abaBasica(t)) return; // agente básico: sem hooks para confirmar, sem otimista
+  if (t.info.modo === "shell" || capsDaAba(t).hooks !== "completo") return; // sem hooks para confirmar: sem otimista
   if (d.includes("\x1b[200~")) { // colado (bracketed paste): quebras de linha dentro do colado não enviam
     t.linha += d.replace(/\x1b\[20[01]~/g, "").replace(/[\r\n]+/g, " ");
     return;

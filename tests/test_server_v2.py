@@ -149,7 +149,7 @@ class PerfisNasAbasTests(TesteApi):
         r = self.cli.post(f"/api/hubs/{self.hid}/terminais", json={"modo": "novo", "cli": "codex"})
         self.assertEqual(r.status_code, 200, r.text)
         t = r.json()
-        self.assertEqual((t["cli"], t["cli_nome"], t["caps"]["hooks"], t["session_id"]), ("codex", "Codex CLI", "basico", None))
+        self.assertEqual((t["cli"], t["cli_nome"], t["caps"]["hooks"], t["session_id"]), ("codex", "Codex CLI", "turno", None))
         self.assertEqual(t["titulo"], "A · Codex CLI")
         self.assertEqual(len(self.store.sessoes_do_hub(self.hid)), antes)
         self.assertEqual(self.app.state.terminais.lancados[-1].env[launcher.ENV_CLI], "codex")

@@ -45,6 +45,11 @@ CLIs com hooks "basico" (co/clis, V2): `calcular(..., hooks="basico")` usa só
 o ciclo de vida (SessionStart/SessionEnd, marcador de fim e vigia de processos);
 os nomes dos estados continuam os mesmos.
 
+hooks "turno" (Codex): os eventos de turno vêm do PTY (co/sinais_pty.py) com os nomes
+canônicos (UserPromptSubmit, Stop, Notification permission_prompt) e `origem: "pty"`; não há
+transcript nem otimista. Stop com `interrompido` (o turno parou sem a notificação de fim:
+Esc, pedido recusado) vira concluido com detalhe "interrompido".
+
 Ciclo de vida do claude na aba (onda 4): `claude_ativo`/`saida` vêm do último
 SessionStart/SessionEnd da aba, do marcador de fim que o launcher imprime
 quando o `claude` retorna ao PowerShell e do vigia de processos
@@ -60,6 +65,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+HOOKS_TURNO = "turno"  # co/clis.HOOKS_TURNO (sem importar co.clis aqui)
 ESTADOS = ("trabalhando", "aguardando_subagentes", "concluido", "aguardando_permissao", "ocioso", "erro", "claude_saiu", "encerrado")
 NOTIF_BLOQUEIO = {"permission_prompt", "elicitation_dialog", "agent_needs_input"}
 # Estados que pedem ação do usuário (contador na janela, badge do hub).
@@ -105,7 +111,8 @@ def de_eventos(eventos: list[dict[str, Any]]) -> dict[str, Any] | None:
             # Shell de fundo sozinho não segura a aba: um servidor de dev nunca termina.
             bg = [x for x in (p.get("background_tasks") or []) if isinstance(x, dict)]
             sub = sum(1 for x in bg if x.get("type") == "subagent")
-            res = _res("aguardando_subagentes" if sub else "concluido", ev, p.get("last_assistant_message"))
+            texto = p.get("last_assistant_message") or (DET_INTERROMPIDO if p.get("interrompido") else None)
+            res = _res("aguardando_subagentes" if sub else "concluido", ev, texto)
             if bg:
                 res["segundo_plano"] = {"subagentes": sub, "shells": len(bg) - sub, "itens": bg}
             return res
@@ -283,6 +290,7 @@ def calcular(
     nenhum hook chegou depois — já validado pelo servidor (co/server.py).
     `hooks="basico"` (CLI sem hooks de turno, co/clis): só o ciclo de vida
     (ocioso / claude_saiu / encerrado); eventos de turno e o otimista não contam.
+    `hooks="turno"` (Codex, eventos lidos do PTY): os eventos de turno contam; sem otimista nem transcript.
     Redes de segurança (só leem arquivo quando o estado pede, por isso callables):
     `subagentes_mtime()` = maior mtime dos transcripts de subagentes (SUBAG preso);
     `subagentes_confirmados(ids)` = algum dos ids running do último Stop segue aberto por hook (sem
@@ -299,7 +307,8 @@ def calcular(
     UserPromptSubmit) vira "trabalhando" desde o pedido, evento "Notification".
     """
     if hooks != "completo":
-        eventos = [ev for ev in eventos if ev.get("tipo") in ("SessionStart", "SessionEnd")]
+        if hooks != HOOKS_TURNO:
+            eventos = [ev for ev in eventos if ev.get("tipo") in ("SessionStart", "SessionEnd")]
         otimista_desde = None
         mtime_transcript = None
     saida = saida_do_claude(eventos, claude)

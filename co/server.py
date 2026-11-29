@@ -529,6 +529,21 @@ def criar_app(
     def st() -> Store:
         return app.state.store
 
+    def _gravar_sinal(tid: str, tipo: str, payload: dict[str, Any]) -> None:
+        """Evento de turno lido do PTY (Codex, co/sinais_pty.py): grava como o hook gravaria e cutuca o push.
+        Roda na thread do vigia de sinais (nunca na leitora do PTY); a conexão SQLite é aberta e fechada aqui."""
+        term = app.state.terminais.obter(tid)
+        if term is None:
+            return
+        try:
+            st().registrar_evento(term.lancamento.session_id or "", tipo, payload, tid=tid)
+        finally:
+            st().liberar_thread()
+        app.state.push.publicar(CUTUCAR)
+
+    app.state.gravar_sinal = _gravar_sinal  # testes trocam o gerenciador e religam por aqui
+    app.state.terminais.ao_sinal = _gravar_sinal
+
     @app.middleware("http")
     async def exigir_token(request: Request, call_next):
         if request.url.path.startswith("/api/"):

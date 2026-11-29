@@ -16,7 +16,7 @@ Aplicativo desktop para Windows que organiza as sessões dos CLIs de IA usados n
 | Agente | Comando | Nível | Vigia de processo | Mensagem inicial |
 |---|---|---|---|---|
 | **Claude Code** | `claude` (ou `CO_CLAUDE_BIN`) | **completo** | `claude.exe` | sim |
-| Codex CLI | `codex --no-alt-screen` | básico | `codex.exe` | sim (posicional) |
+| Codex CLI | `codex --no-alt-screen` | básico + **turno** | `codex.exe` | sim (posicional) |
 | Cursor Agent | `cursor-agent` | básico | desligado (roda sobre `node`) | sim (posicional) |
 | Gemini CLI | `gemini` | básico | desligado (roda sobre `node`) | não |
 | Comando personalizado | o que você cadastrar (ex.: `aider --model sonnet`) | básico | deduzido do executável, ou a lista de processos informada | não |
@@ -29,7 +29,7 @@ O botão **Nova conversa** abre o agente padrão do Projeto; sem padrão, o últ
 |---|---|---|
 | Abrir conversa nova na pasta do Projeto, numa aba | sim | sim |
 | Saber quando o agente encerrou (o terminal segue aberto) | sim | sim — marcador de fim e vigia de processos |
-| Estado vivo: trabalhando / concluído / precisa de você / erro | sim, pelos hooks do Claude Code | não: a aba mostra só "aberto (estado básico)" e "encerrou" |
+| Estado vivo: trabalhando / concluído / precisa de você / erro | sim, pelos hooks do Claude Code | Codex: trabalhando / concluído / precisa de você (aprovação), lidos do título e das notificações OSC 9 do TUI no terminal (`-c tui.notification*` só na linha da aba; sem erro; um `codex` digitado à mão na aba não tem as notificações e todo fim aparece como "concluído (interrompido)"). Os demais: não, a aba mostra só "aberto (estado básico)" e "encerrou" |
 | ID da conversa conhecido antes de abrir | sim (`--session-id`) | não |
 | Histórico, leitor de conversa, Linha do tempo | sim | não (a conversa não é registrada) |
 | Retomar, Retomar aqui, Duplicar, Duplicar daqui | sim | não |

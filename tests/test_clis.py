@@ -29,7 +29,9 @@ class RegistroTests(TesteIsolado):
                                                              "bifurcar_em_turno", "busca", "titulo_remoto")))
         cx = clis.obter("codex")
         self.assertEqual((cx.caps.hooks, cx.caps.retomar, cx.caps.bifurcar, cx.caps.id_controlavel),
-                         ("basico", False, False, False))
+                         ("turno", False, False, False))
+        self.assertEqual(cx.fonte_sinais(), "codex")
+        self.assertIsNone(clis.obter("gemini").fonte_sinais())
         self.assertEqual(clis.obter("cursor-agent").comando, "cursor-agent")
         self.assertIs(clis.obter(None), cl, "padrão: claude")
 
@@ -101,7 +103,12 @@ class LauncherGenericoTests(TesteIsolado):
 
     def test_codex_novo(self):
         lanc = launcher.montar(self.hub(), "novo", cli="codex", agora=datetime(2026, 9, 29, 18, 5))
-        self.assertEqual(lanc.linha, "& 'codex' '--no-alt-screen'")
+        self.assertEqual(lanc.linha, "& 'codex' '--no-alt-screen' '-c' 'tui.notifications=true' "
+                                     "'-c' 'tui.notification_method=''osc9''' '-c' 'tui.notification_condition=''always'''")
+        self.assertEqual(lanc.extra.get("sinais"), "codex", "a aba lê o estado de turno do PTY")
+        self.assertNotIn("sinais_prompt", lanc.extra)
+        com_prompt = launcher.montar(self.hub(), "novo", cli="codex", prompt="Responda ok")
+        self.assertTrue(com_prompt.extra.get("sinais_prompt"), "aba com prompt: o primeiro spinner é o turno")
         self.assertEqual(lanc.comando, f"{launcher.DEFINICAO_FIM}; {lanc.linha}; {launcher.FUNCAO_FIM}")
         self.assertEqual(base64.b64decode(lanc.argv[4]).decode("utf-16-le"), lanc.comando)
         self.assertIsNone(lanc.session_id, "codex: ID só depois do spawn")

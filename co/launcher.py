@@ -490,6 +490,19 @@ def flags_codex_tunel(tunel: dict) -> list[str]:
     return saida
 
 
+# Notificações do TUI do Codex como OSC 9 na saída (fim de turno, pedido de aprovação): co/sinais_pty.py.
+# Só nesta linha (-c), nunca no ~/.codex/config.toml; "always" porque o foco do xterm não chega ao TUI.
+SINAIS_CODEX = (("tui.notifications", "true"), ("tui.notification_method", "osc9"), ("tui.notification_condition", "always"))
+
+
+def flags_codex_sinais() -> list[str]:
+    """`-c tui.notifications=true -c tui.notification_method='osc9' -c tui.notification_condition='always'`."""
+    saida: list[str] = []
+    for chave, valor in SINAIS_CODEX:
+        saida += ["-c", f"{chave}={valor if valor == 'true' else toml_str(valor)}"]
+    return saida
+
+
 def contexto_workspace(hub: dict, idioma: str | None = None) -> dict | None:
     """Contexto de lançamento de um hub workspace (`tipo`, `pastas` e `pasta` = cwd desta conversa)."""
     return workspaces.contexto_lancamento(hub, config.data_dir(), idioma)
@@ -605,7 +618,10 @@ def montar(
         linha=linha,
         comando=comando,
         extra={**({"alvo": session_id} if modo in ("resume", "fork") else {}), **({"workspace": ws} if ws else {}),
-               **({"tunel": tun} if tun else {})},
+               **({"tunel": tun} if tun else {}),
+               **({"sinais": perfil.fonte_sinais()} if modo != "shell" and perfil.fonte_sinais() else {}),
+               # aba aberta com prompt: o detector de turno (co/sinais_pty.py) conta o primeiro spinner como turno
+               **({"sinais_prompt": True} if prompt and modo != "shell" and perfil.fonte_sinais() else {})},
         tid=tid,
         cli=perfil.id,
         nomes_processo=frozenset(nomes) if nomes else None,
