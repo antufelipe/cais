@@ -2863,7 +2863,9 @@ def criar_app(
     # ---- restauração automática na partida ---------------------------------------
     #   O front pede as levas (POST .../proximos) depois de a janela aparecer; cada leva abre as próximas abas
     #   pendentes das execuções de origem, na ordem, sob uma trava (F5 no meio não abre duas vezes). Cada linha
-    #   é resolvida antes de abrir: falha vira aviso e não insiste na próxima partida.
+    #   é resolvida antes de abrir: falha vira aviso e não insiste na próxima partida. Exceção: pasta do Projeto
+    #   ausente agora (disco externo, OneDrive) adia a linha sem resolver; ela volta na partida seguinte.
+    #   Preferência desligada na partida: esta execução não restaura (nem num F5 depois de religar).
 
     def _retomar_ligado() -> bool:
         return st().preferencia(PREF_RETOMAR, "1") != "0"
@@ -2913,10 +2915,13 @@ def criar_app(
     def _descartar_outros_da_partida() -> int:
         """Faixa: Terminais e agentes das origens não são oferecidos nela; decidir a faixa (reabrir ou "Agora
         não") os descarta também, senão voltariam numa partida depois (a execução vazia cai na de antes)."""
-        if not app.state.origens_partida:
+        # com a restauração automática nesta partida, Terminais e agentes já foram tratados por ela (e os adiados
+        # por pasta ausente precisam sobreviver para a próxima partida)
+        if not app.state.origens_partida or app.state.restauracao_origens:
             return 0
         tids = [t["tid"] for t in st().terminais_para_restaurar(app.state.execucao, app.state.origens_partida)
-                if t["modo"] == "shell" or (t.get("cli") or clis.PADRAO) != clis.PADRAO]
+                if (t["modo"] == "shell" or (t.get("cli") or clis.PADRAO) != clis.PADRAO)
+                and t["tid"] not in app.state.restauracao_adiadas]
         return st().resolver_terminais(tids, FECHADO_DESCARTADO) if tids else 0
 
     def _hub_da_linha(t: dict[str, Any]) -> dict[str, Any] | None:

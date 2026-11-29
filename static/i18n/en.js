@@ -604,7 +604,7 @@ CO_I18N.registrar("en", "English", {
   },
   "naoReabriu": "Didn't reopen “{v}”: {motivo}",
   "reabrirGrupo": "Reopen group",
-  "reabrirGrupoNome": "Reopen the {nome} group",
+  "reabrirGrupoNome": "Reopen group {nome}",
   "grupoConversas": "{nome} · {plural}",
   "conversasN": {
     "one": "1 conversation",

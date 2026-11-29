@@ -614,7 +614,7 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   },
   "naoReabriu": "Não reabriu “{v}”: {motivo}",
   "reabrirGrupo": "Reabrir grupo",
-  "reabrirGrupoNome": "Reabrir o grupo {nome}",
+  "reabrirGrupoNome": "Reabrir grupo {nome}",
   "grupoConversas": "{nome} · {plural}",
   "conversasN": {
     "=1": "1 conversa",

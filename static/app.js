@@ -7144,6 +7144,10 @@ async function retomarOuOferecer({ reiniciou = false } = {}) {
       if (novoSalvo && estado.terminais.has(novoSalvo) && !usuarioMudou() && estado.abaAtiva !== novoSalvo) {
         ativarAba(novoSalvo);
         abaEsperada = estado.abaAtiva;
+      } else if (r.abertos?.length && estado.terminais.has(estado.abaAtiva)) {
+        // membros do grupo à vista chegaram nesta leva: a grade se completa sem clique e sem trocar o foco
+        const g = grupoDaAba(estado.abaAtiva);
+        if (g && (r.grupos || []).some((d) => d.id === g.id)) { mostrarGrupoDaAba(estado.abaAtiva); aplicarGrade(); }
       }
       for (const a of r.avisos || []) {
         const nome = a.titulo || (a.tipo === "terminal" ? tx("terminal") : a.tipo === "claude" ? "Claude" : tx("oAgente2"));

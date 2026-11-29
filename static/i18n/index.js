@@ -27,7 +27,7 @@
       var m = /[?&]v=([^&#]+)/.exec((document.currentScript && document.currentScript.src) || "");
       if (m) return decodeURIComponent(m[1]);
     } catch (e) {}
-    return "4.7.1-retomar";
+    return "4.7.2-retomar";
   })();
 
   var dicionarios = {};   // codigo -> { nome, textos }

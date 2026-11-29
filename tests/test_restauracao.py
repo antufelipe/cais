@@ -271,6 +271,24 @@ class RestauracaoTests(TesteApi):
         self.assertEqual(self.cli.get("/api/restauracao").json()["itens"], [],
                          "o que o usuário dispensou não volta duas partidas depois")
 
+    def test_adiada_por_pasta_sobrevive_a_faixa(self):
+        c = self._abrir(modo="novo")
+        self._com_conversa(c, "na faixa")
+        sh = self._abrir(modo="shell")
+        self._reiniciar_app()
+        pasta = self.store.hub(self.hid)["pasta"]
+        self.store.conn.execute("UPDATE hubs SET pasta = ? WHERE id = ?", (pasta + "-ausente", self.hid))
+        self.store.conn.commit()
+        r = self._restaurar_tudo()[0]
+        self.assertEqual(len(r["avisos"]), 2)
+        self.cli.post("/api/terminais/anteriores/descartar", json={})  # "Agora não" na faixa que sobrou
+        self.store.conn.execute("UPDATE hubs SET pasta = ? WHERE id = ?", (pasta, self.hid))
+        self.store.conn.commit()
+        self._abrir(modo="shell")
+        self._reiniciar_app()
+        self.assertIn(sh["tid"], [i["chave"] for i in self.cli.get("/api/restauracao").json()["itens"]],
+                      "o Terminal adiado não é descartado pela faixa")
+
     def test_claude_com_prompt_sem_transcript_tenta_resume(self):
         c = self._abrir(modo="novo")
         self.hook(c["tid"], "SessionStart", c["session_id"], source="startup")
