@@ -50,6 +50,9 @@ EVENTOS_SO_COMMAND = ("SessionStart",)
 # hora (cutucam o push) em vez de esperar a conferência do banco. Válvula: CO_HOOK_ESTADO_EXEC=1
 # devolve os dois ao exec (o caminho antigo, que segue funcionando pela conferência do banco).
 ENV_HOOK_ESTADO_EXEC = "CO_HOOK_ESTADO_EXEC"
+# Modo Chat: PermissionRequest por http (só no modo http). CO_CHAT_PERMISSOES=0 desliga.
+ENV_CHAT_PERMISSOES = "CO_CHAT_PERMISSOES"
+TIMEOUT_PERMISSAO = 330  # s; o servidor solta antes (co/chat.py: PRAZO_PERMISSAO_S = 300)
 EVENTOS_ESTADO = ("Notification", "StopFailure")
 
 
@@ -73,8 +76,12 @@ DEFINICAO_FIM = (
 
 
 def ps_quote(valor: str) -> str:
-    """Literal PowerShell entre aspas simples (aspas simples viram '')."""
-    return "'" + str(valor).replace("'", "''") + "'"
+    """Literal PowerShell entre aspas simples, escapando aspas e crases."""
+    s = str(valor)
+    # o PowerShell fecha aspas simples tamb\u00e9m com \u2018 \u2019 \u201a \u201b (U+2018\u2013U+201B): todas viram '' (literal)
+    for q in ("'", '"', "\u2018", "\u2019", "\u201a", "\u201b", "\u201c", "\u201d", "\u201e", "`"):
+        s = s.replace(q, "''")
+    return "'" + s + "'"
 
 
 def comando_hook(python: str | None = None, data_dir: Path | None = None) -> str:
@@ -178,6 +185,13 @@ def hook_settings(
             if evento not in ("SubagentStart", "SubagentStop"):  # o matcher deles é o tipo de agente
                 grupo = {"matcher": MATCHER_SUBAGENTE, **grupo}
             hooks[evento] = [grupo]
+        if os.environ.get(ENV_CHAT_PERMISSOES, "1").strip() not in ("0", "false", "nao"):
+            # Modo Chat: o cartão de permissão do chat responde pelo hook (co/chat.py). Rota própria, sem
+            # hook.processar; o servidor só segura com o chat da aba aberto e devolve {} no resto (o menu
+            # do TUI decide, como sem o Cais). Timeout longo: o servidor solta antes (PRAZO_PERMISSAO_S).
+            hooks["PermissionRequest"] = [{"hooks": [{
+                **entrada, "url": f"http://127.0.0.1:{int(porta)}/api/hook/permissao", "timeout": TIMEOUT_PERMISSAO,
+            }]}]
     settings: dict = {"hooks": hooks}
     if modo == "http" and os.environ.get("CO_TUNEL", "1") != "0":
         # Só as ferramentas do túnel do próprio Cais (mcp__cais__*): sem isto o agente pede

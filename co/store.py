@@ -181,6 +181,35 @@ CREATE TABLE IF NOT EXISTS anexos (
     bytes      INTEGER,
     criado_em  TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS membros_externos (
+    id                INTEGER PRIMARY KEY AUTOINCREMENT,
+    agente_id         TEXT NOT NULL UNIQUE,
+    nome              TEXT NOT NULL,
+    par               TEXT NOT NULL UNIQUE,
+    token_hash        TEXT,
+    nivel             TEXT NOT NULL DEFAULT 'leitura',
+    projetos_leitura  TEXT,
+    projetos_controle TEXT NOT NULL DEFAULT '[]',
+    responder_pedidos INTEGER NOT NULL DEFAULT 0,
+    criado_em         TEXT NOT NULL,
+    kit_em            TEXT,
+    skill_em          TEXT,
+    revogado_em       TEXT,
+    orfao             INTEGER NOT NULL DEFAULT 0,
+    aviso             TEXT,
+    estrutura_em      TEXT,
+    ultimo_uso_em     TEXT
+);
+CREATE TABLE IF NOT EXISTS membros_atividade (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    membro_id  INTEGER NOT NULL,
+    ts         TEXT NOT NULL,
+    ferramenta TEXT NOT NULL,
+    tid        TEXT,
+    ok         INTEGER NOT NULL DEFAULT 1,
+    detalhe    TEXT,
+    escrita    INTEGER NOT NULL DEFAULT 0
+);
 CREATE INDEX IF NOT EXISTS ix_sessoes_hub ON sessoes(hub_id);
 CREATE INDEX IF NOT EXISTS ix_terminais_sessao ON terminais_abertos(session_id);
 CREATE INDEX IF NOT EXISTS ix_checkpoints_sessao ON checkpoints(session_id);
@@ -224,6 +253,9 @@ COLUNAS_NOVAS = {
     "eventos": [
         ("tid", "TEXT"),
     ],
+    "tunel_canais": [
+        ("par", "TEXT"),  # canal de um membro externo (origem 'openbot'): o par ob:<Nome> dono do canal
+    ],
     "terminais_abertos": [
         ("cli", "TEXT NOT NULL DEFAULT 'claude'"),  # genéricos (!= claude) não reabrem sozinhos
         ("grupo_aba_id", "INTEGER"),  # grupo de abas (grupos_abas) da aba; NULL = aba solta
@@ -255,6 +287,9 @@ CREATE INDEX IF NOT EXISTS ix_tunel_mensagens_canal ON tunel_mensagens(canal_id,
 CREATE INDEX IF NOT EXISTS ix_tunel_entregas_tid ON tunel_entregas(tid, lida_em, entregue_em);
 CREATE INDEX IF NOT EXISTS ix_anexos_tid ON anexos(tid, id);
 CREATE INDEX IF NOT EXISTS ix_anexos_sessao ON anexos(session_id, id);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_tunel_canal_do_bot ON tunel_canais(par) WHERE origem = 'openbot';
+CREATE INDEX IF NOT EXISTS ix_membros_atividade ON membros_atividade(membro_id, id);
+CREATE INDEX IF NOT EXISTS ix_membros_token ON membros_externos(token_hash);
 """
 
 # Layouts da grade de um grupo de abas: 1 painel, 2 lado a lado, 2x2, 3 colunas, 2x3.

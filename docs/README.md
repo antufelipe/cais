@@ -11,10 +11,12 @@ One page per feature: what it is, why it exists, how to use it and its limits. I
 | [Overview](overview.md) | one window for every agent conversation, each in a tab with a real terminal |
 | [Tab states](tab-states.md) | `WAIT`, `ACTIVE`, `AGENTS`, `READY`…: whoever needs you shows up first |
 | [Tabs, groups and grid](tabs-and-groups.md) | up to six terminals side by side, in groups with their own layout |
+| [Message box](composer.md) | a text box under the terminal: history, @file, snippets, queue, send to several tabs |
 | [Command palette](command-palette.md) | Ctrl+K: any Project, tab, conversation or action by name |
 | [Bordo](bordo.md) | the side panel: now, subagents, recap, files, attachments, context and cost |
 | [Check against git](git-check.md) | read-only git, on demand: what the agent changed and what changed outside it |
 | [Tunnel between tabs](tunnel.md) | agents in different tabs messaging each other, without you as the messenger |
+| [OpenBot team](openbot.md) | Ctrl+Shift+O: the OpenBot agents as a team of little bots, with live state, requests and a chat |
 | [Detached window](detached-window.md) | a group in its own window, on a second monitor |
 | [Pick up where you left off](restore-session.md) | on launch, tabs, groups, active tab and Bordo come back by themselves |
 | [Voice commands](voice.md) | hold F9 and speak; local transcription, no LLM (Portuguese only) |

@@ -94,6 +94,8 @@ class TesteApi(TesteIsolado):
 
     def tearDown(self) -> None:
         self.app.state.cancelar_timers_tunel()  # entrega automática do túnel: nenhum Timer depois do teste
+        if getattr(self.app.state, "openbot", None):  # OpenBot: nenhuma thread de polling depois do teste
+            self.app.state.openbot.parar()
         self.store.close()
         super().tearDown()
 

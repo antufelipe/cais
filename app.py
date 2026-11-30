@@ -221,6 +221,14 @@ def main() -> int:
             protocolo.remover_instancia(config.data_dir())
         except Exception:
             pass
+        try:  # modo Chat: nenhum hook PermissionRequest fica segurado esperando um clique que não virá
+            app.state.pendentes.soltar_todos("saida")
+        except Exception:
+            pass
+        try:  # OpenBot (co/openbot.py): a thread de polling para antes de o processo sair
+            app.state.openbot.parar()
+        except Exception:
+            pass
         app.state.terminais.fechar_todos()
         # json MCP do túnel por aba (leva o token desta execução): sem abas, nenhum serve mais a ninguém.
         # Crash não passa aqui; a partida seguinte limpa (criar_app → limpar_configs_tunel_orfas).

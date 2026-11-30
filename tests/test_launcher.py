@@ -18,6 +18,13 @@ class LauncherTests(TesteIsolado):
     def test_ps_quote_escapa_aspas_simples(self):
         self.assertEqual(launcher.ps_quote("a'b"), "'a''b'")
 
+    def test_ps_quote_escapa_todas_as_aspas_simples_unicode(self):
+        # o PowerShell fecha '…' também com U+2018–U+201B; nenhuma pode sobrar crua dentro do literal
+        for q in ("‘", "’", "‚", "‛"):
+            saida = launcher.ps_quote(f"oi {q}; Write-Output X; {q}")
+            self.assertNotIn(q, saida)
+            self.assertEqual(saida, "'oi ''; Write-Output X; '''")
+
     def test_novo_gera_session_id_e_nome(self):
         lanc = launcher.montar(
             self.hub(), "novo", settings=Path(r"C:\x y\s.json"), agora=datetime(2026, 9, 29, 18, 5)

@@ -1,0 +1,67 @@
+/* modo Chat — rodapé de tarefas (static/chat-tarefas.js): workflows e subagentes da conversa, e a conversa de cada um */
+
+/* rodapé: uma linha discreta entre a conversa e a caixa de mensagem */
+.ct-rodape { display: flex; align-items: center; gap: var(--e-2); padding: 5px var(--e-4); border-top: 1px solid var(--borda); background: var(--bg); min-width: 0; }
+.ct-rodape[hidden] { display: none; }
+.ct-rodape-rot { flex: none; font-size: var(--fs-xs); color: var(--texto-3); letter-spacing: .02em; }
+.ct-chips { display: flex; gap: 6px; margin: 0; padding: 2px; list-style: none; overflow-x: auto; min-width: 0; flex: 1; scrollbar-width: thin; }
+.ct-chips > li { flex: none; }
+.ct-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; max-width: 320px; padding: 0 8px; background: var(--sup-1); border: 1px solid var(--borda); border-radius: var(--raio-xs); color: var(--texto-2); font-size: var(--fs-xs); cursor: pointer; }
+.ct-chip:hover { background: var(--sup-3); color: var(--texto); }
+.ct-chip > *, .ct-ag > * { pointer-events: none; } /* o alvo do clique é sempre o botão (o miolo é repintado ao vivo) */
+.ct-chip:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--foco); }
+.ct-chip[aria-current="true"] { background: var(--acento-suave); border-color: var(--acento-borda); color: var(--texto); }
+.ct-chip[data-estado="concluido"], .ct-chip[data-estado="parado"] { color: var(--texto-3); }
+.ct-nome { font-weight: 600; color: var(--texto); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ct-chip[data-estado="concluido"] .ct-nome, .ct-chip[data-estado="parado"] .ct-nome { color: var(--texto-2); }
+.ct-det { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: var(--fs-xs) var(--mono); color: var(--texto-3); }
+.ct-tipo { width: 12px; height: 12px; flex: none; color: var(--texto-3); }
+.ct-est { width: 12px; height: 12px; flex: none; }
+.ct-est.concluido { color: var(--ok); }
+.ct-est.falhou { color: var(--perigo); }
+.ct-est.parado { color: var(--texto-3); width: 9px; height: 9px; margin: 0 1px; }
+.ct-gir { display: inline-block; width: 10px; height: 10px; flex: none; border-radius: 50%; border: 2px solid var(--estado-ativo); border-right-color: transparent; animation: girar .9s linear infinite; }
+.ct-seta-esq { transform: scaleX(-1); }
+/* o girador do modo Chat (ferramenta rodando, "trabalhando…") não tinha regra base fora do terminal: ficava invisível.
+   :where() = especificidade zero, então tamanho e cor de .chat-ferr-gir e afins continuam valendo */
+:where(.cmp-chat .girador) { display: inline-block; width: 12px; height: 12px; flex: none; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: girar .9s linear infinite; }
+
+/* vista: substitui a lista da conversa enquanto aberta */
+.ct-vista { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.ct-vista[hidden] { display: none; }
+.ct-vista:focus { outline: none; }
+.ct-vista-cab { display: flex; flex-direction: column; gap: 4px; padding: 6px var(--e-4) var(--e-2); border-bottom: 1px solid var(--borda); }
+.ct-vista-nav { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.ct-migalha { color: var(--texto-3); font-size: var(--fs-sm); }
+.ct-pos { font-size: var(--fs-xs); color: var(--texto-3); font-variant-numeric: tabular-nums; }
+.ct-nav-btn { width: 26px; height: 26px; }
+.ct-nav-btn .ic { width: 14px; height: 14px; }
+.ct-nav-btn:focus-visible, .ct-voltar:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--foco); }
+.ct-vista-tit { display: flex; align-items: center; gap: var(--e-2); min-width: 0; flex-wrap: wrap; }
+.ct-vista-tit h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; color: var(--texto); min-width: 0; overflow-wrap: anywhere; }
+.ct-vista-det { font-size: var(--fs-xs); color: var(--texto-3); }
+.ct-selo { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; font-size: var(--fs-xs); color: var(--texto-2); border: 1px solid var(--borda); border-radius: var(--raio-xs); }
+.ct-selo[data-estado="falhou"] { color: var(--perigo); border-color: var(--perigo); }
+.ct-selo[data-estado="rodando"] { color: var(--estado-ativo); }
+
+/* workflow: fases e agentes */
+.ct-wf { flex: 1; min-height: 0; overflow-y: auto; padding: var(--e-3) var(--e-4); display: flex; flex-direction: column; gap: var(--e-3); }
+.ct-fase-tit { display: flex; align-items: center; gap: var(--e-2); margin: 0 0 4px; font-size: var(--fs-sm); font-weight: 600; color: var(--texto); }
+.ct-fase-marca { width: 8px; height: 8px; border-radius: 50%; flex: none; border: 2px solid var(--borda-forte); }
+.ct-fase[data-estado="feita"] .ct-fase-marca { background: var(--ok); border-color: var(--ok); }
+.ct-fase[data-estado="atual"] .ct-fase-marca { background: var(--estado-ativo); border-color: var(--estado-ativo); }
+.ct-fase[data-estado="futura"] .ct-fase-tit { color: var(--texto-3); }
+.ct-fase-est { font-size: var(--fs-xs); font-weight: 400; color: var(--texto-3); }
+.ct-ags { list-style: none; margin: 0; padding: 0 0 0 16px; display: flex; flex-direction: column; gap: 1px; }
+.ct-ag { display: flex; align-items: center; gap: var(--e-2); width: 100%; min-height: 28px; padding: 2px var(--e-2); background: none; border: 0; border-radius: var(--raio-xs); color: var(--texto-2); font-size: var(--fs-sm); text-align: left; cursor: pointer; }
+.ct-ag:hover { background: var(--sup-2); color: var(--texto); }
+.ct-ag:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+.ct-ag .ct-nome { flex: none; max-width: 45%; font: 600 var(--fs-sm) var(--mono); }
+.ct-ag .ct-det { flex: 1; font-size: var(--fs-xs); }
+.ct-ag-ir { width: 12px; height: 12px; flex: none; color: var(--texto-3); }
+.ct-vazio { margin: 0; padding: 2px 0 0 16px; font-size: var(--fs-sm); color: var(--texto-3); }
+
+/* conversa de um agente: o mesmo visual da lista do chat */
+.ct-ag-lista > .lt-msg.cmp-chat-user { max-width: 100%; margin-left: 0; }
+
+@media (prefers-reduced-motion: reduce) { .ct-gir { animation-duration: 2.4s; } }

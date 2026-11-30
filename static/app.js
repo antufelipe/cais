@@ -578,6 +578,7 @@ function itensPreferencias() {
     ...itensSomPreferencias(),
     ...itensVozPreferencias(),
     ...itensTunelPreferencias(),
+    ...(window.OpenBot ? window.OpenBot.itensPreferencias() : []),
   ];
 }
 
@@ -3707,7 +3708,7 @@ function ativarAba(id, { focarTerminal = true, carregar = true } = {}) {
   if (t) {
     requestAnimationFrame(() => {
       for (const x of terminaisVisiveis()) ajustar(x);
-      if (focarTerminal) t.term.focus();
+      if (focarTerminal && !(typeof Compositor !== "undefined" && Compositor.focar(t))) t.term.focus();
     });
     carregarContextoAba(t);
   }
@@ -4458,7 +4459,7 @@ function atalhoNoTerminal(ev) {
   if (ev.key === "Tab") return true;                           // Ctrl+Tab / Ctrl+Shift+Tab
   if (ehBarraInvertida(ev)) return true;                       // Ctrl+\ e Ctrl+Shift+\ (grade)
   if (!ev.shiftKey && emGrade() && /^Digit[1-6]$/.test(ev.code)) return true; // Ctrl+1…6: painel da grade
-  if (ev.shiftKey && /^[twkfaedu]$/i.test(ev.key)) return true; // Ctrl+Shift+T/W/K/F/A/E/D/U
+  if (ev.shiftKey && /^[twkfaedumo]$/i.test(ev.key)) return true; // Ctrl+Shift+T/W/K/F/A/E/D/U/M/O (O: Equipe OpenBot)
   return false;
 }
 
@@ -4536,7 +4537,9 @@ async function anexarArquivosSoltos(t, arquivos) {
 
 function entregarAnexos(t, r) {
   const lista = r.arquivos || [];
-  if (r.texto) t.term.paste(r.texto);
+  // com o compositor à vista o caminho entra na caixa de mensagem; senão vai para o prompt do terminal
+  const naCaixa = !!r.texto && typeof Compositor !== "undefined" && Compositor.receberAnexo(t, r.texto);
+  if (r.texto && !naCaixa) t.term.paste(r.texto);
   if (lista.length && gaveta.aberta && estado.abaAtiva === t.info.tid) carregarBordo(t, { forcar: true });
   for (const aviso of r.avisos || []) toast(aviso, lista.length ? "aviso" : "erro");
   if (!lista.length) return;
@@ -4546,7 +4549,7 @@ function entregarAnexos(t, r) {
   toast(msg, "ok", salvo ? {
     acoes: [{ rotulo: tx("mostrarPasta"), icone: "folder", fn: () => abrirExterno("pasta_do_arquivo", salvo.caminho) }],
   } : {});
-  t.term.focus();
+  if (!naCaixa) t.term.focus();
 }
 
 const temArquivosNoArraste = (ev) => Array.from(ev.dataTransfer?.types || []).includes("Files");
@@ -4700,6 +4703,7 @@ function montarTerminal(info, nova = false) {
   t.obs.observe(tela);
   atualizarCursorBlink();
   atualizarSufixosAbas();
+  if (typeof Compositor !== "undefined" && Compositor.carregado) { Compositor.montar(t); Compositor.aplicarVisivel(t); }
   return t;
 }
 
@@ -4888,6 +4892,7 @@ async function retomarAqui(t) {
 
 function atualizarAba(t) {
   const i = t.info;
+  if (typeof Compositor !== "undefined") Compositor.aoAtualizar(t); // fila do compositor: solta a próxima quando o turno acaba
   const vivo = !!i.vivo;
   const est = estadoDaAba(t);
   t.aba.classList.toggle("morta", !vivo);
@@ -5090,6 +5095,7 @@ async function fecharTerminal(tid, { confirmar: pedirConfirmacao = true } = {}) 
   const vizinha = doGrupo.find((x) => grade.paineis.includes(x)) || doGrupo[0] || ordem[i + 1] || ordem[i - 1] || (MODO_JANELA ? null : "painel");
 
   estado.terminais.delete(tid);
+  if (typeof Compositor !== "undefined") Compositor.aoFechar(t); // o WebSocket do modo Chat fecha junto
   estado.vistos.delete(tid);
   for (const k of estado.vistosEnviados) if (k.startsWith(`${tid}|`)) estado.vistosEnviados.delete(k);
   estado.digitado.delete(tid);
@@ -7562,11 +7568,23 @@ document.addEventListener("keydown", (ev) => {
     fecharMenuContexto(false);
     return alternarGaveta();
   }
+  // Ctrl+Shift+M: compositor (caixa de mensagem embaixo do terminal) — mostra/esconde em todas as abas
+  if (ev.shiftKey && tecla === "m" && typeof Compositor !== "undefined") {
+    ev.preventDefault();
+    fecharMenuContexto(false);
+    return Compositor.alternar();
+  }
   // Ctrl+Shift+U: o Bordo já na vista Túnel (a conversa entre as abas do canal)
   if (ev.shiftKey && tecla === "u") {
     ev.preventDefault();
     fecharMenuContexto(false);
     return alternarGavetaTunel();
+  }
+  // Ctrl+Shift+O: a Equipe OpenBot (static/openbot.js)
+  if (ev.shiftKey && tecla === "o" && window.OpenBot) {
+    ev.preventDefault();
+    fecharMenuContexto(false);
+    return window.OpenBot.alternar();
   }
   if (noTerminal && !ev.shiftKey) return; // Ctrl+T/W/K sem Shift ficam com o terminal
   if (ev.shiftKey && !noTerminal && !["t", "w", "k"].includes(tecla)) return;
@@ -8315,6 +8333,7 @@ function primeiraAbaDaJanela() {
 function desmontarLocal(t) {
   const tid = t.info.tid;
   estado.terminais.delete(tid);
+  if (typeof Compositor !== "undefined") Compositor.aoFechar(t);
   desligarWebgl(t);
   clearTimeout(t.timerReconexao);
   clearTimeout(t.timerResize);
@@ -8670,10 +8689,12 @@ function pintarPasse(t) {
   const ler = !shell && i.session_id && caps.ler_conversa;
   const g = grupoDaAba(i.tid);
   const semGpu = webglLigado() && !!t.webglFalhou;
+  const podeChat = typeof Chat !== "undefined" && (Chat.pode(t) || Chat.ligado(t));
+  const chatOn = podeChat && Chat.ligado(t);
   const rotEst = rotuloEstado(t, k);
   const detN1 = ehN1(k) ? detalheCurto(t, 140) : "";
   const sp = i.segundo_plano || null;
-  const sig = JSON.stringify([k, rotEst, detN1, sp?.subagentes || 0, sp?.shells || 0, textoSegundoPlano(t), shell, i.cli, i.cli_nome, hub?.nome, hub?.pasta, branch, modelo, custo, duracao, nArq, ler, gaveta.aberta, g?.layout ?? "1", g?.id ?? null, semGpu, idiomaAtual(), sigSubagentes(t), sigTunel(t), abaLigavel(t)]);
+  const sig = JSON.stringify([k, rotEst, detN1, sp?.subagentes || 0, sp?.shells || 0, textoSegundoPlano(t), shell, i.cli, i.cli_nome, hub?.nome, hub?.pasta, branch, modelo, custo, duracao, nArq, ler, gaveta.aberta, g?.layout ?? "1", g?.id ?? null, semGpu, idiomaAtual(), sigSubagentes(t), sigTunel(t), abaLigavel(t), podeChat, chatOn]);
   if (p.dataset.sig === sig) return;
   p.dataset.sig = sig;
 
@@ -8743,6 +8764,15 @@ function pintarPasse(t) {
     semGpu ? el("span", { class: "ps-dom", title: tx("gpuIndisponivelDom"), "aria-label": tx("gpuIndisponivelDom") }, "DOM") : null,
     hub ? botaoPasse("code", tx("abrirProjetoVsCode"), () => abrirExterno("vscode", hub.pasta), { class: "btn-icone btn-icone-xs ps-acao ps-sec" }) : null,
     hub ? botaoPasse("folder", tx("abrirPastaExplorer"), () => abrirExterno("pasta", hub.pasta), { class: "btn-icone btn-icone-xs ps-acao ps-sec" }) : null,
+    // modo Chat: a conversa como chat por cima do terminal, com a caixa de mensagem (sem precisar do atalho)
+    podeChat ? (() => {
+      const b = el("button", {
+        class: "btn btn-sm ps-chat", type: "button", "aria-pressed": chatOn ? "true" : "false",
+        title: chatOn ? tx("chatPaletaDesligar") : tx("chatPaletaLigar"),
+      }, icone("text-search"), el("span", {}, tx("cmpChat")));
+      b.addEventListener("click", () => { const tt = estado.terminais.get(i.tid); if (tt) { Compositor.montar(tt); Chat.alternar(tt); } });
+      return b;
+    })() : null,
     ler ? botaoPasse("eye", tx("lerConversa"), () => abrirLeitor(i.session_id, i.hub_id), { class: "btn-icone btn-icone-xs ps-acao ps-sec" }) : null,
     btnDividir,
     btnJanela,
@@ -10799,8 +10829,19 @@ function acoesPaleta() {
   }
   itens.push(...acoesGrupoPaleta());
   itens.push(...acoesTunelPaleta());
+  if (window.OpenBot) itens.push(...window.OpenBot.acoesPaleta());
   itens.push(
     { rotulo: gaveta.aberta ? tx("bordoOcultar") : tx("bordoMostrar"), icone: "files", atalho: "Ctrl Shift E", busca: tx("bordoBusca"), acao: () => alternarGaveta() },
+    ...(typeof Compositor !== "undefined" ? [{
+      rotulo: Compositor.prefs.visivel ? tx("cmpPaletaEsconder") : tx("cmpPaletaMostrar"), icone: "send", atalho: "Ctrl Shift M",
+      busca: tx("cmpPaletaBusca"), acao: () => Compositor.alternar(),
+    }] : []),
+    ...((() => {
+      const t = estado.terminais.get(estado.abaAtiva);
+      if (typeof Chat === "undefined" || !t || !(Chat.pode(t) || Chat.ligado(t))) return [];
+      return [{ rotulo: Chat.ligado(t) ? tx("chatPaletaDesligar") : tx("chatPaletaLigar"), icone: "text-search",
+        busca: tx("chatPaletaBusca"), acao: () => { Compositor.montar(t); Chat.alternar(t); } }];
+    })()),
     { rotulo: tx("bordoIrAnexos"), icone: "files", busca: tx("bordoBusca"), acao: () => abrirBordoEm("anexos") },
     { rotulo: tx("bordoIrRecap"), icone: "files", busca: tx("bordoBusca"), acao: () => abrirBordoEm("recap") },
     { rotulo: tx("gitPaleta"), icone: "branch", busca: `${tx("bordoBusca")} git diff status`, acao: () => { const t = estado.terminais.get(estado.abaAtiva); abrirBordoEm("git"); if (t) conferirGit(t); } },
@@ -10923,7 +10964,7 @@ function renderPaleta({ manterAtivo = false } = {}) {
       secao = x.secao;
       nos.push(el("div", { class: "paleta-secao", role: "presentation" }, secao));
     }
-    const lead = x.codigo ? celulaCodigo(x.codigo)
+    const lead = x.lead ? x.lead() : x.codigo ? celulaCodigo(x.codigo)
       : x.glifo ? glifoAgente(x.glifo) : icone(x.icone || "arrow-right");
     const op = el("div", {
       class: "paleta-op" + (x.secao === tx("conversasRecentes") ? " ag-mono" : ""), role: "option", id: `paleta-op-${i}`, "aria-selected": i === paleta.ativo ? "true" : "false", "data-i": String(i),
@@ -11866,6 +11907,7 @@ function ligarPush() {
     vigiarPush();
     if (voltou) agendarPolling(); // ritmo de rede de segurança
     if (!m || m.tipo === "ping") return;
+    if (m.tipo === "openbot") { window.OpenBot?.aoPush(m); return; } // Equipe OpenBot: contador e aviso, sem sincronizar abas
     if (m.tipo === "ativar_aba") ativarAbaPeloProtocolo(m);
     if (["aba_aberta", "aba_fechada", "ola", "ressincronizar"].includes(m.tipo)
       || (m.tipo === "evento" && ["SessionStart", "SessionEnd", "Stop", "UserPromptSubmit"].includes(m.evento))) push.sessoes = true;

@@ -1,7 +1,8 @@
 """API local (127.0.0.1) + WebSocket dos terminais.
 
 Toda chamada exige o token gerado na partida (header X-CO-Token ou ?token=);
-o WebSocket também confere o Origin. Sem isso, qualquer página aberta no
+o WebSocket também confere o Origin. Exceção: /api/membro/* aceita só o token de
+membro externo (co/ferramental.py), nunca o principal. Sem isso, qualquer página aberta no
 navegador poderia abrir um shell nesta máquina.
 """
 
@@ -29,7 +30,10 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, anexos, area_transferencia, bordo, titulo, busca, clis, config, contexto, estado, git_leitura, hook, i18n, launcher, protocolo, push, repo, sessions, tunel, tunel_registro, voz, workspaces
+from . import __version__, anexos, area_transferencia, bordo, chat, compositor, titulo, busca, clis, config, contexto, estado, git_leitura, hook, i18n, launcher, protocolo, push, repo, sessions, tunel, tunel_registro, voz, workspaces
+from . import chat_tarefas
+from . import ferramental, membros as mbr
+from . import openbot
 from .i18n import M
 from .pty_bridge import GerenciadorTerminais, ponte_async, sem_consultas
 from .store import (
@@ -395,6 +399,11 @@ class IdiomaIn(BaseModel):
     idioma: str
 
 
+class DecisaoPermissaoIn(BaseModel):
+    id: str
+    decisao: str  # allow | deny
+
+
 # Restauração na partida: preferência (ligada por padrão), estado da interface que a janela nativa não guarda
 # (modo privado + porta nova a cada início = localStorage vazio), e quais execuções ainda faltava restaurar.
 PREF_RETOMAR = "retomar_ao_abrir"
@@ -421,7 +430,12 @@ class SomIn(BaseModel):
 
 
 PREF_VOZ = "voz"
+PREF_COMPOSITOR = "compositor"
 VOZ_PADRAO = {"ligada": False, "tecla": voz.TECLA_PADRAO}
+
+
+class CompositorPrefIn(BaseModel):
+    valores: dict[str, Any]
 
 
 class VozPrefIn(BaseModel):
@@ -590,6 +604,15 @@ def criar_app(
     app.state.marcas_trava = threading.Lock()
     app.state.cauda_cache: dict[str, tuple[tuple[int, int], float | bool]] = {}  # transcript → ((size, mtime_ns), Esc?)
     app.state.pos_hook = FilaPosHook(lambda: app.state.store)
+    # Modo Chat (co/chat.py): barramento próprio (conteúdo da conversa não vai para o push de todas as janelas),
+    # quantos WebSockets de chat cada aba tem abertos (o hook só segura a permissão com o chat à vista) e os
+    # pedidos de permissão do hook HTTP PermissionRequest.
+    app.state.push_chat = push.Barramento()
+    app.state.chat_vistas: dict[str, int] = {}
+    app.state.chat_tick_s = 0.35
+    app.state.chat_turnos = chat.TURNOS_INICIAIS  # turnos da janela inicial do chat
+    app.state.perm_prazo_s = chat.PRAZO_PERMISSAO_S
+    app.state.pendentes = chat.Pendentes(ao_mudar=lambda tid: app.state.push_chat.publicar("pedidos", tid))
     app.state.perfis: dict[str, clis.PerfilCLI] = {}  # tid → perfil resolvido na abertura da aba
     # Título pelo assunto: a thread chama o modelo leve (só no app de verdade; testes e previews não).
     app.state.titulos = titulo.GeradorTitulos(app.state.store)
@@ -636,7 +659,9 @@ def criar_app(
 
     @app.middleware("http")
     async def exigir_token(request: Request, call_next):
-        if request.url.path.startswith("/api/"):
+        # /api/membro/* (ferramental, co/ferramental.py): só o token de MEMBRO, conferido em cada rota; o token
+        # principal não abre nada lá. /api/membros/* (gestão) segue exigindo o principal, como o resto.
+        if request.url.path.startswith("/api/") and not request.url.path.startswith("/api/membro/"):
             enviado = request.headers.get(TOKEN_HEADER) or request.query_params.get("token")
             if not enviado or not secrets.compare_digest(enviado, app.state.token):
                 idioma = i18n.normalizar(request.headers.get(i18n.HEADER))
@@ -919,6 +944,11 @@ def criar_app(
             except Exception:  # noqa: BLE001 — o túnel nunca atrapalha o hook
                 hook._log_excecao()
                 extra = None
+        if ctx.tid and tipo in ("Stop", "StopFailure", "UserPromptSubmit", "SessionEnd"):
+            # turno acabou ou prompt novo: nenhum diálogo segue aberto; o chat relê a cauda já (o Stop chega
+            # antes da linha do transcript)
+            app.state.pendentes.liberar_aba(ctx.tid, tipo)
+            app.state.push_chat.publicar("hook", ctx.tid, evento=tipo)
         # Push depois do túnel: um Stop que o túnel continua já tem o otimista quando o front reconsultar.
         if tipo in hook.EVENTOS_SUBAGENTE:  # não entram em `eventos`: o push avisa direto (chips)
             app.state.push.publicar("subagente", ctx.tid, evento=tipo)
@@ -936,15 +966,122 @@ def criar_app(
             return saida
         return {}
 
+    # ---- modo Chat: permissão pelo hook HTTP PermissionRequest (co/chat.py) ----------------
+
+    @app.post("/api/hook/permissao")
+    async def hook_permissao(request: Request) -> dict[str, Any]:
+        """PermissionRequest do Claude Code (hook http com timeout longo, co/launcher.py).
+
+        Só segura com o chat daquela aba aberto: aí o cartão do chat mostra o pedido e um clique em
+        Permitir/Negar vira a decisão do hook. O menu do TUI aparece ao mesmo tempo e vence quem responde
+        primeiro: uma tecla no terminal faz o Claude abortar esta requisição (verificado no 2.1.332) e o
+        pedido fecha. Prazo, chat fechado, tecla, Stop/UserPromptSubmit devolvem {} (o menu decide).
+        AskUserQuestion e ExitPlanMode nunca são respondidos aqui (só viram cartão; resposta por tecla).
+        Não passa por hook.processar: o PermissionRequest do Codex continua no /api/hook."""
+        try:
+            bruto = await request.body()
+            evento = json.loads(bruto.decode("utf-8", errors="replace")) if bruto.strip() else {}
+        except ValueError:
+            return {}
+        if not isinstance(evento, dict) or evento.get("hook_event_name", "PermissionRequest") != "PermissionRequest":
+            return {}
+        ctx = contexto_dos_headers(request.headers)
+        tid = ctx.tid
+        term = app.state.terminais.obter(tid) if tid else None
+        if ctx.cli != hook.CLI_PADRAO or term is None:
+            return {}
+        vistas = app.state.chat_vistas
+        pend = app.state.pendentes
+        p = pend.abrir(tid, evento, segurar=vistas.get(tid, 0) > 0)
+        if not p.segurando:
+            return {}
+        saida = await chat.segurar(pend, p, request.is_disconnected,
+                                   lambda: vistas.get(tid, 0) > 0 and not app.state.encerrando,
+                                   float(app.state.perm_prazo_s))
+        if saida:
+            # sem tecla, o diálogo fechou: o AGUARDA da Notification não pode segurar a caixa (como a tecla faz)
+            term.ultima_tecla_fecha = time.time()
+            aberta = getattr(term, "permissao_aberta", None)
+            if aberta:
+                term.permissao_respondida = aberta
+            app.state.push.publicar("permissao", tid)
+        return saida
+
+    @app.post("/api/terminais/{tid}/permissao")
+    def decidir_permissao(tid: str, body: DecisaoPermissaoIn) -> dict[str, Any]:
+        """Clique no cartão do chat. ok=False: o pedido já não está segurado (prazo, tecla): use a tecla."""
+        if body.decisao not in ("allow", "deny"):
+            raise HTTPException(400, M("api.requisicao_invalida", campos="decisao"))
+        if app.state.terminais.obter(tid) is None:
+            raise HTTPException(404, M("aba.nao_encontrada"))
+        return {"ok": app.state.pendentes.decidir(tid, body.id, body.decisao)}
+
+    def _chat_fonte(term) -> tuple[str | None, Path | None]:
+        """(sessão atual da aba, transcript) — None no transcript enquanto não existe (só nasce no 1º prompt)."""
+        if term.lancamento.modo == "shell":
+            return None, None
+        _sincronizar_sessao(term)
+        sid = term.lancamento.session_id
+        if not sid or not _perfil_do_terminal(term).caps.ler_conversa:
+            return sid, None
+        try:
+            _, caminho, _ = _localizar_conversa(sid, None)
+        except HTTPException:
+            return sid, None
+        return sid, caminho
+
+    @app.get("/api/terminais/{tid}/chat")
+    def chat_da_aba(tid: str, antes_de: int | None = None, turnos: int = chat.TURNOS_ANTERIORES) -> dict[str, Any]:
+        """Itens do chat dos `turnos` turnos antes do byte `antes_de` (o "carregar anteriores"); sem
+        `antes_de`, os últimos. `inicio` é o próximo `antes_de` (0 = começo da conversa)."""
+        term = app.state.terminais.obter(tid)
+        if term is None:
+            raise HTTPException(404, M("aba.nao_encontrada"))
+        if not 1 <= turnos <= 100 or (antes_de is not None and antes_de < 0):
+            raise HTTPException(400, M("conversa.paginacao"))
+        sid, caminho = _chat_fonte(term)
+        if caminho is None:
+            return {"session_id": sid, "itens": [], "inicio": 0, "fim": 0}
+        fim = chat.fim_seguro(caminho)
+        return {"session_id": sid, **chat.janela(caminho, fim if antes_de is None else min(antes_de, fim), turnos)}
+
+    @app.get("/api/terminais/{tid}/chat/agente/{agente}")
+    def chat_do_agente(tid: str, agente: str, wf: str | None = None, antes_de: int | None = None,
+                       desde: int | None = None) -> dict[str, Any]:
+        """Conversa (só leitura) de um subagente da sessão da aba — ou de um agente do workflow `wf` — nos
+        itens do chat. Sem parâmetros: o fim (até 1 MB); `antes_de`: o "carregar anteriores"; `desde`: só as
+        linhas novas (o rodapé avisa pelo WebSocket quando o agente mudou)."""
+        term = app.state.terminais.obter(tid)
+        if term is None:
+            raise HTTPException(404, M("aba.nao_encontrada"))
+        if (antes_de is not None and antes_de < 0) or (desde is not None and desde < 0):
+            raise HTTPException(400, M("conversa.paginacao"))
+        sid, caminho = _chat_fonte(term)
+        arq = chat_tarefas.caminho_agente(caminho, agente, wf) if caminho is not None else None
+        if arq is None:
+            raise HTTPException(404, M("conversa.nao_encontrada", session_id=agente[:64]))
+        if desde is not None:
+            return {"session_id": sid, "agente": agente, **chat_tarefas.desde_agente(arq, desde)}
+        return {"session_id": sid, "agente": agente, **chat_tarefas.janela_agente(arq, antes_de)}
+
     # ---- túnel entre abas (co/tunel.py, co/tunel_mcp.py) ---------------------------
 
+    def _bots_do_tunel() -> list[dict[str, Any]]:
+        """Membros externos ativos com nível de conversa (co/membros.py): os pares ob: do túnel."""
+        ms = mbr.Membros(st())
+        return [{"par": m["par"], "nome": m["nome"], "projetos": ms.projetos_leitura(m), "membro_id": m["id"],
+                 "agente_id": m["agente_id"]} for m in ms.ativos_no_tunel()]
+
     def _tun() -> tunel.Tunel:
-        return tunel.Tunel(st(), app.state.execucao)
+        return tunel.Tunel(st(), app.state.execucao, bots=_bots_do_tunel)
 
     def _rotulo_aba(tid: str, idioma: str) -> str:
         """"abc123 (título)" para quem lê: o agente (linha digitada, resumo do Stop) ou o front."""
         if tid == tunel.VOCE:
             return i18n.t("tunel.voce", idioma)
+        if tunel.eh_bot(tid):
+            m = mbr.Membros(st()).por_par(tid)
+            return f"OpenBot · {m['nome']} ({tid})" if m else tid
         term = app.state.terminais.obter(tid)
         titulo_aba = None
         if term is not None:
@@ -1063,13 +1200,34 @@ def criar_app(
             m = _tun().enviar(de, body.texto, para=body.para, canal_id=body.canal_id)
         except tunel.TunelErro as exc:
             raise _tunel_erro(exc) from exc
-        idioma_app = _idioma_do_app(request)
+        _distribuir_mensagem(m, de, _idioma_do_app(request))
+        return _mensagem_dto(m, _idioma(request))
+
+    def _distribuir_mensagem(m: dict[str, Any], de: str, idioma_app: str) -> None:
+        """Depois de gravar: entrega automática para abas, ponte para o OpenBot (ob:) e push."""
         for d in m.get("destinos") or []:
-            _agendar_auto_entrega(m["id"], d["tid"], idioma_app)
+            if tunel.eh_bot(d["tid"]):
+                ponte = getattr(app.state, "ferramental", None)
+                if ponte is not None:
+                    ponte.encaminhar_ao_bot(m["id"], d["tid"], idioma_app)
+            elif not tunel.eh_bot(de) or _bot_pode_dirigir(de, d["tid"]):
+                # mensagem de bot (ob:) só é digitada sozinha na aba quando o membro tem Controle naquele
+                # projeto; fora disso fica na fila (a aba lê por mensagens() ou o usuário usa "Entregar agora")
+                _agendar_auto_entrega(m["id"], d["tid"], idioma_app)
             app.state.push.publicar("tunel", d["tid"], canal=m.get("canal_id"))
         if de != tunel.VOCE:
             app.state.push.publicar("tunel", de, canal=m.get("canal_id"))
-        return _mensagem_dto(m, _idioma(request))
+
+    def _bot_pode_dirigir(par: str, tid: str) -> bool:
+        from .membros import Membros  # import tardio: membros não depende do servidor
+        try:
+            ms = Membros(st())
+            membro = ms.por_par(par)
+            term = app.state.terminais.obter(tid)
+            return (membro is not None and not membro["revogado_em"] and term is not None
+                    and ms.pode_controlar_projeto(membro, term.hub_id))
+        except Exception:
+            return False
 
     def _linha_entrega(m: dict[str, Any], idioma_app: str) -> str:
         return tunel.linha_terminal(i18n.t("tunel.linha_entrega", idioma_app, de=_rotulo_aba(m["de_tid"], idioma_app),
@@ -1200,25 +1358,38 @@ def criar_app(
 
     # ---- túnel: chamadas do servidor MCP da aba (X-CO-Tid) ---------------------------
 
-    @app.get("/api/tunel/eu/pares")
-    def pares_tunel(request: Request) -> dict[str, Any]:
-        tid = _aba_do_agente(request)
+    def _par_dto(x: str, tid: str) -> dict[str, Any]:
+        if tunel.eh_bot(x):
+            m = mbr.Membros(st()).por_par(x)
+            sala = getattr(app.state, "openbot", None)
+            est = None
+            if m is not None and sala is not None:
+                with sala.trava:
+                    conhecido = m["agente_id"] in sala.agentes
+                est = sala.agente_dto(m["agente_id"]).get("estado") if conhecido else None
+            return {"id": x, "tid": x, "eu": x == tid, "titulo": m["nome"] if m else x, "agente": "OpenBot",
+                    "projeto": None, "estado": est}
+        term = app.state.terminais.obter(x)
+        r = _resumo_terminal(term) if term is not None else {}
+        return {
+            "id": tunel.id_curto(x), "tid": x, "eu": x == tid,
+            "titulo": r.get("titulo_sessao") or r.get("titulo"),
+            "agente": r.get("cli_nome") or r.get("cli"), "projeto": r.get("hub_nome"),
+            "estado": r.get("estado"),
+        }
+
+    def _pares_de(tid: str) -> dict[str, Any]:
+        """pares() de uma aba ou de um membro externo (ob:): os canais e quem está em cada um."""
         t = _tun()
         canais = []
         for c in t.listar(tid):
-            membros = []
-            for x in c["membros"]:
-                term = app.state.terminais.obter(x)
-                r = _resumo_terminal(term) if term is not None else {}
-                membros.append({
-                    "id": tunel.id_curto(x), "tid": x, "eu": x == tid,
-                    "titulo": r.get("titulo_sessao") or r.get("titulo"),
-                    "agente": r.get("cli_nome") or r.get("cli"), "projeto": r.get("hub_nome"),
-                    "estado": r.get("estado"),
-                })
             canais.append({"id": c["id"], "nome": c["nome"], "origem": c["origem"], "pausado": c["pausado"],
-                           "membros": membros})
+                           "membros": [_par_dto(x, tid) for x in c["membros"]]})
         return {"eu": {"id": tunel.id_curto(tid), "tid": tid}, "canais": canais}
+
+    @app.get("/api/tunel/eu/pares")
+    def pares_tunel(request: Request) -> dict[str, Any]:
+        return _pares_de(_aba_do_agente(request))
 
     @app.get("/api/tunel/eu/pendentes")
     def pendentes_tunel(request: Request) -> dict[str, int]:
@@ -1227,13 +1398,14 @@ def criar_app(
     @app.post("/api/tunel/eu/ler")
     def ler_tunel(request: Request) -> dict[str, Any]:
         """mensagens(): as não lidas da aba, marcadas como lidas; zera o contador de Stop bloqueados."""
-        tid = _aba_do_agente(request)
+        return _ler_de(_aba_do_agente(request), _idioma(request))
+
+    def _ler_de(tid: str, idioma: str) -> dict[str, Any]:
         t = _tun()
         linhas = t.ler(tid)
         app.state.tunel_bloqueios.pop(tid, None)
         if linhas:
             app.state.push.publicar("tunel", tid)
-        idioma = _idioma(request)
         nomes = {}
         saida = []
         for m in linhas:
@@ -2300,6 +2472,12 @@ def criar_app(
     def _git_falha(exc: git_leitura.ErroGit) -> dict[str, Any]:
         return {"ok": False, "motivo": exc.motivo, "detalhe": exc.detalhe or None}
 
+    @app.get("/api/terminais/{tid}/arquivos")
+    def arquivos_da_aba(tid: str, q: str = "", limite: int = compositor.MAX_RESULTADOS) -> dict[str, Any]:
+        """Autocompletar de @arquivo no compositor: arquivos da pasta da aba (git ls-files ou varredura curta)."""
+        _term, pasta = _git_contexto(tid)
+        return {"pasta": pasta, "arquivos": compositor.listar_arquivos(pasta, q, limite)}
+
     @app.get("/api/terminais/{tid}/git")
     def git_da_aba(tid: str) -> dict[str, Any]:
         """status + numstat + commits desde o início da conversa, cruzados com os "Arquivos tocados".
@@ -2887,6 +3065,25 @@ def criar_app(
         if not isinstance(salvo, dict):
             return {}
         return {k: v for k, v in salvo.items() if k in CHAVES_ESTADO_UI and isinstance(v, str)}
+
+    def _compositor_prefs() -> dict[str, Any]:
+        try:
+            salvo = json.loads(st().preferencia(PREF_COMPOSITOR) or "{}")
+        except ValueError:
+            salvo = {}
+        return compositor.normalizar_prefs(salvo)
+
+    @app.get("/api/preferencias/compositor")
+    def obter_compositor() -> dict[str, Any]:
+        """Compositor (caixa de mensagem): visivel, tecla de envio, fila, altura, snippets e historico."""
+        return _compositor_prefs()
+
+    @app.put("/api/preferencias/compositor")
+    def definir_compositor(body: CompositorPrefIn) -> dict[str, Any]:
+        """Mescla os campos enviados e normaliza (limites de tamanho e quantidade)."""
+        dto = compositor.normalizar_prefs({**_compositor_prefs(), **body.valores})
+        st().definir_preferencia(PREF_COMPOSITOR, json.dumps(dto, ensure_ascii=False))
+        return dto
 
     @app.get("/api/preferencias/estado-ui")
     def obter_estado_ui() -> dict[str, str]:
@@ -3476,6 +3673,7 @@ def criar_app(
         app.state.terminais.fechar(tid)
         app.state.perfis.pop(tid, None)
         app.state.tunel_bloqueios.pop(tid, None)
+        app.state.pendentes.liberar_aba(tid, "aba_fechada")
         launcher.remover_config_tunel(tid)
         with app.state.marcas_trava:
             app.state.marcas.pop(tid, None)
@@ -3538,6 +3736,10 @@ def criar_app(
                         app.state.push.publicar("permissao", tid)
                     if _RESPOSTAS_TERMINAL.sub("", d):
                         term.ultima_digitacao = time.time()
+                        if tecla_de_resposta(d) == "fecha" or d in ("\x1b", "\x03"):
+                            # tecla que responde o menu (no TUI ou mandada pelo chat): o diálogo fechou; os
+                            # cartões somem e o hook que segurava solta com {}. Seta/Tab só navegam: nada muda.
+                            app.state.pendentes.liberar_aba(tid, "tecla")
                     term.escrever(d)
                 elif m.get("t") == "r":
                     term.redimensionar(int(m.get("c", 0)), int(m.get("r", 0)))
@@ -3546,6 +3748,162 @@ def criar_app(
         finally:
             term.desassinar(cb)
             tarefa.cancel()
+
+    @app.websocket("/ws/chat/{tid}")
+    async def ws_chat(ws: WebSocket, tid: str):
+        """O modo Chat da aba: a conversa em itens incrementais + os pedidos de permissão. Token por ?token=.
+
+        Servidor → cliente (JSON por frame):
+          {"t":"inicio", session_id, itens, inicio}  janela dos últimos turnos (abriu, sessão mudou: fork,
+                                                    /clear — ou o arquivo foi reescrito); `inicio` = byte para
+                                                    GET /api/terminais/{tid}/chat?antes_de= ("carregar anteriores")
+          {"t":"itens", itens}                       novos itens / remendos (resultado de ferramenta, subagente)
+          {"t":"pedidos", itens}                     pedidos de permissão/pergunta abertos da aba
+          {"t":"hook", evento}                       UserPromptSubmit/Stop/…: o front ajusta o indicador
+          {"t":"tarefas", itens, removidos, todos?}  rodapé: workflows e subagentes que mudaram (co/chat_tarefas.py);
+                                                    a conversa de um deles vem de GET /api/terminais/{tid}/chat/agente/{id}
+        A cauda lê o transcript a cada chat_tick_s (0,1 s por 2,5 s depois de um hook: o Stop chega antes da
+        linha). Enquanto houver ao menos um chat aberto na aba, o hook PermissionRequest segura a decisão."""
+        enviado = ws.query_params.get("token") or ""
+        origem = ws.headers.get("origin") or ""
+        host = ws.headers.get("host") or ""
+        if not secrets.compare_digest(enviado, app.state.token) or (origem and origem != f"http://{host}"):
+            await ws.close(code=4401)
+            return
+        term = app.state.terminais.obter(tid)
+        if not term:
+            await ws.close(code=4404)
+            return
+        await ws.accept()
+        barramento = app.state.push_chat
+        sub = barramento.assinar()
+        vistas = app.state.chat_vistas
+        vistas[tid] = vistas.get(tid, 0) + 1
+        pend = app.state.pendentes
+        leitor = asyncio.create_task(ws.receive())
+        ass: dict[str, str] = {}  # tool_use_id → assinatura (fecha o pedido quando o resultado chega)
+
+        async def enviar(obj: dict[str, Any]) -> None:
+            await ws.send_text(json.dumps(obj, ensure_ascii=False, separators=(",", ":")))
+
+        def lembrar(itens: list[dict[str, Any]]) -> None:
+            fechar = []
+            for it in itens:
+                if it.get("k") == "ferramenta" and it.get("ass"):
+                    ass[it["id"]] = it["ass"]
+                elif it.get("k") == "resultado" and it.get("id") in ass:
+                    fechar.append(ass.pop(it["id"]))
+            if len(ass) > 4000:
+                ass.clear()
+            for a in fechar:
+                pend.fechar_por_assinatura(tid, a)
+
+        def desconectou() -> bool:
+            nonlocal leitor
+            if not leitor.done():
+                return False
+            try:
+                msg = leitor.result()
+            except BaseException:  # noqa: BLE001
+                return True
+            if msg.get("type") == "websocket.disconnect":
+                return True
+            leitor = asyncio.create_task(ws.receive())  # o cliente não fala; se falar, ignora
+            return False
+
+        sid: str | None = None
+        caminho: Path | None = None
+        cauda: chat.Cauda | None = None
+        tarefas: chat_tarefas.Tarefas | None = None  # rodapé de workflows/subagentes (co/chat_tarefas.py)
+
+        async def abrir_janela() -> chat.Cauda:
+            nonlocal tarefas
+            j = await asyncio.to_thread(chat.janela, caminho, None, int(app.state.chat_turnos))
+            c = chat.Cauda(caminho, j["fim"])
+            subs = await asyncio.to_thread(c.ler_subagentes, True)
+            ass.clear()
+            lembrar(j["itens"])
+            await enviar({"t": "inicio", "session_id": sid, "itens": j["itens"] + subs, "inicio": j["inicio"]})
+            tarefas = chat_tarefas.Tarefas(caminho)
+            tarefas.notar(j["itens"])
+            quadro = await asyncio.to_thread(tarefas.quadro, True)
+            if quadro["itens"]:  # "inicio" já zera o rodapé no front: quadro vazio não precisa ir
+                await enviar(quadro)
+            return c
+
+        try:
+            await enviar({"t": "pedidos", "itens": pend.abertos(tid)})
+            proxima_sessao = 0.0
+            rapido_ate = 0.0
+            while not desconectou():
+                if time.monotonic() >= proxima_sessao:
+                    proxima_sessao = time.monotonic() + 1.0
+                    if app.state.terminais.obter(tid) is None:
+                        break
+                    novo = await asyncio.to_thread(_chat_fonte, term)
+                    if novo != (sid, caminho):
+                        sid, caminho = novo
+                        cauda = None
+                        tarefas = None
+                        if caminho is None:
+                            await enviar({"t": "inicio", "session_id": sid, "itens": [], "inicio": 0, "vazio": True})
+                        else:
+                            cauda = await abrir_janela()
+                if cauda is not None:
+                    itens, reinicio = await asyncio.to_thread(cauda.ler)
+                    if reinicio:
+                        cauda = await abrir_janela()
+                    else:
+                        itens += await asyncio.to_thread(cauda.ler_subagentes)
+                        if itens:
+                            lembrar(itens)
+                            await enviar({"t": "itens", "itens": itens})
+                        if tarefas is not None:
+                            tarefas.notar(itens)
+                            quadro = await asyncio.to_thread(tarefas.quadro)  # só o que mudou (≤ 1 varredura/s)
+                            if quadro:
+                                await enviar(quadro)
+                espera = 0.1 if time.monotonic() < rapido_ate else float(app.state.chat_tick_s)
+                item = await sub.proximo(espera)
+                while item is not None:
+                    if item.get("tipo") == push.RESSINCRONIZAR or (item.get("tid") == tid and item.get("tipo") == "pedidos"):
+                        await enviar({"t": "pedidos", "itens": pend.abertos(tid)})
+                    elif item.get("tid") == tid and item.get("tipo") == "hook":
+                        rapido_ate = time.monotonic() + 2.5
+                        proxima_sessao = 0.0  # SessionStart (fork, /clear) vem pelo exec: confere já
+                        await enviar({"t": "hook", "evento": item.get("evento")})
+                    try:
+                        item = sub.fila.get_nowait()
+                    except asyncio.QueueEmpty:
+                        item = None
+        except Exception:  # noqa: BLE001 (o cliente saiu no meio do envio)
+            pass
+        finally:
+            leitor.cancel()
+            barramento.cancelar(sub)
+            n = vistas.get(tid, 1) - 1
+            if n <= 0:
+                vistas.pop(tid, None)
+                pend.soltar_aba(tid, "sem_chat")
+            else:
+                vistas[tid] = n
+            try:
+                await ws.close()
+            except Exception:  # noqa: BLE001
+                pass
+
+    # ---- OpenBot (co/openbot.py): rotas /api/openbot/*, /api/preferencias/openbot e /ws/openbot ----
+    openbot.registrar(app, st)
+
+    # ---- Ferramental do Cais para agentes externos (co/ferramental.py, co/membros.py, co/cais_mcp.py):
+    #      /api/membro/* (token de membro) e /api/membros/* + /api/preferencias/membros-kit (token principal) ----
+    ferramental.registrar(app, st, ferramental.Ganchos(
+        tun=_tun, resumo_terminal=_resumo_terminal, pares_de=_pares_de, ler_de=_ler_de,
+        distribuir=_distribuir_mensagem, rotulo_aba=_rotulo_aba, chat_fonte=_chat_fonte, pode_digitar=_pode_digitar,
+        escrever_no_terminal=_escrever_no_terminal, perfil_do_terminal=_perfil_do_terminal, abrir=_abrir,
+        hub_ou_404=_hub_ou_404, eh_workspace=_eh_workspace, pasta_por_alias=_pasta_por_alias,
+        bordo_da_aba=bordo_da_aba, idioma_do_app=_idioma_do_app, idioma=_idioma,
+    ))
 
     # ---- estáticos --------------------------------------------------------
 

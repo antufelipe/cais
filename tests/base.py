@@ -22,6 +22,8 @@ for _k in VARIAVEIS_HERDADAS:
 # rede para quem não herda de TesteIsolado: a pasta de dados padrão nunca é a do app (temporária do processo)
 _DADOS_PROCESSO = tempfile.mkdtemp(prefix="cais-testes-")
 os.environ["CO_DATA_DIR"] = str(Path(_DADOS_PROCESSO) / "data")
+# pastas dos agentes do OpenBot (kit de boas-vindas, co/membros.py): nunca a ~/OpenBot real
+os.environ["OPENBOT_AGENTS_DIR"] = str(Path(_DADOS_PROCESSO) / "openbot-agents")
 atexit.register(shutil.rmtree, _DADOS_PROCESSO, True)
 
 
@@ -32,6 +34,7 @@ class TesteIsolado(unittest.TestCase):
         self._env = dict(os.environ)
         os.environ["CO_DATA_DIR"] = str(self.tmp / "data")
         os.environ["CO_CLAUDE_PROJECTS"] = str(self.tmp / "projects")
+        os.environ["OPENBOT_AGENTS_DIR"] = str(self.tmp / "openbot-agents")
         os.environ["CO_TUNEL_AUTO"] = "0"  # entrega automática do túnel (timers): só nos testes que a ligam
         for k in VARIAVEIS_HERDADAS:
             os.environ.pop(k, None)

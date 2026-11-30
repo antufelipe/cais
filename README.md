@@ -68,7 +68,7 @@ Claude Code gets the full feature set. Codex, Cursor Agent, Gemini CLI and custo
 
 ## Download
 
-Get the installer **`Cais-Setup-2.0.0.exe`** from [GitHub Releases](https://github.com/antufelipe/cais/releases/latest). It installs per user, without admin rights, into `%LOCALAPPDATA%\Programs\Cais`, bundles its own Python runtime, and can add a desktop icon and register the [`cais://`](docs/protocol.md) link.
+Get the installer **`Cais-Setup-2.1.0.exe`** from [GitHub Releases](https://github.com/antufelipe/cais/releases/latest). It installs per user, without admin rights, into `%LOCALAPPDATA%\Programs\Cais`, bundles its own Python runtime, and can add a desktop icon and register the [`cais://`](docs/protocol.md) link.
 
 Requirements: Windows 10 or 11 (x64) with WebView2 (built into Windows 11 and Edge), and at least one agent on your `PATH`: `claude`, `codex`, `cursor-agent` or `gemini`. `git` is optional (only Check against git uses it).
 

@@ -916,7 +916,7 @@ class MigracaoTests(TesteIsolado):
             self.assertEqual(cols, {"id", "canal_id", "de_tid", "para_tid", "texto", "criada_em", "entregue_em",
                                     "lida_em", "saltos"})
             cols = {r["name"] for r in store.conn.execute("PRAGMA table_info(tunel_canais)")}
-            self.assertEqual(cols, {"id", "nome", "cor", "origem", "grupo_aba_id", "criado_em", "pausado"})
+            self.assertEqual(cols, {"id", "nome", "cor", "origem", "grupo_aba_id", "criado_em", "pausado", "par"})
             self.assertEqual(store.hub(1)["nome"], "Velho")
             store.close()
 

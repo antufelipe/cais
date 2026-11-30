@@ -28,6 +28,8 @@ VOCE = "voce"
 TODOS = "todos"
 ORIGEM_GRUPO = "grupo"
 ORIGEM_MANUAL = "manual"
+ORIGEM_OPENBOT = "openbot"  # canal de um membro externo (co/membros.py): o bot + as abas que ele pode ler
+PREFIXO_BOT = "ob:"
 
 MAX_BYTES = 8 * 1024  # texto da mensagem, em UTF-8
 LIMITE_CANAL_MIN = 30  # mensagens de agentes por canal por minuto
@@ -65,7 +67,13 @@ class TunelErro(ValueError):
         self.status = status
 
 
+def eh_bot(tid: str | None) -> bool:
+    return str(tid or "").startswith(PREFIXO_BOT)
+
+
 def id_curto(tid: str | None) -> str:
+    if eh_bot(tid):
+        return str(tid)  # par de membro externo: "ob:Nome" inteiro (é o nome que se digita)
     return (tid or "")[:TAM_ID_CURTO]
 
 
@@ -86,9 +94,59 @@ def linha_terminal(texto: str) -> str:
 class Tunel:
     """Regras do túnel sobre o Store (mesma conexão por thread)."""
 
-    def __init__(self, store: Any, execucao: str) -> None:
+    def __init__(self, store: Any, execucao: str, bots: Any = None) -> None:
+        """`bots()`: os membros externos ativos com nível de conversa ([{par, nome, projetos}], projetos None =
+        todos). Sem ele (testes antigos, CLI), o túnel é só entre abas."""
         self.store = store
         self.execucao = execucao
+        self._bots_fn = bots
+        self._bots_cache: dict[str, dict[str, Any]] | None = None
+
+    # ---- membros externos (pares ob:) ------------------------------------------
+    def bots(self) -> dict[str, dict[str, Any]]:
+        if self._bots_cache is None:
+            lista = []
+            if self._bots_fn is not None:
+                try:
+                    lista = list(self._bots_fn() or [])
+                except Exception:  # noqa: BLE001 — sem bots, o túnel segue entre abas
+                    lista = []
+            self._bots_cache = {b["par"]: b for b in lista if eh_bot(b.get("par"))}
+        return self._bots_cache
+
+    def bot_ativo(self, par: str | None) -> bool:
+        return bool(par) and par in self.bots()
+
+    def _abas_do_bot(self, bot: dict[str, Any]) -> list[str]:
+        """Abas de agente (não Terminal) vivas nesta execução, nos projetos que o bot pode ler."""
+        linhas = self._all(
+            "SELECT tid, hub_id FROM terminais_abertos WHERE execucao = ? AND fechado_em IS NULL AND modo != 'shell' "
+            "ORDER BY COALESCE(grupo_aba_id, 0), COALESCE(posicao, 0), ordem, rowid",
+            (self.execucao,),
+        )
+        projetos = bot.get("projetos")
+        return [r["tid"] for r in linhas if projetos is None or (r["hub_id"] is not None and int(r["hub_id"]) in projetos)]
+
+    def canal_do_bot(self, par: str) -> dict[str, Any] | None:
+        """O canal implícito do bot (cria na primeira vez): o bot + as abas que ele pode ler."""
+        b = self.bots().get(par)
+        if b is None:
+            return None
+        c = self._one("SELECT id FROM tunel_canais WHERE origem = ? AND par = ?", (ORIGEM_OPENBOT, par))
+        if c is None:
+            self.conn.execute(
+                "INSERT OR IGNORE INTO tunel_canais (nome, cor, origem, grupo_aba_id, criado_em, pausado, par) "
+                "VALUES (?, ?, ?, NULL, ?, 0, ?)",
+                (f"OpenBot · {b.get('nome') or par}", self._proxima_cor(), ORIGEM_OPENBOT, _iso(time.time()), par),
+            )
+            self.conn.commit()
+            c = self._one("SELECT id FROM tunel_canais WHERE origem = ? AND par = ?", (ORIGEM_OPENBOT, par))
+            if c is None:
+                return None
+        return self.canal(c["id"])
+
+    def participante_vivo(self, tid: str | None) -> bool:
+        return self.bot_ativo(tid) if eh_bot(tid) else self.aba_viva(tid)
 
     # ---- leitura básica ------------------------------------------------------
 
@@ -133,6 +191,11 @@ class Tunel:
             if g is None or g["execucao"] != self.execucao:
                 return None  # grupo desfeito (ou de outra execução): o canal some com ele
             c["nome"] = g["nome"]
+        elif c["origem"] == ORIGEM_OPENBOT:
+            b = self.bots().get(c.get("par") or "")
+            if b is None:
+                return None  # membro revogado ou abaixo de conversa: o canal some com ele
+            c["nome"] = f"OpenBot · {b.get('nome') or c['par']}"
         return c
 
     def canal_do_grupo(self, grupo_aba_id: int) -> dict[str, Any] | None:
@@ -162,16 +225,34 @@ class Tunel:
                 "ORDER BY COALESCE(posicao, 0), ordem, rowid",
                 (canal["grupo_aba_id"], self.execucao),
             )
+        elif canal["origem"] == ORIGEM_OPENBOT:
+            b = self.bots().get(canal.get("par") or "")
+            return [canal["par"], *self._abas_do_bot(b)] if b else []
         else:
             linhas = self._all(
-                "SELECT m.tid FROM tunel_membros m JOIN terminais_abertos t ON t.tid = m.tid "
-                "WHERE m.canal_id = ? AND t.execucao = ? AND t.fechado_em IS NULL ORDER BY m.rowid",
+                "SELECT m.tid FROM tunel_membros m LEFT JOIN terminais_abertos t ON t.tid = m.tid "
+                "WHERE m.canal_id = ? AND ((t.execucao = ? AND t.fechado_em IS NULL) OR m.tid LIKE 'ob:%') "
+                "ORDER BY m.rowid",
                 (canal["id"], self.execucao),
             )
+            return [r["tid"] for r in linhas if not eh_bot(r["tid"]) or self.bot_ativo(r["tid"])]
         return [r["tid"] for r in linhas]
 
     def canais_da_aba(self, tid: str) -> list[dict[str, Any]]:
         saida = []
+        if eh_bot(tid):
+            c = self.canal_do_bot(tid)
+            if c:
+                saida.append(c)
+            for r in self._all(
+                "SELECT c.id FROM tunel_canais c JOIN tunel_membros m ON m.canal_id = c.id "
+                "WHERE m.tid = ? AND c.origem = ? ORDER BY c.id",
+                (tid, ORIGEM_MANUAL),
+            ):
+                c = self.canal(r["id"])
+                if c:
+                    saida.append(c)
+            return saida
         gid = self._grupo_da_aba(tid)
         if gid:
             c = self.canal_do_grupo(gid)
@@ -185,6 +266,17 @@ class Tunel:
             c = self.canal(r["id"])
             if c:
                 saida.append(c)
+        bots = self.bots()
+        if bots:
+            linha = self._one("SELECT hub_id, modo FROM terminais_abertos WHERE tid = ? AND execucao = ? AND fechado_em IS NULL",
+                              (tid, self.execucao))
+            if linha and linha["modo"] != "shell":
+                for par, b in bots.items():
+                    projetos = b.get("projetos")
+                    if projetos is None or (linha["hub_id"] is not None and int(linha["hub_id"]) in projetos):
+                        c = self.canal_do_bot(par)
+                        if c:
+                            saida.append(c)
         return saida
 
     def listar(self, tid: str | None = None) -> list[dict[str, Any]]:
@@ -201,6 +293,10 @@ class Tunel:
                 c = self.canal(r["id"])
                 if c:
                     canais.append(c)
+            for par in self.bots():
+                c = self.canal_do_bot(par)
+                if c:
+                    canais.append(c)
         saida = []
         for c in canais:
             membros = self.membros(c)
@@ -213,6 +309,7 @@ class Tunel:
         membros = self.membros(c) if membros is None else membros
         return {
             "id": c["id"], "nome": c["nome"], "origem": c["origem"], "grupo_aba_id": c["grupo_aba_id"],
+            "par": c.get("par"),
             "pausado": bool(c["pausado"]), "criado_em": c["criado_em"], **cor_dto(c["cor"]),
             "membros": membros, "n_membros": len(membros),
         }
@@ -225,7 +322,7 @@ class Tunel:
             tid = str(tid or "").strip()
             if not tid or tid in vistos:
                 continue
-            if not self.aba_viva(tid):
+            if not self.participante_vivo(tid):  # aba viva ou membro externo ativo (ob:)
                 raise TunelErro(M("tunel.aba_desconhecida", tid=tid))
             vistos.append(tid)
         if len(vistos) < 2:
@@ -297,6 +394,10 @@ class Tunel:
             return None
         if alvo in membros:
             return alvo
+        if eh_bot(alvo):
+            achados = [t for t in membros if t.lower() == alvo.lower()]
+            if len(achados) == 1:
+                return achados[0]
         if len(alvo) >= 4:
             achados = [t for t in membros if t.startswith(alvo)]
             if len(achados) == 1:
@@ -318,6 +419,8 @@ class Tunel:
         if alvo and alvo.lower() not in (TODOS, "all", "*"):
             com_destino = []
             for c in canais:
+                if c["origem"] == ORIGEM_OPENBOT and not eh_bot(de) and not eh_bot(alvo):
+                    continue  # o canal do bot não liga uma aba a outra
                 try:
                     self._resolver_para(alvo, self.membros(c))
                     com_destino.append(c)
@@ -326,6 +429,11 @@ class Tunel:
             if com_destino:
                 return com_destino[0]  # o do grupo vem primeiro
             raise TunelErro(M("tunel.destino_fora", para=alvo))
+        # sem destino ("todos"): o canal de um bot não conta (ele só recebe o que é endereçado a ele)
+        if len(canais) > 1 and not eh_bot(de):
+            sem_bot = [c for c in canais if c["origem"] != ORIGEM_OPENBOT]
+            if sem_bot:
+                canais = sem_bot
         if len(canais) > 1:
             raise TunelErro(M("tunel.varios_canais", canais=", ".join(f"{c['id']} ({c['nome']})" for c in canais)))
         return canais[0]
@@ -354,16 +462,25 @@ class Tunel:
         if len(texto.encode("utf-8")) > MAX_BYTES:
             raise TunelErro(M("tunel.texto_grande", kb=MAX_BYTES // 1024), 413)
         agente = de != VOCE
-        if agente and not self.aba_viva(de):
+        if agente and not self.participante_vivo(de):
             raise TunelErro(M("tunel.aba_desconhecida", tid=de), 404)
         c = self._escolher_canal(de, canal_id, para)
         membros = self.membros(c)
         if agente and de not in membros:
             raise TunelErro(M("tunel.nao_membro"), 403)
         para_tid = self._resolver_para(para, membros)
+        if c["origem"] == ORIGEM_OPENBOT and para_tid is None:
+            # no canal de um bot não existe "todos": a aba fala com o bot; o bot (ou você) escolhe uma aba
+            if agente and not eh_bot(de):
+                para_tid = c["par"]
+            else:
+                raise TunelErro(M("tunel.bot_escolha_aba"))
+        if c["origem"] == ORIGEM_OPENBOT and agente and not eh_bot(de) and para_tid != c["par"]:
+            raise TunelErro(M("tunel.destino_fora", para=para or ""))
         if para_tid == de:
             raise TunelErro(M("tunel.para_si"))
-        destinos = [para_tid] if para_tid else [t for t in membros if t != de]
+        # "todos" nunca inclui bots: eles só recebem o que for endereçado a eles
+        destinos = [para_tid] if para_tid else [t for t in membros if t != de and not eh_bot(t)]
         if not destinos:
             raise TunelErro(M("tunel.sem_destino"))
         saltos = 0
@@ -505,6 +622,7 @@ def resumo_texto(texto: str, n: int = TAM_RESUMO) -> str:
 
 __all__ = [
     "CORES_TUNEL", "LIMITE_CANAL_MIN", "LIMITE_PAR_MIN", "MAX_BLOQUEIOS_STOP", "MAX_BYTES", "MAX_SALTOS",
-    "ORIGEM_GRUPO", "ORIGEM_MANUAL", "TODOS", "VOCE", "Tunel", "TunelErro", "cor_dto", "id_curto",
+    "ORIGEM_GRUPO", "ORIGEM_MANUAL", "ORIGEM_OPENBOT", "PREFIXO_BOT", "TODOS", "VOCE", "Tunel", "TunelErro", "cor_dto",
+    "eh_bot", "id_curto",
     "linha_terminal", "resumo_texto",
 ]
