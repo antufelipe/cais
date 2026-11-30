@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import unittest
 from pathlib import Path
@@ -66,9 +67,14 @@ class FuncoesTests(unittest.TestCase):
                 self.assertEqual(set(RE_VAR.findall(pt)), set(RE_VAR.findall(i18n.EN[chave])))
 
     def test_sem_nome_de_cliente(self):
+        # Nomes proibidos vêm de fora do repositório: CO_TERMOS_PROIBIDOS="nome1,nome2"
+        termos = [t.strip() for t in os.environ.get("CO_TERMOS_PROIBIDOS", "").split(",") if t.strip()]
+        if not termos:
+            self.skipTest("CO_TERMOS_PROIBIDOS não definido")
+        padrao = r"(?i)\b(" + "|".join(map(re.escape, termos)) + r")\b"
         for codigo, textos in i18n.TEXTOS.items():
             for chave, texto in textos.items():
-                self.assertNotRegex(texto, r"(?i)\b(cliente_a|cliente_b)\b", f"{codigo}:{chave}")
+                self.assertNotRegex(texto, padrao, f"{codigo}:{chave}")
 
     def test_mensagem_mantem_o_texto_pt_br(self):
         exc = HubInvalido(i18n.M("hub.nome_duplicado", nome="A"))
