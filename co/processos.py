@@ -46,8 +46,28 @@ else:  # pragma: no cover — o app só roda no Windows
     _k32 = None
 
 
+def _snapshot_posix() -> list[tuple[int, int, str]] | None:
+    """macOS/Linux: `ps` (pid, ppid, nome do executável em minúsculas)."""
+    import subprocess
+
+    try:
+        r = subprocess.run(["ps", "-axo", "pid=,ppid=,comm="], capture_output=True, text=True, timeout=5)
+    except Exception:
+        return None
+    if r.returncode != 0:
+        return None
+    saida = []
+    for linha in r.stdout.splitlines():
+        partes = linha.strip().split(None, 2)
+        if len(partes) == 3 and partes[0].isdigit() and partes[1].isdigit():
+            saida.append((int(partes[0]), int(partes[1]), os.path.basename(partes[2].strip()).lower()))
+    return saida
+
+
 def snapshot() -> list[tuple[int, int, str]] | None:
-    """[(pid, ppid, exe em minúsculas)] de todos os processos; None fora do Windows ou se falhar."""
+    """[(pid, ppid, exe em minúsculas)] de todos os processos; None se falhar."""
+    if os.name != "nt":
+        return _snapshot_posix()
     if _k32 is None:
         return None
     h = _k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
@@ -94,6 +114,8 @@ def nomes_de_executavel(binario: str) -> set[str] | None:
     """
     alvo = shutil.which(binario) or binario
     base = os.path.basename(alvo).lower()
+    if os.name != "nt":  # sem .exe: o nome do comando (claude, codex) é o próprio executável
+        return {base} if base else None
     return {base} if base.endswith(".exe") else None
 
 
@@ -112,7 +134,10 @@ def normalizar_nomes(texto: str | Iterable[str] | None) -> set[str] | None:
         nome = os.path.basename(str(item).strip().strip("'\"")).lower()
         if not nome:
             continue
-        nomes.add(nome if "." in nome else nome + ".exe")
+        if os.name != "nt":
+            nomes.add(nome[:-4] if nome.endswith(".exe") else nome)
+        else:
+            nomes.add(nome if "." in nome else nome + ".exe")
     return nomes or None
 
 

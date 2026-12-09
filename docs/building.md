@@ -23,6 +23,20 @@ python -m venv .venv
 
 The voice packages (faster-whisper, sounddevice, rapidfuzz) are not in `requirements.txt`: the app installs them on demand into `<data>\voz\pacotes` when you turn voice on.
 
+## macOS (experimental)
+
+Cais also runs on macOS. Each tab opens your `zsh` (with your own `~/.zshrc`) instead of PowerShell, the terminals use the Unix pty (`ptyprocess`) and the window uses WKWebView. Data lives in `~/Library/Application Support/Cais` (or `CO_DATA_DIR`).
+
+```bash
+git clone https://github.com/antufelipe/cais
+cd cais
+python3.12 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/python app.py
+```
+
+`CO_SHELL` picks another shell for the tabs (it must read `$ZDOTDIR/.zshrc`, so zsh is the supported one). Not available on macOS yet: Windows toasts and taskbar badge, the `cais://` protocol, pasting images from the clipboard, and the PowerShell launchers. Many tests still assume Windows (PowerShell command lines, case-insensitive paths).
+
 ## Tests
 
 ```powershell

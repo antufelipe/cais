@@ -33,7 +33,7 @@ def linha_claude(
     from .. import launcher  # import tardio: o launcher importa este pacote
 
     ps_quote = launcher.ps_quote
-    partes = ["&", ps_quote(launcher.claude_bin())]
+    partes = [*launcher.op_chamada(), ps_quote(launcher.claude_bin())]
     if modo == "novo":
         partes += ["--session-id", ps_quote(session_id or ""), "-n", ps_quote(nome or "")]
     elif modo == "resume":

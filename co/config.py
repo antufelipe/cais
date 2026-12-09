@@ -5,6 +5,7 @@ Dados em `%LOCALAPPDATA%\Cais` por padrão (override: `CO_DATA_DIR`)."""
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 PACOTE = Path(__file__).resolve().parent
@@ -21,6 +22,8 @@ def data_dir() -> Path:
     override = os.environ.get("CO_DATA_DIR")
     if override:
         base = Path(override)
+    elif sys.platform == "darwin" and not os.environ.get("LOCALAPPDATA"):
+        base = Path.home() / "Library" / "Application Support" / NOME_PRODUTO
     else:
         local = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
         base = Path(local) / NOME_PRODUTO

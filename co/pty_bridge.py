@@ -28,7 +28,12 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from winpty import PtyProcess
+import sys
+
+if sys.platform == "win32":
+    from winpty import PtyProcess
+else:  # macOS/Linux: pty do Unix, mesma interface (spawn/read/write/setwinsize/isalive/terminate)
+    from ptyprocess import PtyProcessUnicode as PtyProcess
 
 from . import clis, launcher, processos, sinais_pty
 from .launcher import Lancamento
@@ -295,7 +300,7 @@ class Terminal:
                 self.proc.write("\x03")
                 limite = time.time() + ESPERA_SAIDA_CLAUDE
                 while time.time() < limite and self.proc.isalive():
-                    if "PS " in self.cauda_buffer(400):
+                    if launcher.PROMPT_SHELL in self.cauda_buffer(400):
                         break  # voltou ao prompt do PowerShell: o agente saiu
                     time.sleep(0.2)
             except Exception:  # noqa: BLE001
