@@ -71,6 +71,8 @@ def tx(chave: str, **v: Any) -> str:
 # =========================================================================
 
 def pasta_dados_padrao(env: dict[str, str]) -> Path:
+    if sys.platform == "darwin" and not env.get("LOCALAPPDATA"):
+        return Path.home() / "Library" / "Application Support" / "Cais"
     local = env.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
     return Path(local) / "Cais"
 

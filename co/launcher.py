@@ -10,6 +10,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -70,13 +71,27 @@ HOOK_ENTRY = config.RAIZ / "hook_entry.py"
 # claude sai antes de qualquer hook (ex.: "No conversation found").
 OSC_FIM = "633;co-claude-fim;"
 FUNCAO_FIM = "__co_fim"
-DEFINICAO_FIM = (
-    f"function global:{FUNCAO_FIM} {{ [Console]::Write([char]27 + ']{OSC_FIM}' + $LASTEXITCODE + [char]7) }}"
-)
+WINDOWS = sys.platform == "win32"
+if WINDOWS:
+    DEFINICAO_FIM = (
+        f"function global:{FUNCAO_FIM} {{ [Console]::Write([char]27 + ']{OSC_FIM}' + $LASTEXITCODE + [char]7) }}"
+    )
+    # O que aparece na cauda do terminal quando o agente devolveu o prompt do shell da aba.
+    PROMPT_SHELL = "PS "
+else:  # macOS/Linux: a aba roda o zsh (co/shell_posix) e o marcador sai por printf
+    DEFINICAO_FIM = f"{FUNCAO_FIM}() {{ printf '\\033]{OSC_FIM}%s\\007' \"$?\"; }}"
+    PROMPT_SHELL = "\x1b]" + OSC_FIM
+
+
+def op_chamada() -> list[str]:
+    """Operador de chamada antes do executável: `&` no PowerShell; nada no zsh."""
+    return ["&"] if WINDOWS else []
 
 
 def ps_quote(valor: str) -> str:
-    """Literal PowerShell entre aspas simples, escapando aspas e crases."""
+    """Literal PowerShell entre aspas simples, escapando aspas e crases (fora do Windows: shlex)."""
+    if not WINDOWS:
+        return shlex.quote(str(valor))
     s = str(valor)
     # o PowerShell fecha aspas simples tamb\u00e9m com \u2018 \u2019 \u201a \u201b (U+2018\u2013U+201B): todas viram '' (literal)
     for q in ("'", '"', "\u2018", "\u2019", "\u201a", "\u201b", "\u201c", "\u201d", "\u201e", "`"):
@@ -236,6 +251,54 @@ def powershell_bin() -> str:
     if os.environ.get("CO_USE_PWSH"):
         return shutil.which("pwsh.exe") or "powershell.exe"
     return "powershell.exe"
+
+
+# ---- shell da aba fora do Windows (zsh) ------------------------------------------
+# O equivalente ao `powershell -NoExit -EncodedCommand`: um zsh interativo com ZDOTDIR apontando
+# para <data>/zsh, cujos rc carregam os do usuário e depois rodam CO_CMD_INICIAL (a linha do
+# agente + marcador de fim). Quando o agente sai, o zsh continua aberto na pasta do projeto.
+ENV_CMD_INICIAL = "CO_CMD_INICIAL"
+_RC_POSIX = {
+    ".zshenv": '[ -f "$CO_ZDOTDIR_ORIG/.zshenv" ] && source "$CO_ZDOTDIR_ORIG/.zshenv"\n',
+    ".zprofile": '[ -f "$CO_ZDOTDIR_ORIG/.zprofile" ] && source "$CO_ZDOTDIR_ORIG/.zprofile"\n',
+    ".zshrc": (
+        'ZDOTDIR="$CO_ZDOTDIR_ORIG"\n'
+        '[ -f "$ZDOTDIR/.zshrc" ] && source "$ZDOTDIR/.zshrc"\n'
+        f"{FUNCAO_FIM}() {{ printf '\\033]{OSC_FIM}%s\\007' \"$?\"; }}\n"
+        f'if [ -n "${ENV_CMD_INICIAL}" ]; then\n'
+        f'  __co_cmd="${ENV_CMD_INICIAL}"; unset {ENV_CMD_INICIAL}\n'
+        '  eval "$__co_cmd"\n'
+        'fi\n'
+    ),
+}
+
+
+def shell_posix() -> str:
+    return os.environ.get("CO_SHELL") or shutil.which("zsh") or "/bin/zsh"
+
+
+def pasta_rc_posix(data_dir: Path | None = None) -> Path:
+    pasta = Path(data_dir or config.data_dir()) / "zsh"
+    pasta.mkdir(parents=True, exist_ok=True)
+    for nome, conteudo in _RC_POSIX.items():
+        arq = pasta / nome
+        if not arq.exists() or arq.read_text(encoding="utf-8") != conteudo:
+            arq.write_text(conteudo, encoding="utf-8")
+    return pasta
+
+
+def shell_posix_argv() -> list[str]:
+    return [shell_posix(), "-l", "-i"]
+
+
+def shell_posix_env(comando: str | None) -> dict[str, str]:
+    env = {
+        "CO_ZDOTDIR_ORIG": os.environ.get("ZDOTDIR") or str(Path.home()),
+        "ZDOTDIR": str(pasta_rc_posix()),
+    }
+    if comando:
+        env[ENV_CMD_INICIAL] = comando
+    return env
 
 
 # Variáveis que marcam "estou dentro de uma sessão Claude". Se o app for aberto
@@ -588,7 +651,7 @@ def montar(
         nome = " ".join(f"{nome_projeto(hub)} {(agora or datetime.now()).strftime('%Y-%m-%d %H:%M')}"
                         .replace('"', "'").split())
 
-    argv = [powershell_bin(), "-NoLogo", "-NoExit"]
+    argv = [powershell_bin(), "-NoLogo", "-NoExit"] if WINDOWS else shell_posix_argv()
     linha = comando = None
     ws = contexto_workspace(hub, idioma) if modo != "shell" else None
     tun = None
@@ -602,9 +665,12 @@ def montar(
             extras["tunel"] = tun
         linha = perfil.linha(modo, session_id, nome, settings, prompt, **extras)
         comando = comando_da_aba(linha)
-        argv += ["-EncodedCommand", codificar_ps(comando)]
+        if WINDOWS:
+            argv += ["-EncodedCommand", codificar_ps(comando)]
 
     env = ambiente_limpo()
+    if not WINDOWS:
+        env.update(shell_posix_env(comando))
     env[ENV_TID] = tid
     env[ENV_HUB] = str(hub["id"])
     env[ENV_ORIGEM] = modo
@@ -620,6 +686,10 @@ def montar(
     if hook_porta:
         env[ENV_HOOK_PORTA] = str(int(hook_porta))
     env.setdefault("TERM", "xterm-256color")
+    if not WINDOWS:
+        env.setdefault("LANG", "en_US.UTF-8")
+        if modo == "shell":
+            env.pop(ENV_CMD_INICIAL, None)
     nomes = None if modo == "shell" else perfil.nomes_processo()
 
     return Lancamento(
