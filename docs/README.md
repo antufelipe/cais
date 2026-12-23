@@ -10,6 +10,7 @@ One page per feature: what it is, why it exists, how to use it and its limits. I
 |---|---|
 | [Overview](overview.md) | one window for every agent conversation, each in a tab with a real terminal |
 | [Tab states](tab-states.md) | `WAIT`, `ACTIVE`, `AGENTS`, `READY`…: whoever needs you shows up first |
+| [Tower mode](tower.md) | every tab on one screen: what waits for you, a timeline, topic cards, and answering without switching tabs |
 | [Tabs, groups and grid](tabs-and-groups.md) | up to six terminals side by side, in groups with their own layout |
 | [Message box](composer.md) | a text box under the terminal: history, @file, snippets, queue, send to several tabs |
 | [Command palette](command-palette.md) | Ctrl+K: any Project, tab, conversation or action by name |

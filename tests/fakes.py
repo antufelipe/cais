@@ -85,6 +85,7 @@ class TesteApi(TesteIsolado):
         super().setUp()
         self.app = criar_app(token=TOKEN)
         self.app.state.terminais = GerenciadorFalso()
+        self.app.state.terminais.ao_fechar = self.app.state.ao_fechar_aba
         self.abertos_fora: list[tuple[str, str]] = []
         self.app.state.abridor = lambda tipo, alvo: self.abertos_fora.append((tipo, alvo))
         self.cli = TestClient(self.app)

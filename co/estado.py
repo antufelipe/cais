@@ -5,7 +5,8 @@
     Stop com subagente de fundo running      → aguardando_subagentes (background_tasks do Stop)
     Notification permission_prompt,
       elicitation_dialog, agent_needs_input  → aguardando_permissao
-    StopFailure                              → erro
+    StopFailure rate_limit com hora de volta → limite (o Claude retoma sozinho; não pede ação)
+    StopFailure (o resto)                    → erro
     SessionStart (startup/resume/fork/clear) → ocioso (aba recém-aberta)
     SessionEnd (menos reason=clear/resume)   → claude_saiu (o claude terminou; o PowerShell continua)
     claude.exe sumiu sem SessionEnd          → claude_saiu, motivo "processo_encerrado"
@@ -28,7 +29,10 @@ Redes de segurança (sem hook que as dispare):
 
 `detalhe_codigo`: quando o detalhe é um código (não texto do agente), o mesmo
 valor vai neste campo e o front traduz: task_notification (reinvocado por
-tarefa de fundo sem <summary>), interrompido, subagentes_sem_atividade.
+tarefa de fundo sem <summary>), interrompido, subagentes_sem_atividade, limite_voltou.
+
+    limite cuja hora já passou há > LIMITE_FOLGA_S sem a aba retomar → erro, detalhe "limite_voltou"
+      (o Claude Code retoma sozinho 1 a 2 min depois; se não retomou, aí sim precisa de você)
 
 Ignorados: SessionStart source=compact (dispara no meio do turno), SessionEnd
 reason=clear e reason=resume (o /clear e o /resume trocam de sessão no mesmo
@@ -60,13 +64,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
+from . import limite, sessions
+
 HOOKS_TURNO = "turno"  # co/clis.HOOKS_TURNO (sem importar co.clis aqui)
-ESTADOS = ("trabalhando", "aguardando_subagentes", "concluido", "aguardando_permissao", "ocioso", "erro", "claude_saiu", "encerrado")
+ESTADOS = ("trabalhando", "aguardando_subagentes", "concluido", "aguardando_permissao", "ocioso", "erro", "limite", "claude_saiu", "encerrado")
 NOTIF_BLOQUEIO = {"permission_prompt", "elicitation_dialog", "agent_needs_input"}
 # Estados que pedem ação do usuário (contador na janela, badge do hub).
 PRECISA_DE_VOCE = {"aguardando_permissao", "erro"}
@@ -79,6 +86,7 @@ MOTIVO_PROCESSO = "processo_encerrado"  # claude.exe sumiu sem SessionEnd (crash
 MOTIVO_TERMINAL = "terminal_encerrado"  # o PowerShell da aba morreu
 SUBAG_TETO_S = 15 * 60.0  # aguardando_subagentes sem sinal de vida por mais que isso = tarefa de fundo morta
 SUBAG_TETO_CONFIRMADO_S = 2 * 3600.0  # idem, com o subagente aberto por hook (sem SubagentStop): calado, não morto
+LIMITE_FOLGA_S = 5 * 60.0  # passou da hora da volta há mais que isso e a aba não retomou: precisa de você
 ESC_PARADO_S = 20.0  # trabalhando com o transcript parado há mais que isso: confere se foi Esc
 CAUDA_BYTES = 8192
 MARCA_INTERRUPCAO = "[Request interrupted by user"
@@ -86,7 +94,9 @@ MARCA_INTERRUPCAO = "[Request interrupted by user"
 DET_TASK_NOTIFICATION = "task_notification"
 DET_INTERROMPIDO = "interrompido"
 DET_SUBAG_SEM_ATIVIDADE = "subagentes_sem_atividade"
-CODIGOS_DETALHE = {DET_TASK_NOTIFICATION, DET_INTERROMPIDO, DET_SUBAG_SEM_ATIVIDADE}
+DET_LIMITE_VOLTOU = "limite_voltou"
+DET_TURNO_CORTADO = "turno_cortado"  # posto pelo servidor na aba reaberta (co/server.py)
+CODIGOS_DETALHE = {DET_TASK_NOTIFICATION, DET_INTERROMPIDO, DET_SUBAG_SEM_ATIVIDADE, DET_LIMITE_VOLTOU, DET_TURNO_CORTADO}
 
 
 def _res(estado: str, ev: dict[str, Any] | None, detalhe: Any = None, desde: str | None = None) -> dict[str, Any]:
@@ -98,9 +108,33 @@ def _res(estado: str, ev: dict[str, Any] | None, detalhe: Any = None, desde: str
     }
 
 
+def _volta(ev: dict[str, Any]) -> float | None:
+    """Epoch da volta quando `ev` é um StopFailure de limite com hora legível."""
+    p = ev.get("payload") or {}
+    if ev.get("tipo") != "StopFailure" or p.get("error") != limite.ERRO:
+        return None
+    return limite.volta_em(p.get("last_assistant_message"), _ts(ev.get("ts")))
+
+
+def _limite(eventos: list[dict[str, Any]], i: int, volta: float) -> dict[str, Any]:
+    """O estado "limite" do evento `i`. estado_desde = a primeira batida deste mesmo limite na lista: tarefa de
+    fundo e /goal insistem durante a espera, e cada nova falha não pode parecer um limite novo."""
+    desde = eventos[i].get("ts")
+    for ev in eventos[i + 1:]:
+        outra = _volta(ev)
+        if outra is None:
+            continue
+        if abs(outra - volta) > 60:
+            break
+        desde = ev.get("ts")
+    res = _res("limite", eventos[i], (eventos[i].get("payload") or {}).get("last_assistant_message"), desde)
+    res["limite_volta_em"] = iso(volta)
+    return res
+
+
 def de_eventos(eventos: list[dict[str, Any]]) -> dict[str, Any] | None:
     """Estado pelo evento relevante mais recente (lista em ordem decrescente)."""
-    for ev in eventos:
+    for i, ev in enumerate(eventos):
         tipo, p = ev.get("tipo"), ev.get("payload") or {}
         if tipo == "UserPromptSubmit":
             if p.get("origem") == "task_notification":  # reinvocado por tarefa de fundo que terminou
@@ -117,6 +151,9 @@ def de_eventos(eventos: list[dict[str, Any]]) -> dict[str, Any] | None:
                 res["segundo_plano"] = {"subagentes": sub, "shells": len(bg) - sub, "itens": bg}
             return res
         if tipo == "StopFailure":
+            volta = _volta(ev)
+            if volta is not None:
+                return _limite(eventos, i, volta)
             erro = " — ".join(str(x) for x in (p.get("error"), p.get("error_details")) if x)
             return _res("erro", ev, erro or "falha no turno")
         if tipo == "Notification":
@@ -247,6 +284,115 @@ def marca_interrupcao(caminho: str | os.PathLike | None, nbytes: int = CAUDA_BYT
     return False
 
 
+_RESPOSTAS: dict[str, tuple[tuple[int, int], dict[str, Any] | None]] = {}
+
+
+def _procurar_resposta(bruto: bytes, cortado: bool) -> tuple[bool, dict[str, Any] | None]:
+    """(achou a última fala?, {texto, ts} se ela é uma resposta que fechou o turno)."""
+    linhas = bruto.decode("utf-8", errors="replace").splitlines()
+    for linha in reversed(linhas[1:] if cortado else linhas):
+        try:
+            obj = json.loads(linha)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict) or obj.get("type") not in ("user", "assistant") or obj.get("isSidechain") or obj.get("isMeta"):
+            continue
+        if obj.get("isCompactSummary"):  # compactar não é um pedido: vale o que veio antes
+            continue
+        msg = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+        blocos = msg.get("content") if isinstance(msg.get("content"), list) else []
+        if obj["type"] == "user":
+            # "/model", "/compact" e "!comando" gravam linhas de usuário que não pedem nada: vale a resposta de antes.
+            # Só esses: texto colado e comandos de skill também começam com "<", e são pedidos
+            inicio = "".join(_textos_mensagem(msg.get("content"))).lstrip()
+            if inicio.startswith(("<local-command", "<bash-", "<command-name>")) and not sessions.pedido_por_comando(obj):
+                continue
+            return True, None
+        if msg.get("stop_reason") == "tool_use" or any(isinstance(b, dict) and b.get("type") == "tool_use" for b in blocos):
+            return True, None
+        texto = "\n".join(_textos_mensagem(msg.get("content"))).strip()
+        if texto:
+            return True, {"texto": texto, "ts": obj.get("timestamp")}
+    return False, None
+
+
+def resposta_final(caminho: str | os.PathLike | None) -> dict[str, Any] | None:
+    """{texto, ts} da resposta que fechou o último turno; None se depois dela veio um pedido, ou se o turno não acabou.
+
+    Vale para qualquer conversa, com ou sem evento de fim (segundo plano, turno que acabou com o Cais fechado)."""
+    if not caminho:
+        return None
+    try:
+        i = os.stat(caminho)
+        marca = (i.st_mtime_ns, i.st_size)
+        achado = _RESPOSTAS.get(str(caminho))
+        if achado is not None and achado[0] == marca:
+            return achado[1]
+        r = None
+        with open(caminho, "rb") as fh:
+            for nbytes in (64 * 1024, 2 * 1024 * 1024, i.st_size):  # depois de compactar há centenas de KB de anexos no fim
+                inicio = max(0, i.st_size - nbytes)
+                fh.seek(inicio)
+                achou, r = _procurar_resposta(fh.read(), inicio > 0)
+                if achou or not inicio:
+                    break
+    except OSError:
+        return None
+    if len(_RESPOSTAS) > 400:
+        _RESPOSTAS.clear()
+    _RESPOSTAS[str(caminho)] = (marca, r)
+    return r
+
+
+_RE_LISTA = re.compile(r"^\s*(?:[-*+•]|\d+[.)]|[a-zA-Z][.)])\s+")
+_RE_FIM_PERGUNTA = re.compile(r"\?[\s*_`\"'”’)\]]*$")
+
+
+def pergunta_final(texto: str | None, maximo: int = 400) -> str | None:
+    """A pergunta com que a resposta terminou: o último parágrafo, se acaba em "?" (ou a pergunta logo antes das opções)."""
+    t = re.sub(r"```.*?(?:```|$)", "", texto or "", flags=re.S).strip()
+    if not t:
+        return None
+    linhas = [x for x in t.splitlines() if x.strip()]
+    if not _RE_FIM_PERGUNTA.search(linhas[-1]):
+        while linhas and _RE_LISTA.match(linhas[-1]):  # "Qual prefere?" seguido das opções em lista
+            linhas.pop()
+        if not linhas or linhas[-1].lstrip().startswith("#") or not _RE_FIM_PERGUNTA.search(linhas[-1]):
+            return None
+    alvo = re.sub(r"[*_`]{1,3}", "", _RE_LISTA.sub("", linhas[-1])).strip()
+    return alvo if len(alvo) <= maximo else "…" + alvo[-(maximo - 1):].lstrip()
+
+
+def turno_aberto(caminho: str | os.PathLike | None, nbytes: int = CAUDA_BYTES) -> bool:
+    """A conversa parou no meio de um turno? True se a última fala é um pedido, um resultado de ferramenta ou uma resposta
+    que ainda chamava ferramenta. Esc, resposta completa, resumo de compactação e comando local (/model…): False."""
+    if not caminho:
+        return False
+    try:
+        with open(caminho, "rb") as fh:
+            fh.seek(0, os.SEEK_END)
+            inicio = max(0, fh.tell() - nbytes)
+            fh.seek(inicio)
+            linhas = fh.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return False
+    for linha in reversed(linhas[1:] if inicio else linhas):
+        try:
+            obj = json.loads(linha)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict) or obj.get("type") not in ("user", "assistant") or obj.get("isSidechain") or obj.get("isMeta"):
+            continue
+        msg = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+        if obj["type"] == "assistant":
+            return msg.get("stop_reason", "") in ("tool_use", None)  # null: bloco gravado antes de a resposta acabar
+        textos = _textos_mensagem(msg.get("content"))
+        if obj.get("isCompactSummary") or any(t.lstrip().startswith((MARCA_INTERRUPCAO, "<command-", "<local-command")) for t in textos):
+            return False
+        return True
+    return False
+
+
 def mtime_subagentes(transcript: str | os.PathLike | None, session_id: str | None) -> float | None:
     """Maior mtime de <pasta do transcript>/<session_id>/subagents/*.jsonl (None se não há nenhum)."""
     if not transcript or not session_id:
@@ -348,6 +494,11 @@ def calcular(
             res = {"estado": "trabalhando", "estado_desde": iso(mtime_transcript), "detalhe": None, "evento": "transcript"}
             desde = mtime_transcript
         momento = time.time() if agora is None else agora
+        if res["estado"] == "limite":
+            volta = _ts(res["limite_volta_em"]) or 0.0
+            if momento > volta + LIMITE_FOLGA_S:  # estado_desde estável: um aviso só, não um por consulta
+                res = {"estado": "erro", "estado_desde": iso(volta + LIMITE_FOLGA_S), "detalhe": DET_LIMITE_VOLTOU,
+                       "evento": DET_LIMITE_VOLTOU}
         if res["estado"] == "aguardando_subagentes" and desde is not None:
             sinais = [desde, _ts(eventos[0].get("ts")) if eventos else None, mtime_transcript]
             ultimo = max(x for x in sinais if x is not None)
@@ -406,6 +557,7 @@ def calcular(
         if otimista_desde is not None and not esc_depois:
             res = {"estado": "trabalhando", "estado_desde": iso(otimista_desde), "detalhe": None, "evento": "otimista"}
     res.setdefault("segundo_plano", None)
+    res.setdefault("limite_volta_em", None)
     if res["estado"] not in ("aguardando_subagentes", "concluido"):
         res["segundo_plano"] = None  # vale só enquanto o estado vem daquele Stop
     res["detalhe_codigo"] = res["detalhe"] if res.get("detalhe") in CODIGOS_DETALHE else None

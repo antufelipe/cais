@@ -21,7 +21,7 @@ CAPS_CLAUDE = Capacidades(
 
 def linha_claude(
     modo: str, session_id: str | None, nome: str | None, settings: Path, prompt: str | None = None,
-    workspace: dict | None = None, tunel: dict | None = None,
+    workspace: dict | None = None, tunel: dict | None = None, anexar: str | None = None,
 ) -> str:
     """A chamada do claude digitada no PowerShell da aba (extraída sem mudança do launcher).
 
@@ -34,6 +34,8 @@ def linha_claude(
 
     ps_quote = launcher.ps_quote
     partes = ["&", ps_quote(launcher.claude_bin())]
+    if modo == "resume" and anexar:  # a conversa roda em segundo plano: a aba só a mostra (co/segundo_plano.py)
+        return " ".join([*partes, "attach", ps_quote(anexar)])
     if modo == "novo":
         partes += ["--session-id", ps_quote(session_id or ""), "-n", ps_quote(nome or "")]
     elif modo == "resume":
@@ -85,5 +87,5 @@ class Claude(PerfilCLI):
     def nomes_processo(self) -> set[str] | None:
         return processos.nomes_do_claude(self.comando)
 
-    def linha(self, modo, session_id, nome, settings, prompt=None, workspace=None, tunel=None) -> str:
-        return linha_claude(modo, session_id, nome, settings, prompt, workspace=workspace, tunel=tunel)
+    def linha(self, modo, session_id, nome, settings, prompt=None, workspace=None, tunel=None, anexar=None) -> str:
+        return linha_claude(modo, session_id, nome, settings, prompt, workspace=workspace, tunel=tunel, anexar=anexar)

@@ -57,6 +57,7 @@ SUBAGENTE_CAUDA = 64 * 1024
 SO_TECLA = ("AskUserQuestion", "ExitPlanMode")
 PRAZO_PERMISSAO_S = 300.0  # < timeout do hook (co/launcher.py: TIMEOUT_PERMISSAO)
 MENSAGEM_NEGAR = "The user denied this tool call from the Cais chat."
+ORIENTACAO_MAX = 2000
 
 _RE_ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
 _RE_TAG = re.compile(r"<([a-z-]+)>(.*?)</\1>", re.S)
@@ -290,6 +291,8 @@ def normalizar(d: Any) -> list[dict[str, Any]]:
             return [resultado(b, tur) for b in blocos]
         prompt = sessions.prompt_da_linha(d)
         imagens = sum(1 for b in conteudo if isinstance(b, dict) and b.get("type") == "image") if isinstance(conteudo, list) else 0
+        if prompt is not None and sessions.eh_interrupcao(prompt):  # não é fala do usuário: vira uma linha do sistema
+            return [{"k": "sistema", "id": uid, "sub": "interrompido", "texto": _cortar(prompt, 300), "ts": ts}]
         if prompt is not None:
             item = {"k": "user", "id": uid, "texto": _cortar(prompt, TEXTO_MAX), "ts": ts}
             if imagens:
@@ -593,7 +596,7 @@ class Cauda:
 
 class Pedido:
     __slots__ = ("id", "tid", "tipo", "ferramenta", "resumo", "entrada", "sugestoes", "ass", "criado",
-                 "segurando", "decisao", "fechado", "motivo")
+                 "segurando", "decisao", "fechado", "motivo", "orientacao")
 
     def __init__(self, tid: str, evento: dict[str, Any], segurar: bool) -> None:
         nome = str(evento.get("tool_name") or "?")
@@ -612,6 +615,7 @@ class Pedido:
         self.decisao: str | None = None
         self.fechado = False
         self.motivo: str | None = None
+        self.orientacao: str | None = None  # "Negar e orientar": o que o usuário quer no lugar
 
     def dto(self) -> dict[str, Any]:
         return {"id": self.id, "tipo": self.tipo, "ferramenta": self.ferramenta, "resumo": self.resumo,
@@ -653,7 +657,7 @@ class Pendentes:
         with self._trava:
             return self._por_id.get(pid)
 
-    def decidir(self, tid: str, pid: str, decisao: str) -> bool:
+    def decidir(self, tid: str, pid: str, decisao: str, orientacao: str | None = None) -> bool:
         """Só um clique num pedido ainda segurado vira decisão do hook. False: tarde demais (use a tecla)."""
         if decisao not in ("allow", "deny"):
             return False
@@ -662,6 +666,7 @@ class Pendentes:
             if p is None or p.tid != tid or p.fechado or not p.segurando:
                 return False
             p.decisao, p.fechado, p.motivo = decisao, True, "chat"
+            p.orientacao = (orientacao or "").strip()[:ORIENTACAO_MAX] or None
             self._por_id.pop(pid, None)
         self._avisar(tid)
         return True
@@ -733,7 +738,8 @@ def resposta_hook(p: Pedido) -> dict[str, Any]:
         return {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}
     if p.decisao == "deny":
         return {"hookSpecificOutput": {"hookEventName": "PermissionRequest",
-                                       "decision": {"behavior": "deny", "message": MENSAGEM_NEGAR}}}
+                                       "decision": {"behavior": "deny", "message": MENSAGEM_NEGAR + (
+                                           f" Do this instead, in the user's words: {p.orientacao}" if p.orientacao else "")}}}
     return {}
 
 

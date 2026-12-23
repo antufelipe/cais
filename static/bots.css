@@ -1,0 +1,89 @@
+/* Bots do OpenBot na aba e Provas do Bordo (static/bots.js). Sem âmbar: bot trabalhando não espera por você. */
+
+.bots-rostos { flex: none; display: inline-flex; align-items: center; }
+.bots-rostos .ob-av + .ob-av { margin-left: -4px; }
+
+.bots-rostos.passou, .ps-bot.passou .ob-av { opacity: .55; } /* já saiu: o rosto fica, sem competir com quem está agindo */
+.ps-bot.passou .ps-bot-txt { color: var(--texto-2); }
+
+/* cartão da aba */
+.passe .ps-bot { flex: 0 1 auto; min-width: 150px; overflow: hidden; }
+.passe .ps-bot .ps-val { width: 100%; }
+/* falta espaço: quem está agindo na aba vale mais que os segmentos seguintes */
+@container painel (max-width: 1180px) { .passe .ps-bot:not(.passou) ~ .ps-seg { display: none; } }
+.passe .ps-bot.passou { flex: none; min-width: 0; }
+@container painel (max-width: 800px) { .passe:has(.ps-bot:not(.passou)) .ps-agente { display: none; } }
+.ps-bot { border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; border-radius: var(--raio-xs); }
+.ps-bot:hover .ps-bot-txt { text-decoration: underline; text-underline-offset: 2px; }
+.ps-bot:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+.ps-bot .ps-val { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.ps-bot-txt { min-width: 0; max-width: 30ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Bordo › OpenBot */
+.bots-vivos { list-style: none; margin: 2px 0 10px; padding: 0; display: grid; gap: 6px; }
+.bots-vivos li { display: grid; grid-template-columns: 30px minmax(0, 1fr) auto; align-items: center; gap: 10px; min-height: 36px; color: var(--texto); font-size: var(--fs-sm); line-height: 1.4; }
+.bots-form { display: grid; gap: 6px; margin: 2px 0 4px; }
+.bots-form-cab { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bots-cara { flex: none; display: inline-flex; }
+.bots-nome { font-size: var(--fs-md); font-weight: 600; color: var(--texto); }
+.bots-select { flex: 1; min-width: 0; height: 28px; padding: 0 6px; border: 1px solid var(--borda-forte); border-radius: var(--raio-xs); background: var(--sup-1, var(--bg)); color: var(--texto); font: 500 var(--fs-sm)/1 var(--fonte); }
+.bots-texto { width: 100%; box-sizing: border-box; min-height: 46px; padding: 7px 9px; resize: vertical; border: 1px solid var(--borda-forte); border-radius: var(--raio-xs); background: var(--bg); color: var(--texto); font: var(--fs-sm)/1.45 var(--fonte); }
+.bots-texto::placeholder { color: var(--texto-3); }
+.bots-select:focus-visible, .bots-texto:focus-visible { outline: 2px solid var(--foco); outline-offset: -1px; }
+.bots-form-pe { display: flex; align-items: flex-start; gap: 10px; }
+.bots-dica { flex: 1; margin: 0; color: var(--texto-3); font-size: var(--fs-xs); line-height: 1.45; }
+.bots-dica .btn { margin-top: 6px; }
+.bots-form-pe > .btn { flex: none; }
+
+.bots-chamados { list-style: none; margin: 10px 0 0; padding: 0; }
+.bots-chamado { padding: 10px 0; border-top: 1px solid var(--borda); }
+.bots-chamado-cab { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: var(--fs-sm); color: var(--texto); }
+.bots-chamado-cab strong { font-weight: 600; }
+.bots-origem { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-3); }
+.bots-pergunta { margin: 5px 0 0; color: var(--texto-2); font-size: var(--fs-sm); line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.bots-resposta { margin: 6px 0 0; color: var(--texto); font-size: var(--fs-sm); line-height: 1.5; max-height: 7.5em; overflow: hidden; overflow-wrap: anywhere; }
+.bots-resposta.inteira { max-height: none; }
+.bots-resposta > :first-child { margin-top: 0; }
+.bots-resposta > :last-child { margin-bottom: 0; }
+.bots-acoes { display: flex; flex-wrap: wrap; margin: 4px 0 0 -7px; }
+.bots-acoes .btn { padding: 0 7px; }
+.bots-ativ { display: flex; align-items: baseline; gap: 8px; min-height: 24px; color: var(--texto-2); font-size: var(--fs-sm); }
+.bots-ativ > span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bots-recusado { color: var(--texto-3); }
+.bo-hist.bots-hist > summary { list-style: none; gap: 6px; }
+.bo-hist.bots-hist > summary::-webkit-details-marker { display: none; }
+.bo-hist.bots-hist > summary::before { content: ""; width: 5px; height: 5px; margin: 0 3px 0 2px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); }
+.bo-hist.bots-hist[open] > summary::before { transform: rotate(45deg); }
+.bo-hist.bots-hist > summary:hover { color: var(--texto); }
+
+/* Bordo › Provas */
+.provas-aviso { display: flex; gap: 8px; margin: 2px 0 8px; color: var(--texto-2); font-size: var(--fs-sm); line-height: 1.45; }
+.provas-aviso .ic { flex: none; width: 14px; height: 14px; margin-top: 2px; color: var(--texto-3); }
+.prova { display: grid; grid-template-columns: 14px auto minmax(0, 1fr) auto; align-items: center; column-gap: 8px; padding: 4px 0; font-size: var(--fs-sm); color: var(--texto-2); }
+.prova .ic { width: 14px; height: 14px; color: var(--texto-3); }
+.prova[data-r="ok"] .ic { color: var(--ok); }
+.prova[data-r="falhou"] .ic { color: var(--perigo); }
+.prova-tipo { color: var(--texto); font-weight: 500; }
+.prova-cmd { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prova-res { grid-column: 2 / -1; color: var(--texto-3); font-size: var(--fs-xs); line-height: 1.4; }
+
+/* Modo Torre */
+.tw-acao-cab .ob-av, .tw-as-cab .ob-av { flex: none; }
+.tw-nome .bots-rostos { margin-left: 2px; }
+.tw-acao.tw-terminou .cod-cel { flex: none; }
+.tw-acao-resp { margin: 0; color: var(--texto); line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 5; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; white-space: pre-line; }
+.tw-terminou .provas-aviso { margin: 0; }
+.provas-outros { margin-top: 6px; }
+.pt-cortado { flex: none; color: var(--texto); font-size: var(--fs-xs); }
+
+/* fila: quem pôs */
+.cmp-fila-de { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--texto-3); font-size: var(--fs-xs); }
+
+/* negar e orientar (cartão de permissão) */
+.cmp-orientar { display: flex; gap: 6px; margin-top: 8px; }
+.cmp-orientar textarea { flex: 1; min-width: 0; min-height: 32px; box-sizing: border-box; padding: 6px 8px; resize: vertical; border: 1px solid var(--borda-forte); border-radius: var(--raio-xs); background: var(--bg); color: var(--texto); font: var(--fs-sm)/1.45 var(--fonte); }
+.cmp-orientar textarea:focus-visible { outline: 2px solid var(--foco); outline-offset: -1px; }
+
+/* arquivo tocado por mais de uma aba (Partidas e Torre) */
+.selo-choque { flex: none; display: inline-flex; align-items: center; gap: 4px; color: var(--texto-2); font-size: var(--fs-xs); }
+.selo-choque .ic { width: 12px; height: 12px; }

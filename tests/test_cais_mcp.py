@@ -73,7 +73,8 @@ class DescobertaTests(TesteIsolado):
         self.assertTrue(r["isError"])
         self.assertIn("Dar boas-vindas", r["content"][0]["text"])
         nomes = [f["name"] for f in s.ferramentas()]
-        self.assertEqual(nomes, ["estrutura", "aba", "ler", "tarefas", "bordo", "aguardar_mudanca"])
+        self.assertEqual(nomes, ["estrutura", "torre", "novidades", "aba", "ler", "evidencias", "pendencias", "registrar_prova", "conflitos", "buscar", "ler_conversa", "tarefas", "bordo",
+                                 "aguardar_mudanca"])
 
     def test_porta_do_cais(self):
         (self.tmp / "instancia.json").write_text(json.dumps({"porta": 51234, "token": "nunca-usado", "pid": 1}), encoding="utf-8")
@@ -87,8 +88,8 @@ class DescobertaTests(TesteIsolado):
 
             def chamar(self, metodo, caminho, corpo=None, query=None):
                 return 200, self.eu
-        for nivel, chave, esperado in (("leitura", False, 6), ("conversa", False, 10), ("controle", False, 13),
-                                       ("controle", True, 14)):
+        for nivel, chave, esperado in (("leitura", False, 14), ("conversa", False, 21), ("controle", False, 25),
+                                       ("controle", True, 26)):
             s = cais_mcp.Servidor(env={}, api=ApiFalsa({"nivel": nivel, "responder_pedidos": chave}))
             self.assertEqual(len(s.ferramentas()), esperado, (nivel, chave))
 

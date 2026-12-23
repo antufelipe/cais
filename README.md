@@ -40,6 +40,12 @@ More in [Tab states](docs/tab-states.md) and [Technical details](docs/technical-
 
 Every Claude Code conversation opened by Cais loads a small plugin named `cais` (`--plugin-dir`, from `toolkit/`). Today it carries the `titulo-da-sessao` skill. Titles follow the subject, not the first line of your first prompt: a background `claude -p --model haiku` run (no tools, neutral folder) proposes a short title, and the next hook hands it back to Claude Code, so the same name shows up in Cais and in `/resume`. A title you set by hand is never replaced. See [Technical details](docs/technical-details.md#title-by-subject).
 
+### Tower mode: every tab on one screen
+
+![Tower mode: requests with their buttons, a timeline per tab and what happened](docs/img/torre.png)
+
+Permission requests, questions and failed turns with the buttons to answer them, a timeline of what each agent did, and topic cards the agents keep across compactions. You answer without switching tabs, and messages to a busy agent wait in a queue that is only cleared when Claude Code confirms them. See [Tower mode](docs/tower.md).
+
 ### Bordo: the conversation at a glance
 
 A side panel that follows the active tab: what the agent is doing now, the **crew** of subagents and background commands, a recap of recent turns, the **files** it touched (with +/− lines and which other tab also edited them), attachments, context use and estimated cost. Everything comes from the conversation file; no model is called. **Check against git** runs read-only `git` only when you click, and shows what the agent changed, what changed outside it and the commits since the conversation started. See [Bordo](docs/bordo.md) and [Check against git](docs/git-check.md).

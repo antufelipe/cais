@@ -28,6 +28,7 @@ Two sounds synthesized on the fly, no audio files: a short two-note bell for "ne
 
 ## Details and limits
 
+- The usage limit is not an error: a tab in `LIMIT` doesn't flash or send a toast. It only alerts if the limit is back and the conversation didn't resume. See [Tab states](tab-states.md#the-usage-limit).
 - Each [detached window](detached-window.md) counts and flashes only for its own tabs.
 - The Windows toast is always silent: the sound is Cais's own.
 - With notifications turned off in Windows, only the flash remains.

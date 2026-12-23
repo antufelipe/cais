@@ -28,6 +28,21 @@ if sys.stdout is None or sys.stderr is None:
     sys.stdout = sys.stdout or _nulo
     sys.stderr = sys.stderr or _nulo
 
+
+def adiantar_janela() -> None:
+    """Importa a interface nativa enquanto o servidor sobe: em série somava ~0,6 s antes da janela."""
+    def importar() -> None:
+        try:
+            import webview.platforms.winforms  # noqa: F401
+        except Exception:  # noqa: BLE001 — a falha de verdade aparece no import normal, em main()
+            pass
+
+    threading.Thread(target=importar, daemon=True, name="importa-janela").start()
+
+
+if __name__ == "__main__" and sys.platform == "win32" and "--browser" not in sys.argv:
+    adiantar_janela()  # antes dos imports pesados abaixo
+
 import uvicorn  # noqa: E402
 
 from co import config, protocolo  # noqa: E402
@@ -46,10 +61,10 @@ def subir_servidor(app, porta: int) -> uvicorn.Server:
     cfg = uvicorn.Config(app, host="127.0.0.1", port=porta, log_level="warning", ws_per_message_deflate=False)
     servidor = uvicorn.Server(cfg)
     threading.Thread(target=servidor.run, daemon=True, name="uvicorn").start()
-    for _ in range(100):
+    for _ in range(1000):
         if servidor.started:
             break
-        time.sleep(0.05)
+        time.sleep(0.005)
     return servidor
 
 
@@ -179,7 +194,7 @@ def main() -> int:
         else:
             import webview
 
-            from co import icone
+            from co import icone, janela as posicao
 
             # Antes da primeira janela: o botão da barra de tarefas vira "Cais", não "Python".
             icone.definir_app_id()
@@ -189,6 +204,7 @@ def main() -> int:
             )
             # Toda janela criada pelo app passa por registrar_icone (WM_SETICON ao ser mostrada).
             icone.registrar_icone(janela["w"])
+            posicao.lembrar(janela["w"], config.data_dir() / "janela.json")
             principal["h"] = JanelaNativa(janela["w"])
 
             # O pywebview só encerra quando TODAS as janelas fecham: fechar a principal
@@ -227,6 +243,12 @@ def main() -> int:
             pass
         try:  # OpenBot (co/openbot.py): a thread de polling para antes de o processo sair
             app.state.openbot.parar()
+        except Exception:
+            pass
+        try:  # fila de mensagens (co/fila.py): o que sobrou fica no banco e volta retido ao reabrir a conversa
+            app.state.fila.parar()
+            app.state.bots.parar()
+            app.state.segundo_plano.parar()
         except Exception:
             pass
         app.state.terminais.fechar_todos()

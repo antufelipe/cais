@@ -66,7 +66,7 @@ class ProtocoloMcpTests(TesteIsolado):
         self.assertIn("túnel", init["instructions"].lower())
         self.assertIn("conciso", init["instructions"])
         nomes = [t["name"] for t in r[1]["result"]["tools"]]
-        self.assertEqual(nomes, ["pares", "enviar", "mensagens", "aguardar"])
+        self.assertEqual(nomes, ["pares", "enviar", "mensagens", "aguardar", "buscar", "ler_conversa", "assuntos", "assunto"])
         aguardar = r[1]["result"]["tools"][3]["inputSchema"]["properties"]["timeout_s"]
         self.assertEqual(aguardar["maximum"], 120)
         for res in (r[2]["result"], r[5]["result"]):

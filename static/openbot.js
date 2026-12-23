@@ -106,6 +106,7 @@
   function abrir(aid) {
     montar();
     if (!ob.raiz) return;
+    const abriu = !ob.aberta;
     if (!ob.aberta) {
       ob.focoAntes = document.activeElement;
       ob.aberta = true;
@@ -118,6 +119,7 @@
     if (aid) abrirBot(aid);
     else if (ob.vista !== "bot") mostrarEquipe();
     render();
+    if (abriu) for (const no of ob.raiz.children) chegar(no, { y: 8, de: .3 });
     pintarBotaoLateral();
     requestAnimationFrame(() => {
       const alvo = ob.vista === "bot" ? ob.raiz.querySelector(".ob-escrever textarea:not([disabled])") : ob.raiz.querySelector(".ob-cartao .ob-nome-btn");
@@ -359,7 +361,7 @@
 
   function contagem() {
     const ags = [...ob.agentes.values()];
-    return { n: ags.length, trabalhando: ags.filter((a) => a.estado === "trabalhando").length, pend: ob.total };
+    return { n: ags.length, trabalhando: ags.filter((a) => estadoVisto(a) === "trabalhando").length, pend: ob.total };
   }
 
   function pintarCabecalho(cab) {
@@ -454,7 +456,15 @@
   }
 
   // ---- grade (cartões com identidade estável; a ordem vem de style.order) ----
+  /** Usando o Cais agora (o OpenBot não conta isso; a presença na aba conta): vale mais que "livre". */
+  function noCais(a) { return ["ocioso", "respondeu"].includes(a.estado) ? window.BotsAba?.onde(a.id) || null : null; }
+  const estadoVisto = (a) => (noCais(a) ? "trabalhando" : a.estado);
+  /** A prévia é uma linha de texto: sem as marcas do Markdown. */
+  const semMarcas = (s) => String(s || "").replace(/```[^\n]*\n?/g, "").replace(/\*\*|__|`/g, "").replace(/^\s{0,3}(#{1,6}|[-*>]|\d+\.)\s+/gm, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").trim();
+
   function textoEstado(a) {
+    const aqui = noCais(a);
+    if (aqui) return { t: tx("obNaAba", { titulo: tituloPartida(aqui.t) }) };
     if (a.estado === "trabalhando" && a.fila) {
       if (a.fila.status === "queued" && a.fila.posicao > 1) return { t: tx("obNaFilaPos", { n: a.fila.posicao }) };
       if (a.fila.status === "queued") return { t: tx("obNaFila") };
@@ -476,7 +486,7 @@
 
   function linhaEstado(a, classe = "ob-estado") {
     const te = textoEstado(a);
-    return el("span", { class: classe, title: dicaEstado(a) }, celulaCodigo(ESTADO_COD[a.estado] || "livre"),
+    return el("span", { class: classe, title: dicaEstado(a) }, celulaCodigo(ESTADO_COD[estadoVisto(a)] || "livre"),
       el("span", { class: "ob-estado-txt", "data-desde": te.desde, "data-prefixo": te.prefixo }, te.t));
   }
 
@@ -511,7 +521,7 @@
   }
 
   function pintarCartao(c, a) {
-    const sig = JSON.stringify([a.nome, a.estado, a.pendencias, a.fila, a.ultima, a.rotinas?.length, a.modelo, a.pedidos, a.kit, idiomaSig()]);
+    const sig = JSON.stringify([textoEstado(a).t, a.nome, a.estado, a.pendencias, a.fila, a.ultima, a.rotinas?.length, a.modelo, a.pedidos, a.kit, idiomaSig()]);
     if (c.dataset.sig === sig) return;
     c.dataset.sig = sig;
     c.dataset.estado = a.estado;
@@ -520,7 +530,7 @@
     const meta = [a.modelo, a.rotinas?.length ? txp("obNRotinas", a.rotinas.length) : null].filter(Boolean);
     const focado = c.contains(document.activeElement) ? document.activeElement.dataset.foco || "nome" : null;
     c.replaceChildren(
-      el("div", { class: "ob-palco" }, bot(a.id, 96, HUMOR[a.estado])),
+      el("div", { class: "ob-palco" }, bot(a.id, 96, HUMOR[estadoVisto(a)])),
       el("div", { class: "ob-cartao-info" },
         el("div", { class: "ob-cartao-topo" },
           // o botão cobre o cartão: a dica do estado mora nele (o title da linha de estado ficaria embaixo do ::after)
@@ -530,7 +540,7 @@
           seloPendencias(a.pendencias)),
         meta.length ? el("p", { class: "ob-meta mono" }, meta.join(" · ")) : null,
         linhaEstado(a),
-        el("p", { class: "ob-previa" + (a.ultima ? "" : " vazia") }, a.ultima?.texto || tx("obSemConversa")),
+        el("p", { class: "ob-previa" + (a.ultima ? "" : " vazia") }, semMarcas(a.ultima?.texto) || tx("obSemConversa")),
         acoesKit(a),
         el("span", { class: "btn btn-sm ob-conversar", "aria-hidden": "true" }, tx("obConversar"))),
     );
@@ -548,7 +558,7 @@
         : k.estado === "revogado" ? el("span", { class: "ob-kit-selo" }, tx("obKitRevogado")) : null;
     return el("div", { class: "ob-kit-acoes" },
       selo,
-      semKit(a) ? el("button", { class: "btn btn-sm primario", type: "button", "data-foco": "kit", onclick: () => darBoasVindas(a) }, icone("plug"), tx("obDarBoasVindas")) : null,
+      semKit(a) ? el("button", { class: "btn btn-sm", type: "button", "data-foco": "kit", onclick: () => darBoasVindas(a) }, icone("plug"), tx("obDarBoasVindas")) : null,
       el("button", { class: "btn btn-sm", type: "button", "data-foco": "ferramental", onclick: () => window.Ferramental.abrir(a.id, a.nome) }, icone("sliders"), tx("obFerramental")),
       k.aviso === "falta_projetos" ? el("span", { class: "ob-kit-aviso", title: tx("fmFaltaProjetos") }, icone("alert"), tx("obKitFaltaProjetos")) : null);
   }
@@ -1107,7 +1117,8 @@
     if (typeof m.total === "number") ob.total = m.total;
     if (m.agente && ob.agentes.has(m.agente)) ob.agentes.set(m.agente, { ...ob.agentes.get(m.agente), pendencias: m.pendencias ?? 0 });
     pintarBotaoLateral();
-    if (m.novo && !ob.aberta) {
+    window.Torre?.aoSincronizar();
+    if (m.novo && !ob.aberta && !window.Torre?.aberta()) {
       toast(tx("obPrecisaDeVoce", { nome: m.nome || "OpenBot" }), "precisa", { acao: { rotulo: tx("obAbrir"), fn: () => abrir(m.agente) } });
     }
   }
@@ -1119,8 +1130,11 @@
     teclaSala(ev);
   });
 
-  window.OpenBot = { abrir, fechar, alternar, acoesPaleta, itensPreferencias, aoPush, abrirDialogo, atualizarEquipe, definirKitPref,
-    aberta: () => ob.aberta, _ob: ob };
+  /** A presença nas abas mudou: a grade acompanha (o cartão só repinta se algo dele mudou). */
+  function presencaMudou() { if (ob.raiz && !ob.raiz.hidden) render(); }
+
+  window.OpenBot = { presencaMudou, abrir, fechar, alternar, acoesPaleta, itensPreferencias, aoPush, abrirDialogo, atualizarEquipe, definirKitPref,
+    aberta: () => ob.aberta, esperando: () => (ob.estado?.ligado === false ? [] : [...ob.agentes.values()].filter((a) => a.pendencias)), _ob: ob };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", montar);
   else montar();
 })();

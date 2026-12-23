@@ -16,6 +16,7 @@ Attention is the scarce resource. A tab stuck on a permission prompt shows up at
 |---|---|---|
 | `WAIT` | `AGUARDA` | **needs you**: a permission prompt or a question from the agent |
 | `ERROR` | `ERRO` | the turn failed; **Dismiss** marks the error as seen |
+| `LIMIT` | `LIMITE` | stopped by the account's usage limit, with the time it comes back. Claude resumes on its own; you don't need to do anything |
 | `READY` | `PRONTO` | finished the turn (with an "unseen" mark if it happened while you were on another tab) |
 | `ACTIVE` | `ATIVO` | working |
 | `AGENTS` | `SUBAG` | the main turn is over, but a subagent is still running in the background |
@@ -23,7 +24,9 @@ Attention is the scarce resource. A tab stuck on a permission prompt shows up at
 | `OPEN` | `ABERTA` | basic agent: Cais only knows it is open |
 | `ENDED` | `FIM` | the agent exited or the terminal closed |
 
-Departures sorts by urgency: `WAIT` and `ERROR` first, then `READY`, `ACTIVE`/`AGENTS`, `IDLE`, `OPEN` and `ENDED`. Each state also has a shape (diamond, triangle, check, spinning arc…): color is never the only signal.
+A `READY` or `IDLE` tab whose last answer ended with a question also says **asked you** in the sidebar, and the question shows up under "Waiting for you" in Home and in the [Tower](tower.md). It goes away when you reply or dismiss it, or after a day.
+
+Departures sorts by urgency: `WAIT` and `ERROR` first, then `READY`, `ACTIVE`/`AGENTS`, `LIMIT`, `IDLE`, `OPEN` and `ENDED`. Each state also has a shape (diamond, triangle, check, spinning arc…): color is never the only signal.
 
 ## How to use it
 
@@ -37,6 +40,10 @@ Departures sorts by urgency: `WAIT` and `ERROR` first, then `READY`, `ACTIVE`/`A
 - **Claude Code:** HTTP hooks posted to the local server (`UserPromptSubmit` → working, `Stop` → done, permission `Notification` → waiting, `StopFailure` → error, `SessionEnd` → exited), plus subagent events for `AGENTS`. Details in [Technical details](technical-details.md#claude-code-hooks).
 - **Codex CLI:** a reduced version (working / done / approval), read from the terminal: the window title (OSC 0) and the TUI notifications (OSC 9).
 - **Any agent:** an invisible end marker (OSC 633) printed when the agent returns to the shell, and a process watcher.
+
+## The usage limit
+
+When a turn stops because of the usage limit, the tab goes to `LIMIT` instead of `ERROR`: no flash, no toast per tab, one notice for all of them. Messages you send meanwhile wait in the [queue](composer.md#the-queue). If the time passes and the conversation doesn't resume by itself, the tab turns to `ERROR` and tells you so.
 
 ## Details and limits
 

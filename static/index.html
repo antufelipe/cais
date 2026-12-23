@@ -24,13 +24,16 @@
     })();
   </script>
   <link rel="stylesheet" href="/static/vendor/xterm.css">
-  <link rel="stylesheet" href="/static/app.css?v=5.0.0-ferramental">
-  <link rel="stylesheet" href="/static/chat-tarefas.css?v=5.0.0-ferramental">
-  <link rel="stylesheet" href="/static/splash.css?v=5.0.0-ferramental">
-  <link rel="stylesheet" href="/static/openbot.css?v=5.0.0-ferramental">
+  <link rel="stylesheet" href="/static/app.css?v=5.2.0-bots">
+  <link rel="stylesheet" href="/static/chat-tarefas.css?v=5.2.0-bots">
+  <link rel="stylesheet" href="/static/splash.css?v=5.2.0-bots">
+  <link rel="stylesheet" href="/static/openbot.css?v=5.2.0-bots">
+  <link rel="stylesheet" href="/static/torre.css?v=5.2.0-bots">
+<link rel="stylesheet" href="/static/bots.css?v=5.2.0-bots">
+  <link rel="stylesheet" href="/static/inicio.css?v=5.2.0-bots">
 </head>
 <body>
-<script src="/static/splash.js?v=5.0.0-ferramental"></script>
+<script src="/static/splash.js?v=5.2.0-bots"></script>
   <!-- ícones (sprite inline; 24x24, traço definido no CSS: 1,5 em 14–16px) -->
   <svg class="sprite" aria-hidden="true" focusable="false">
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
@@ -97,6 +100,7 @@
     <symbol id="i-logo" viewBox="0 0 24 24"><path d="M18.9 6.2A9 9 0 1 0 18.9 17.8"/><path d="m9 9 3 3-3 3"/><path d="M14 15h4"/></symbol>
     <symbol id="i-logo-p" viewBox="0 0 24 24"><path d="M18.9 6.2A9 9 0 1 0 18.9 17.8"/><path d="m9 9 3 3-3 3"/></symbol>
     <!-- túnel: canal (duas pontas ligadas), mensagem na fila (balão com seta), pausa, enviar -->
+    <symbol id="i-torre" viewBox="0 0 24 24"><path d="M7 4h10l-1.5 6h-7zM9.5 10v10M14.5 10v10M6.5 20h11M12 4V2"/></symbol>
     <symbol id="i-tunel" viewBox="0 0 24 24"><path d="M3.5 12h17M7.5 8l-4 4 4 4M16.5 8l4 4-4 4"/></symbol>
     <symbol id="i-tunel-msg" viewBox="0 0 24 24"><path d="M4 5h16v11h-9l-5 4v-4H4z"/><path d="M8.5 10.5h7M13 8l2.5 2.5L13 13"/></symbol>
     <symbol id="i-pause" viewBox="0 0 24 24"><path d="M9 5v14M15 5v14"/></symbol>
@@ -204,6 +208,9 @@
       <button class="btn-paleta" id="btn-paleta" type="button" aria-haspopup="dialog" title="Ir para Projeto, aba, conversa ou ação (Ctrl+K)" data-i18n-title="irProjetoAbaConversaOu">
         <svg class="ic"><use href="#i-search"/></svg> <span data-i18n="irPara">Ir para…</span> <kbd>Ctrl K</kbd>
       </button>
+      <button class="btn-bordo btn-torre" id="btn-torre" type="button" aria-pressed="false" aria-controls="torre-sala" title="Modo Torre: todas as abas numa tela só (Ctrl+Shift+L)" data-i18n-title="twBotaoTitulo">
+        <svg class="ic"><use href="#i-torre"/></svg> <span data-i18n="twTorre">Torre</span> <span class="tw-selo" id="btn-torre-n" hidden></span>
+      </button>
       <button class="btn-bordo" id="btn-bordo" type="button" hidden aria-pressed="false" aria-controls="bordo" title="Bordo: o que acontece na aba (Ctrl+Shift+E)" data-i18n-title="bordoBotaoTitulo">
         <svg class="ic"><use href="#i-sidebar"/></svg> <span data-i18n="bordo">Bordo</span>
       </button>
@@ -246,7 +253,19 @@
           </button>
         </div>
 
+        <!-- Início: todos os Projetos juntos (static/inicio.js); clicar num Projeto troca para a página dele, logo abaixo -->
+        <div class="inicio" id="inicio-geral" hidden>
+          <h1 data-i18n="inicio">Início</h1>
+          <p class="in-calmo" id="in-calmo" role="status"></p>
+          <section class="in-sec" id="in-voce" aria-labelledby="in-voce-t" hidden><h2 id="in-voce-t"></h2><ul class="in-lista"></ul></section>
+          <section class="in-sec" id="in-terminou" aria-labelledby="in-terminou-t" hidden><h2 id="in-terminou-t"></h2><ul class="in-lista"></ul></section>
+          <section class="in-sec" id="in-trabalhando" aria-labelledby="in-trabalhando-t" hidden><h2 id="in-trabalhando-t"></h2><ul class="in-lista"></ul></section>
+          <section class="in-sec" id="in-recentes" aria-labelledby="in-recentes-t" hidden><h2 id="in-recentes-t"></h2><ul class="in-lista"></ul></section>
+          <p class="in-calmo" id="in-vazio" data-i18n="inSemConversas" hidden>Nenhuma conversa ainda. Abra uma em Nova conversa, na lateral.</p>
+        </div>
+
         <div class="hub" id="painel-hub" hidden>
+          <button class="btn btn-fantasma btn-sm hub-volta" type="button" id="btn-voltar-inicio"><svg class="ic"><use href="#i-arrow-right"/></svg> <span data-i18n="inicio">Início</span></button>
           <header class="hub-cabecalho">
             <div class="hub-id">
               <h1 id="hub-nome"></h1>
@@ -790,6 +809,7 @@
         <dt><kbd>Ctrl Shift D</kbd></dt><dd data-i18n="destacaGrupoJanela">Destaca o grupo (ou a aba) em nova janela; na janela destacada, traz de volta</dd>
         <dt><kbd>Ctrl Shift E</kbd></dt><dd data-i18n="mostraOuEscondeArquivosAgente">Mostra ou esconde o Bordo (o painel à direita da aba)</dd>
         <dt><kbd>Ctrl Shift U</kbd></dt><dd data-i18n="tunelAtalhoGaveta">Mostra ou esconde o Túnel: a conversa entre as abas do canal</dd>
+        <dt><kbd>Ctrl Shift L</kbd></dt><dd data-i18n="twAtalho">Mostra ou esconde o Modo Torre: todas as abas, o que espera você e os assuntos</dd>
         <dt><kbd>Ctrl Shift O</kbd></dt><dd data-i18n="obAtalho">Mostra ou esconde a Equipe OpenBot: os agentes do OpenBot e as conversas com eles</dd>
       </dl>
       <h3 class="atalhos-secao" data-i18n="terminal">Terminal</h3>
@@ -862,14 +882,17 @@
   <script src="/static/vendor/xterm.js"></script>
   <script src="/static/vendor/addon-fit.js"></script>
   <script src="/static/vendor/addon-webgl.js"></script>
-  <script src="/static/i18n/index.js?v=5.0.0-ferramental"></script>
-  <script src="/static/i18n/pt-BR.js?v=5.0.0-ferramental"></script>
-  <script src="/static/app.js?v=5.0.0-ferramental"></script>
-  <script src="/static/chat.js?v=5.0.0-ferramental"></script>
-  <script src="/static/chat-tarefas.js?v=5.0.0-ferramental"></script>
-  <script src="/static/compositor.js?v=5.0.0-ferramental"></script>
-  <script src="/static/openbot-avatar.js?v=5.0.0-ferramental"></script>
-  <script src="/static/openbot.js?v=5.0.0-ferramental"></script>
-  <script src="/static/ferramental.js?v=5.0.0-ferramental"></script>
+  <script src="/static/i18n/index.js?v=5.2.0-bots"></script>
+  <script src="/static/i18n/pt-BR.js?v=5.2.0-bots"></script>
+  <script src="/static/app.js?v=5.2.0-bots"></script>
+  <script src="/static/chat.js?v=5.2.0-bots"></script>
+  <script src="/static/chat-tarefas.js?v=5.2.0-bots"></script>
+  <script src="/static/compositor.js?v=5.2.0-bots"></script>
+  <script src="/static/torre.js?v=5.2.0-bots"></script>
+  <script src="/static/openbot-avatar.js?v=5.2.0-bots"></script>
+  <script src="/static/bots.js?v=5.2.0-bots"></script>
+<script src="/static/openbot.js?v=5.2.0-bots"></script>
+  <script src="/static/ferramental.js?v=5.2.0-bots"></script>
+  <script src="/static/inicio.js?v=5.2.0-bots"></script>
 </body>
 </html>

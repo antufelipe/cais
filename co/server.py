@@ -32,7 +32,11 @@ from pydantic import BaseModel
 
 from . import __version__, anexos, area_transferencia, bordo, chat, compositor, titulo, busca, clis, config, contexto, estado, git_leitura, hook, i18n, launcher, protocolo, push, repo, sessions, tunel, tunel_registro, voz, workspaces
 from . import chat_tarefas
+from . import fila as fila_mod
+from . import torre
 from . import ferramental, membros as mbr
+from . import bots as bots_mod
+from . import segundo_plano
 from . import openbot
 from .i18n import M
 from .pty_bridge import GerenciadorTerminais, ponte_async, sem_consultas
@@ -56,6 +60,7 @@ from .store import (
 TOKEN_HEADER = "X-CO-Token"
 PRAZO_INDEXACAO_S = 1.5  # por chamada de /api/busca
 BORDO_LIMIAR_FRIO = 8 * 1024 * 1024  # bytes a ler sem estado guardado: acima disso o passe do Bordo vai para uma thread
+PERGUNTA_VALE_S = 24 * 3600  # pergunta no fim da resposta: depois de um dia sem resposta ela não pede mais você
 BORDO_SUBAGENTES = 50  # histórico de invocações no Bordo
 MINIATURA_MAX_BYTES = 8 * 1024 * 1024  # acima disso o Bordo mostra ícone em vez de miniatura
 TIPOS_IMAGEM = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif",
@@ -126,6 +131,9 @@ _RESPOSTAS_TERMINAL = re.compile(
     r"|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)"
     r"|\x1bP[^\x1b]*\x1b\\"
 )
+# Teclas que nunca põem texto na caixa: Shift+Tab (troca o modo de permissão, uso de toda hora no Claude), esquerda/
+# direita, Home/End e PgUp/PgDn. Contadas como "desconhecido", prendiam a entrega do túnel e a fila até o próximo Enter.
+_TECLA_SEM_TEXTO = re.compile(r"\x1b(?:\[(?:Z|(?:1;\d)?[CDHF]|[1-8](?:;\d)?~)|O[CDHF])")
 _CSI = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|O.|.)?", re.S)
 
 
@@ -176,8 +184,10 @@ def rascunho_apos(estado_rascunho: tuple[int, bool], d: str, em_permissao: bool 
                 n, barra, i = (-1 if n < 0 else n + 1), False, i + 2
                 continue
             m = _CSI.match(d, i)
-            i = m.end() if m and m.end() > i else i + 1
-            n, barra = -1, False
+            seq = m.group(0) if m and m.end() > i else ch
+            i += len(seq)
+            if not _TECLA_SEM_TEXTO.fullmatch(seq):
+                n, barra = -1, False
             continue
         i += 1
         if ch == "\r":
@@ -402,6 +412,7 @@ class IdiomaIn(BaseModel):
 class DecisaoPermissaoIn(BaseModel):
     id: str
     decisao: str  # allow | deny
+    orientacao: str | None = None  # com deny: o que fazer no lugar, nas palavras do usuário
 
 
 # Restauração na partida: preferência (ligada por padrão), estado da interface que a janela nativa não guarda
@@ -634,6 +645,10 @@ def criar_app(
     app.state.tunel_timers: set[threading.Timer] = set()  # canceláveis (testes; fechamento)
     # Voz: só o estado (nenhuma thread, nenhum import pesado) até o usuário ligar.
     app.state.voz = voz.Voz()
+    app.state.bots = None  # co/bots.py, registrado no fim
+    app.state.segundo_plano = segundo_plano.Vigia(app, lambda: st(), lambda: app.state.push.publicar(CUTUCAR))
+    app.state.fila = None  # co/fila.py, registrada no fim (usa os ganchos do ferramental)
+    app.state.torre_vista_ate = 0.0  # Modo Torre aberto até este instante (monotonic): segura permissões como o chat
     app.state.tunel_registros = {
         "cursor": Path.home() / ".cursor" / "mcp.json",
         "gemini": Path.home() / ".gemini" / "settings.json",
@@ -656,6 +671,19 @@ def criar_app(
 
     app.state.gravar_sinal = _gravar_sinal  # testes trocam o gerenciador e religam por aqui
     app.state.terminais.ao_sinal = _gravar_sinal
+
+    def _ao_fechar_aba(term) -> None:
+        """Antes do Ctrl+C: a conversa vai registrar "interrompido", igual ao Esc do usuário. Esta anotação separa os dois
+        e faz a aba reaberta dizer "Parou no meio"."""
+        sid = term.lancamento.session_id
+        if term.lancamento.modo == "shell" or not sid or segundo_plano.da_sessao(sid):
+            return  # em segundo plano o turno segue sem a aba
+        s = st().sessao(sid)
+        rodando = _resumo_terminal(term).get("estado") in ("trabalhando", "aguardando_subagentes", "aguardando_permissao")
+        if rodando and estado.turno_aberto(_transcript_de(s) if s else None):  # Esc ou fim que o hook ainda não contou: não
+            st().registrar_evento(sid, "TurnoCortado", {}, term.tid)
+
+    app.state.ao_fechar_aba = app.state.terminais.ao_fechar = _ao_fechar_aba
 
     @app.middleware("http")
     async def exigir_token(request: Request, call_next):
@@ -944,6 +972,13 @@ def criar_app(
             except Exception:  # noqa: BLE001 — o túnel nunca atrapalha o hook
                 hook._log_excecao()
                 extra = None
+        if tunel_no_hook and tipo == "UserPromptSubmit":
+            try:
+                cartoes = await asyncio.to_thread(
+                    torre.cartoes_na_retomada, st(), torre.Assuntos(st), ctx.tid, str(evento.get("session_id") or ""))
+                extra = "\n\n".join(x for x in (extra, cartoes) if x) or None
+            except Exception:  # noqa: BLE001 — cartão nunca atrapalha o hook
+                hook._log_excecao()
         if ctx.tid and tipo in ("Stop", "StopFailure", "UserPromptSubmit", "SessionEnd"):
             # turno acabou ou prompt novo: nenhum diálogo segue aberto; o chat relê a cauda já (o Stop chega
             # antes da linha do transcript)
@@ -992,11 +1027,17 @@ def criar_app(
             return {}
         vistas = app.state.chat_vistas
         pend = app.state.pendentes
-        p = pend.abrir(tid, evento, segurar=vistas.get(tid, 0) > 0)
+
+        def a_vista() -> bool:
+            """Alguém pode responder daqui: o chat desta aba ou o Modo Torre está aberto."""
+            return vistas.get(tid, 0) > 0 or app.state.torre_vista_ate > time.monotonic()
+
+        p = pend.abrir(tid, evento, segurar=a_vista())
+        app.state.push.publicar("permissao", tid)
         if not p.segurando:
             return {}
         saida = await chat.segurar(pend, p, request.is_disconnected,
-                                   lambda: vistas.get(tid, 0) > 0 and not app.state.encerrando,
+                                   lambda: a_vista() and not app.state.encerrando,
                                    float(app.state.perm_prazo_s))
         if saida:
             # sem tecla, o diálogo fechou: o AGUARDA da Notification não pode segurar a caixa (como a tecla faz)
@@ -1014,7 +1055,7 @@ def criar_app(
             raise HTTPException(400, M("api.requisicao_invalida", campos="decisao"))
         if app.state.terminais.obter(tid) is None:
             raise HTTPException(404, M("aba.nao_encontrada"))
-        return {"ok": app.state.pendentes.decidir(tid, body.id, body.decisao)}
+        return {"ok": app.state.pendentes.decidir(tid, body.id, body.decisao, body.orientacao)}
 
     def _chat_fonte(term) -> tuple[str | None, Path | None]:
         """(sessão atual da aba, transcript) — None no transcript enquanto não existe (só nasce no 1º prompt)."""
@@ -1718,6 +1759,8 @@ def criar_app(
         s.update(sessions.contexto(meta))
         s["cli"] = s.get("cli") or clis.PADRAO
         m = meta or {}
+        if m.get("fim"):
+            s["ultimo_evento_em"] = m["fim"]  # a última fala: o evento gravado também anda quando o Cais só reabre a aba
         # O `-n "<hub> <data>"` que o launcher passa vira custom-title no transcript;
         # esse nome automático não pode esconder o assunto real da sessão.
         custom = m.get("titulo_custom")
@@ -1746,6 +1789,7 @@ def criar_app(
             if caminho is None and s["session_id"] not in abertas:
                 continue
             proprias.append(_enriquecer(s, caminho))
+        proprias.sort(key=lambda s: s.get("ultimo_evento_em") or s.get("iniciada_em") or "", reverse=True)
         if not externas:
             return proprias
         # Arquivadas e agrupadas também contam: senão reapareceriam como externas.
@@ -1756,6 +1800,51 @@ def criar_app(
         todas = proprias + de_fora
         todas.sort(key=lambda s: s.get("ultimo_evento_em") or s.get("iniciada_em") or "", reverse=True)
         return todas
+
+    @app.get("/api/recentes")
+    def conversas_recentes(limite: int = 12) -> list[dict[str, Any]]:
+        """As últimas conversas de todos os Projetos, abertas ou não (o Início).
+
+        A hora que vale é a da última linha da conversa: `ultimo_evento_em` anda quando o Cais só reabre a aba, e a data do
+        arquivo, quando algo o regrava. As duas nunca são menores que a verdadeira, então servem de teto: lidas do teto mais
+        novo para o mais velho, dá para parar assim que nenhuma das que faltam pode entrar (nada de ler todas as conversas)."""
+        limite = max(1, min(50, limite))
+        hubs = {h["id"]: h for h in st().listar_hubs()}
+        abertas = {t.lancamento.session_id for t in app.state.terminais.listar() if not t.encerrado}
+        fila: list[tuple[float, int, dict[str, Any] | None, Path | None]] = [
+            (estado._ts(s.get("ultimo_evento_em") or s.get("iniciada_em")) or 0, s["hub_id"], s, None)
+            for s in st().sessoes_recentes(limite * 5) if s["hub_id"] in hubs]
+        vistas: set[str] = set()
+        for h in hubs.values():
+            conhecidas = st().ids_sessoes_do_hub(h["id"])
+            for arq, mtime in sessions.arquivos_externos(h["pasta"], conhecidas | vistas):
+                vistas.add(arq.stem)
+                fila.append((mtime, h["id"], None, arq))
+        saida: list[dict[str, Any]] = []
+        for teto, hub_id, s, arq in sorted(fila, key=lambda x: x[0], reverse=True):
+            if len(saida) >= limite and teto < saida[limite - 1]["_ts"]:
+                break
+            if s is None:
+                s = sessions.sessao_externa(arq)
+            else:
+                arq = _transcript_de(s)
+                s = _enriquecer(s, arq) if arq is not None or s["session_id"] in abertas else None
+            if s is None:
+                continue
+            meta = sessions.ler_metadados(arq) if arq is not None else {}
+            quando = meta.get("fim") or s.get("ultimo_evento_em") or s.get("iniciada_em")
+            saida.append({
+                "session_id": s["session_id"], "hub_id": hub_id, "hub_nome": hubs[hub_id]["nome"], "titulo": s.get("titulo"),
+                "cli": s.get("cli") or clis.PADRAO, "quando": quando, "ultimo_prompt": meta.get("ultimo_prompt"), "_ts": estado._ts(quando) or 0,
+                "_arq": arq,
+            })
+            saida.sort(key=lambda x: x["_ts"], reverse=True)
+        for x in saida[:limite]:  # como terminou: a última resposta, ou que parou antes de terminar
+            legivel = x["_arq"] is not None and x["cli"] == clis.PADRAO
+            fala = estado.resposta_final(x["_arq"]) if legivel else None
+            x["resposta"] = fala["texto"][:600] if fala else None  # com as quebras de linha: a tela limpa a marcação por linha
+            x["parou"] = legivel and fala is None
+        return [{k: v for k, v in x.items() if not k.startswith("_")} for x in saida[:limite]]
 
     def _transcript_externa(hub: dict[str, Any], session_id: str) -> Path | None:
         """Transcript da sessão externa; None se já registrada; 404 se não existe."""
@@ -1842,10 +1931,12 @@ def criar_app(
         if s is not None:
             if hub is not None and s["hub_id"] not in (None, hub["id"]):
                 raise HTTPException(400, M("conversa.de_outro_projeto", session_id=session_id))
+            gravado = s.get("transcript_path")
+            if gravado and sessions.caminho_longo(Path(gravado)).is_file():
+                return s, sessions.caminho_longo(Path(gravado)), "transcript"  # o caso comum, sem calcular o esperado (realpath)
             dono = hub or (st().hub(s["hub_id"]) if s["hub_id"] else None)
             esperado = str(sessions.transcript_esperado(dono["pasta"], session_id)) if dono else None
             candidatos = [
-                (s.get("transcript_path"), "transcript"),
                 (esperado, "transcript"),
                 (s.get("espelho_path"), "espelho"),
             ]
@@ -2134,6 +2225,14 @@ def criar_app(
             app.state.perfis[term.tid] = perfil
         return perfil
 
+    def _eventos_da_aba(term) -> list[dict[str, Any]]:
+        """Os últimos eventos da aba, relidos só quando chega um novo (`eventos` só cresce e ninguém altera os payloads)."""
+        chave = (st().ultimo_evento_id(term.tid), term.partida_evento_id)
+        memo = getattr(term, "eventos_memo", None)
+        if memo is None or memo[0] != chave:
+            memo = term.eventos_memo = (chave, st().eventos_do_terminal(term.tid, desde_id=term.partida_evento_id))
+        return memo[1]
+
     def _resumo_terminal(term) -> dict[str, Any]:
         _sincronizar_sessao(term)
         r = term.resumo()
@@ -2147,12 +2246,16 @@ def criar_app(
         r["grupo_aba_id"], r["posicao"] = st().grupo_aba_do_terminal(term.tid)
         r["janela_id"] = _janela_da_aba(term.tid)
         r.update(_tun().resumo_da_aba(term.tid))
+        r["fila"] = app.state.fila.resumo(term.tid) if app.state.fila is not None else []
+        r["bots"] = app.state.bots.resumo(term.tid) if app.state.bots is not None else []
+        r["bots_passaram"] = app.state.bots.rastro(term.tid) if app.state.bots is not None else []
+        r["choques"] = app.state.choques().get(term.tid, 0) if term.lancamento.modo != "shell" else 0
         if term.lancamento.modo == "shell":
             r.update(
                 estado="encerrado" if term.encerrado else None,
                 estado_desde=estado.iso(term.encerrado_em) if term.encerrado_em else None,
                 detalhe=None, detalhe_codigo=None, evento=None, precisa_de_voce=False, titulo_sessao=None,
-                claude_ativo=None, saida=None, subagentes_ativos=[],
+                claude_ativo=None, saida=None, subagentes_ativos=[], limite_volta_em=None,
             )
             return _com_marcas(term.tid, r)
         sid = term.lancamento.session_id
@@ -2165,7 +2268,7 @@ def criar_app(
         otimista_lido = term.otimista  # zerado abaixo só se for a mesma marca (um POST /estado novo vale)
         r.update(
             estado.calcular(
-                st().eventos_do_terminal(term.tid, desde_id=term.partida_evento_id),
+                _eventos_da_aba(term),
                 vivo=not term.encerrado,
                 criado_em=term.partida_em,
                 encerrado_em=term.encerrado_em,
@@ -2179,6 +2282,38 @@ def criar_app(
                 permissao_respondida=getattr(term, "permissao_respondida", None),
             )
         )
+        r["cortado"] = r["parado_desde"] = r["pergunta"] = None
+        if r.get("estado") in ("concluido", "ocioso") and caminho and perfil.caps.ler_conversa and not r["fila"]:
+            # a resposta acabou numa pergunta: a aba parece livre, mas é você que falta. Só as do último dia
+            fala = estado.resposta_final(caminho)
+            quando = estado._ts((fala or {}).get("ts")) or 0
+            if fala and time.time() - quando < PERGUNTA_VALE_S and (texto := estado.pergunta_final(fala["texto"])):
+                if _perguntas_dispensadas().get(r.get("session_id")) != fala["ts"]:
+                    r["pergunta"] = {"texto": texto, "em": fala["ts"]}
+        if r.get("estado") == "ocioso" and sid and term.lancamento.modo == "resume":
+            # reabrir o Cais não é trabalho: "parada há" conta da última fala da conversa (ela pode ter terminado com o Cais
+            # fechado, sem evento nenhum), não da abertura da aba
+            memo = getattr(term, "parado_memo", None)
+            marca = (sid, mtime, st().ultimo_evento_id(term.tid))
+            if memo is None or memo[0] != marca:
+                fim = sessions.ler_metadados(caminho).get("fim") if caminho else None
+                memo = term.parado_memo = (marca, max((x for x in (st().ultimo_sinal(sid), fim) if x), key=lambda x: estado._ts(x) or 0, default=None))
+            r["parado_desde"] = memo[1]
+        if r.get("estado") == "ocioso" and caminho and term.lancamento.modo == "resume" and not term.lancamento.extra.get(segundo_plano.MARCA):
+            memo = getattr(term, "cortado_memo", None)
+            if memo is None or memo[0] != (sid, term.partida_em):  # uma vez por abertura: o próximo evento já tira a aba de "ocioso"
+                pedido = st().pedido_sem_fim(sid)
+                memo = term.cortado_memo = ((sid, term.partida_em), pedido if pedido and (pedido["pelo_cais"] or estado.turno_aberto(caminho)) else None)
+            if memo[1]:
+                r["cortado"] = {"em": memo[1]["ts"], "prompt": sessions.resumir(memo[1]["prompt"], 300)}
+                r["detalhe"] = r["detalhe_codigo"] = estado.DET_TURNO_CORTADO
+        if r.get("estado") == "limite":
+            # estado_desde = o começo desta espera, mesmo que as falhas seguintes empurrem a primeira para fora dos
+            # eventos lidos: senão "visto" e o aviso recomeçariam a cada insistência
+            ep = getattr(term, "limite_ep", None)
+            if ep is None or ep[0] != r["limite_volta_em"]:
+                ep = term.limite_ep = (r["limite_volta_em"], r["estado_desde"])
+            r["estado_desde"] = ep[1]
         if r.get("evento") == "interrompido":
             # Esc depois do otimista (o longo do túnel): ele não volta a valer se o transcript ganhar uma
             # gravação tardia (aí a regra do Esc espera de novo ESC_PARADO_S e o cartão piscaria ATIVO)
@@ -2258,13 +2393,25 @@ def criar_app(
             m[f"{tipo}_em"] = agora()
             return True
 
+    def _perguntas_dispensadas() -> dict[str, str]:
+        """{conversa: hora da pergunta} do que você dispensou. As marcas por aba morrem com o processo; a pergunta não pode voltar."""
+        try:
+            d = json.loads(st().preferencia("perguntas_dispensadas") or "{}")
+        except ValueError:
+            return {}
+        return d if isinstance(d, dict) else {}
+
     def _marcar(tid: str, tipo: str, estado_desde: str | None) -> dict[str, Any]:
         """tipo = "visto" | "dispensado". Guarda o estado_desde que o front viu (não o atual: se o estado
         mudou entre o front ver e o POST chegar, o estado novo continua não visto)."""
         term = app.state.terminais.obter(tid)
         if term is None:
             raise HTTPException(404, M("aba.nao_encontrada"))
-        desde = (estado_desde or "").strip() or _resumo_terminal(term).get("estado_desde")
+        r = _resumo_terminal(term)
+        desde = (estado_desde or "").strip() or r.get("estado_desde")
+        if tipo == "dispensado" and r.get("pergunta") and r.get("session_id") and desde == r.get("estado_desde"):
+            todas = {**_perguntas_dispensadas(), r["session_id"]: r["pergunta"]["em"]}
+            st().definir_preferencia("perguntas_dispensadas", json.dumps(dict(sorted(todas.items(), key=lambda x: str(x[1]))[-50:])))
         if _gravar_marca(tid, tipo, desde):
             app.state.push.publicar(tipo, tid)
         return _resumo_terminal(term)
@@ -2313,6 +2460,8 @@ def criar_app(
     nivel_por_anexo: dict[tuple[str, int, int], str] = {}  # (caminho, mtime_ns, bytes) -> nível de abrir
     conversa_vizinha: dict[str, tuple[float, Path | None]] = {}  # session_id -> (quando, transcript ou None)
     CONVERSA_VIZINHA_S = 10.0
+    CHOQUES_S = 5.0
+    CHOQUES_JANELA_S = 3 * 3600.0
 
     def _nivel_abrir_memo(caminho: str, info: os.stat_result) -> str:
         chave = (caminho, info.st_mtime_ns, info.st_size)
@@ -2382,6 +2531,43 @@ def criar_app(
                     lista.append({"tid": o.tid, "titulo": o.titulo})
         return saida
 
+    memo_choques: dict[str, Any] = {"em": 0.0, "por_aba": {}}
+
+    def _choques() -> dict[str, int]:
+        """{tid: arquivos que outra aba do mesmo Projeto também editou há pouco}. Sai do que o Bordo já leu (nenhuma
+        leitura de conversa aqui) e vale CHOQUES_S: roda a cada consulta das abas."""
+        agora = time.monotonic()
+        if agora - memo_choques["em"] < CHOQUES_S:
+            return memo_choques["por_aba"]
+        memo_choques["em"] = agora
+        corte = estado.iso(time.time() - CHOQUES_JANELA_S)
+        donos: dict[tuple[Any, str], set[str]] = {}
+        for o in app.state.terminais.listar():
+            sid = o.lancamento.session_id
+            if o.lancamento.modo == "shell" or o.encerrado or not sid or not _perfil_do_terminal(o).caps.ler_conversa:
+                continue
+            memo = conversa_vizinha.get(sid)
+            if memo is None or agora - memo[0] >= CONVERSA_VIZINHA_S:
+                try:
+                    _, caminho, _fonte = _localizar_conversa(sid, None)
+                except HTTPException:
+                    caminho = None
+                if len(conversa_vizinha) >= 256:
+                    conversa_vizinha.clear()
+                memo = conversa_vizinha[sid] = (agora, caminho)
+            acc = bordo.espiar(memo[1]) if memo[1] is not None else None
+            for chave, a in list(((acc or {}).get("arquivos") or {}).items()):
+                if str(a.get("ultimo_em") or "") >= corte:
+                    donos.setdefault((o.hub_id, chave), set()).add(o.tid)
+        por_aba: dict[str, int] = {}
+        for tids in donos.values():
+            if len(tids) > 1:
+                for x in tids:
+                    por_aba[x] = por_aba.get(x, 0) + 1
+        memo_choques["por_aba"] = por_aba
+        return por_aba
+    app.state.choques = _choques
+
     @app.get("/api/terminais/{tid}/bordo")
     def bordo_da_aba(tid: str) -> dict[str, Any]:
         """Tudo que o Bordo mostra da aba numa resposta: agora (último prompt, última resposta, última ação),
@@ -2405,16 +2591,18 @@ def criar_app(
                       "ultima_acao": None, "turno": None},
             "tripulacao": [], "recap": None, "arquivos": None, "contexto": None,
             "anexos": [_anexo_dto(a) for a in st().anexos_da_aba(tid, sid)],
-            "card": None,
+            "card": None, "provas": None, "bots": None,
         }
         if shell:
             return r
+        r["bots"] = app.state.bots.da_aba(tid) if app.state.bots is not None else None
         desde = term.partida_evento_id
         p = st().ultimo_evento_do_tipo(tid, "UserPromptSubmit", desde)
         if p:
             pl = p["payload"]
             texto = pl.get("resumo") if pl.get("origem") == "task_notification" else pl.get("prompt")
             r["agora"].update(ultimo_prompt=texto or None, ultimo_prompt_em=p["ts"])
+        em_fundo = bool(p and p["payload"].get(segundo_plano.MARCA))  # o vigia anota o pedido antes de a conversa gravá-lo: pode ser o anterior
         fim = st().ultimo_evento_do_tipo(tid, "Stop", desde)
         if fim and fim["payload"].get("last_assistant_message"):
             r["agora"].update(ultima_resposta=fim["payload"]["last_assistant_message"], ultima_resposta_em=fim["ts"])
@@ -2449,7 +2637,15 @@ def criar_app(
         for it in itens:
             it["outras"] = outras.get(sessions._chave_arquivo(it["caminho"]), [])
         r["agora"].update(ultima_acao=acc.get("ultima_acao"), turno=acc.get("turno"))
+        # os eventos são desta aba e, em segundo plano, só das trocas de estado: a conversa pode saber de um pedido mais novo
+        t = max((x for x in [acc.get("comando"), *(acc.get("turnos") or [])] if x and x.get("prompt")), default=None,
+                key=lambda x: estado._ts(x.get("ts")) or 0)
+        if t and (estado._ts(t.get("ts")) or 0) > (estado._ts(r["agora"]["ultimo_prompt_em"]) or 0) + (-60 if em_fundo else 5):
+            r["agora"].update(ultimo_prompt=t["prompt"], ultimo_prompt_em=t["ts"])
+            if (estado._ts(t.get("ts")) or 0) > (estado._ts(r["agora"]["ultima_resposta_em"]) or 0):
+                r["agora"].update(ultima_resposta=t.get("resposta"), ultima_resposta_em=t["ts"] if t.get("resposta") else None)
         r["recap"] = bordo.recap(acc)
+        r["provas"] = bordo.provas(acc)
         r["arquivos"] = {"turno": acc.get("turno"), "base": base, "itens": itens}
         inicio = st().ultimo_evento_do_tipo(tid, "SessionStart")
         modelo_sessao = (inicio or {}).get("payload", {}).get("model")
@@ -2729,6 +2925,9 @@ def criar_app(
             pasta=lanc.cwd,
         )
         st().tocar_hub(hub_id)
+        app.state.fila.adotar(term.tid, lanc.session_id)
+        if lanc.extra.get(segundo_plano.MARCA):
+            app.state.segundo_plano.acordar()
         app.state.push.publicar("aba_aberta", term.tid)
         return term
 
@@ -2801,7 +3000,13 @@ def criar_app(
         except OSError as exc:
             raise HTTPException(500, M("terminal.falha_abrir", erro=exc)) from exc
         term.relancar(st().ultimo_evento_id(tid))
-        term.escrever(launcher.linha_retomar(sid, workspace=ws, tunel=term.lancamento.extra.get("tunel")) + "\r")
+        fundo = segundo_plano.da_sessao(sid) if perfil.id == clis.PADRAO else None
+        term.lancamento.extra.pop(segundo_plano.MARCA, None)
+        if fundo:
+            term.lancamento.extra[segundo_plano.MARCA] = fundo
+            app.state.segundo_plano.acordar()
+        term.escrever(launcher.linha_retomar(
+            sid, workspace=ws, tunel=term.lancamento.extra.get("tunel"), anexar=fundo["job"] if fundo else None) + "\r")
         return _resumo_terminal(term)
 
     @app.post("/api/terminais/{tid}/estado")
@@ -3056,6 +3261,16 @@ def criar_app(
     def definir_retomar(body: RetomarIn) -> dict[str, bool]:
         st().definir_preferencia(PREF_RETOMAR, bool(body.ligada))
         return {"ligada": _retomar_ligado()}
+
+    @app.get("/api/preferencias/titulo")
+    def obter_titulo_auto() -> dict[str, bool]:
+        return {"ligada": titulo.automatico(st())}
+
+    @app.put("/api/preferencias/titulo")
+    def definir_titulo_auto(body: RetomarIn) -> dict[str, bool]:
+        """Título automático das conversas: chama o `claude` do usuário (modelo leve), então gasta a cota dele."""
+        st().definir_preferencia(titulo.PREF_AUTO, "1" if body.ligada else "0")
+        return {"ligada": titulo.automatico(st())}
 
     def _estado_ui() -> dict[str, str]:
         try:
@@ -3667,6 +3882,8 @@ def criar_app(
     @app.delete("/api/terminais/{tid}")
     def fechar_terminal(tid: str) -> dict[str, bool]:
         st().fechar_terminal(tid)  # fechado pelo usuário: não volta na oferta de reabrir
+        app.state.fila.esquecer_aba(tid)
+        app.state.bots.esquecer_aba(tid)
         jid = _janela_da_aba(tid)
         if jid:  # aba destacada sozinha: a janela dela não tem mais o que mostrar
             _fechar_janela(jid, fechar_nativa=True)
@@ -3897,12 +4114,18 @@ def criar_app(
 
     # ---- Ferramental do Cais para agentes externos (co/ferramental.py, co/membros.py, co/cais_mcp.py):
     #      /api/membro/* (token de membro) e /api/membros/* + /api/preferencias/membros-kit (token principal) ----
-    ferramental.registrar(app, st, ferramental.Ganchos(
+    ganchos = ferramental.Ganchos(
         tun=_tun, resumo_terminal=_resumo_terminal, pares_de=_pares_de, ler_de=_ler_de,
-        distribuir=_distribuir_mensagem, rotulo_aba=_rotulo_aba, chat_fonte=_chat_fonte, pode_digitar=_pode_digitar,
+        distribuir=_distribuir_mensagem, rotulo_aba=_rotulo_aba, chat_fonte=_chat_fonte, transcript_de=_transcript_de, pode_digitar=_pode_digitar,
         escrever_no_terminal=_escrever_no_terminal, perfil_do_terminal=_perfil_do_terminal, abrir=_abrir,
         hub_ou_404=_hub_ou_404, eh_workspace=_eh_workspace, pasta_por_alias=_pasta_por_alias,
         bordo_da_aba=bordo_da_aba, idioma_do_app=_idioma_do_app, idioma=_idioma,
+    )
+    bots_mod.registrar(app, st, ganchos)
+    ferramental.registrar(app, st, ganchos)
+    fila_mod.registrar(app, st, ganchos)
+    torre.registrar(app, st, ganchos, torre.Fontes(
+        aba_do_agente=_aba_do_agente, buscar=buscar, localizar=_localizar_conversa, exigir_token=TOKEN_HEADER,
     ))
 
     # ---- estáticos --------------------------------------------------------

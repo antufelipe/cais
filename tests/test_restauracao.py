@@ -5,12 +5,13 @@ from __future__ import annotations
 
 import base64
 import json
+import time
 
 from fastapi.testclient import TestClient
 
-from tests.fakes import TOKEN, GerenciadorFalso, TesteApi, escrever_jsonl, u
+from tests.fakes import TOKEN, GerenciadorFalso, TesteApi, a, escrever_jsonl, u
 
-from co import sessions, tunel
+from co import estado, sessions, tunel
 from co.server import PREF_RESTAURACAO_PENDENTE, RESTAURACAO_LOTE_MAX, TOKEN_HEADER, criar_app
 
 
@@ -51,6 +52,32 @@ class RestauracaoTests(TesteApi):
         return levas
 
     # ------------------------------------------------------------------ tipos de aba
+
+    def test_pergunta_dispensada_nao_volta_no_reinicio(self):
+        c = self._abrir(modo="novo")
+        self._com_conversa(c, "primeira")
+        agora = estado.iso(time.time())
+        escrever_jsonl(sessions.transcript_esperado(str(self.pasta_hub), c["session_id"]),
+                       [{**u("limpa"), "timestamp": agora}, {**a("Mando para a Lixeira?"), "timestamp": agora}])
+        self._reiniciar_app()
+        self._restaurar_tudo(n=RESTAURACAO_LOTE_MAX)
+        aba = self.cli.get("/api/terminais").json()[0]
+        self.assertEqual(aba["pergunta"]["texto"], "Mando para a Lixeira?")
+        self.cli.post(f"/api/terminais/{aba['tid']}/dispensado", json={"estado_desde": aba["estado_desde"]})
+        self._reiniciar_app()
+        self._restaurar_tudo(n=RESTAURACAO_LOTE_MAX)
+        self.assertIsNone(self.cli.get("/api/terminais").json()[0]["pergunta"])
+
+    def test_aviso_pedido_por_um_bot_acompanha_a_conversa(self):
+        c = self._abrir(modo="novo")
+        self._com_conversa(c, "primeira")
+        self.store.conn.execute("INSERT INTO bot_vigias (membro_id, eventos, tid, criado_em, ate) VALUES (1, '[]', ?, 'x', 'z')", (c["tid"],))
+        self.store.conn.commit()
+        self._reiniciar_app()
+        novo = self._restaurar_tudo(n=RESTAURACAO_LOTE_MAX)[0]["abertos"][0]
+        tid = self.store._all("SELECT tid FROM bot_vigias")[0]["tid"]
+        self.assertNotEqual(tid, c["tid"])
+        self.assertEqual(tid, self.app.state.terminais.listar()[0].tid, novo)
 
     def test_restaura_cada_tipo_na_ordem_e_pula_as_fechadas(self):
         c1 = self._abrir(modo="novo")

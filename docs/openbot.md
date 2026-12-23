@@ -35,6 +35,19 @@ The integration is **off by default**: until it is turned on, no polling thread 
 
 The API has no conversation history, so Cais keeps its own: `<data>/openbot/<sha1(agentId)[:16]>.jsonl`, up to 500 items per agent. Only what went through Cais shows up; the room says so at the top of each chat. "Working" covers deliveries sent from Cais; pending requests cover any source.
 
+## Bots inside the tabs
+
+With the integration on, a bot working on a tab is visible where the tab is, in both directions:
+
+| Direction | What happens | Where it shows |
+|---|---|---|
+| **Bot → Cais** | the bot reads, checks evidence, writes, queues a message or answers a request through its [Cais tools](#cais-tools-for-openbot-agents-ferramental-do-cais) | face and phrase ("Hal is reading the conversation") on the tab card, in Bordo › OpenBot, in Departures and in the Tower; the entry stays in "What bots did here" |
+| **Cais → bot** | you call a bot from Bordo › OpenBot, or the tab's agent sends it a message through the tunnel | "Hal is thinking" while the turn runs, then the answer in the same place, with **Put in message**, **Conversation** and **Remove** |
+
+- A call carries the tab's context (title, Project, state, last prompt and answer) and the tab id, so a bot with the kit reads the rest by itself.
+- What shows is what happened: activity comes from calls the server received and from deliveries OpenBot confirmed. A bot that doesn't use the tools shows nothing.
+- `co/bots.py` keeps this in memory; the audit trail is in the member's activity log.
+
 ## The bot faces
 
 The API doesn't return avatars. OpenBot draws an agent's default face from its id: a soft plush silhouette, two pill eyes and a color, picked with a stable FNV-1a hash of `"<id>:shape"`, `"<id>:expression"` and `"<id>:color"`. `static/openbot-avatar.js` reimplements that idea from scratch (own SVG drawing, no OpenBot code): same seed, same families of 10 silhouettes (the drop is swapped like OpenBot does), 16 expressions and 8 colors. Agents whose face, color or picture was customized in OpenBot may look different in Cais; the connection dialog says so.
@@ -109,9 +122,9 @@ Each level includes the previous ones. All checks run on the server: the agent c
 
 | Level | MCP tools |
 |---|---|
-| **Leitura** (default) | `estrutura()`, `aba(tid)`, `ler(tid, n)`, `tarefas(tid)`, `bordo(tid \| projeto)`, `aguardar_mudanca(tid?, timeout_s)` |
-| **Conversa** | `pares()`, `enviar(para, texto)`, `mensagens()`, `aguardar()` |
-| **Controle** | `escrever(tid, texto)`, `abrir_aba(projeto, cli, pasta?, tarefa?)`, `interromper(tid)`; `responder_pedido(tid, opcao)` only with the separate switch |
+| **Leitura** (default) | `estrutura()`, `torre()`, `novidades()`, `aba(tid)`, `ler(tid, n)`, `evidencias(tid)`, `tarefas(tid)`, `bordo(tid \| projeto)`, `buscar(texto)`, `ler_conversa(id)`, `aguardar_mudanca(tid?, timeout_s)` |
+| **Conversa** | `pares()`, `enviar(para, texto)`, `mensagens()`, `aguardar()`, `assunto(…, tid?)` (a card of its own in the Tower, with a question for you; with `tid` it links to that tab), `avisar_me(eventos)` and `parar_avisos()` (Cais messages the bot when a tab finishes or needs you) |
+| **Controle** | `escrever(tid, texto, fila?, revisao?, validade_min?, chave?)`, `cancelar(id)`, `abrir_aba(projeto, cli, pasta?, tarefa?)`, `interromper(tid)`; `responder_pedido(tid, pedido, opcao)` only with the separate switch |
 
 Guards that always apply:
 - **Projects.** A list per member: by default every project for reading, none for control. A tab outside the reading list doesn't exist for the member (404).
@@ -127,13 +140,19 @@ Guards that always apply:
 - The main token (`X-CO-Token`) gets 401 on `/api/membro/*`, and a member token gets 401 everywhere else, including the management routes.
 - Tokens never go to logs, WebSocket frames or error messages. The panel shows one only right after "Gerar novo token".
 
+### Where the bot shows up
+
+While a bot uses a tab, its face and what it is doing appear on the tab card, in the tab list, in the Tower and in the Bordo, and its team card says which tab it is in. For 30 minutes afterwards the face stays, dimmed, with how long ago it was there. A bot working on something you asked inside OpenBot, without touching a tab, shows as "no request from Cais": Cais can't see that work.
+
 ### Welcome kit
 
 The kit, per agent:
 1. creates the member with the default level;
 2. generates the token;
 3. copies the skill folder to `~/OpenBot/Agents/<id>/.agents/skills/cais/` and `.claude/skills/cais/`;
-4. writes `~/OpenBot/Agents/<id>/.cais/membro.json` with the member token, name, peer and Cais data folder. The main token is never written there.
+4. writes `~/OpenBot/Agents/<id>/.cais/membro.json` with the member token, name, peer and Cais data folder. The main token is never written there;
+5. writes `.cais/cais.cmd`, a shortcut to the same tools from the command line, so a bot without the MCP server can use everything (`cais.cmd ajuda`). Text with more than one line goes through standard input (`texto=-`): Windows' `cmd` only passes the first line, so Cais refuses it instead of sending half a message;
+6. sends an introduction message (optional, on by default): what Cais is and what to try first.
 
 Cais writes only to those three folders and refuses an agent whose folder doesn't exist yet. The agents base folder is `OPENBOT_AGENTS_DIR` or `~/OpenBot/Agents` (tests and the smoke run use temporary folders).
 
@@ -141,6 +160,7 @@ Cais writes only to those three folders and refuses an agent whose folder doesn'
 - **Preferences** (Preferences › OpenBot, and the panel's "Bots novos" section): *Kit de boas-vindas para bots novos* = **Perguntar** (default) or **Automático**; *Nível padrão* = Leitura (default), Conversa or Controle.
   - Automático applies the kit as soon as an agent shows up, logs `kit_automatico` in the activity and shows a toast.
   - **Controle is never applied without a project list:** the bot gets Conversa and the warning "falta escolher projetos". The same holds for a manual kit without projects.
+- **Up to date.** The kit is compared by content with the version in the running Cais. An older one is refreshed at startup, and the panel shows **Update kit** if that couldn't be done.
 - **Orphans.** A member whose agent disappeared from a successful agent list is marked orphan (never while OpenBot is closed). It can be revoked.
 - **Revoke** invalidates the token and deletes `membro.json`. After a second confirmation it also removes both skill folders.
 
@@ -190,9 +210,9 @@ Member routes (`X-Cais-Membro`):
 | Route | Level |
 |---|---|
 | `GET /api/membro/eu` | any |
-| `GET /api/membro/estrutura`, `/abas/{tid}`, `/abas/{tid}/ler?n=`, `/abas/{tid}/tarefas`, `/bordo?tid=\|projeto=`, `/mudancas?tid=` | leitura |
-| `GET /api/membro/tunel/pares`, `/tunel/pendentes`; `POST /tunel/ler`, `/tunel/enviar` | conversa |
-| `POST /api/membro/abas/{tid}/escrever`, `/abas`, `/abas/{tid}/interromper`, `/abas/{tid}/responder` | controle |
+| `GET /api/membro/estrutura`, `/abas/{tid}`, `/abas/{tid}/ler?n=`, `/abas/{tid}/tarefas`, `/abas/{tid}/evidencias`, `/bordo?tid=\|projeto=`, `/mudancas?tid=`, `/torre`, `/novidades`, `/buscar`, `/conversa` | leitura |
+| `GET /api/membro/tunel/pares`, `/tunel/pendentes`; `POST /tunel/ler`, `/tunel/enviar`, `/assunto`; `POST/DELETE /vigias` | conversa |
+| `POST /api/membro/abas/{tid}/escrever`, `/abas`, `/abas/{tid}/interromper`, `/abas/{tid}/responder`; `DELETE /fila/{id}` | controle |
 
 Management routes (`X-CO-Token`):
 
@@ -205,6 +225,7 @@ Management routes (`X-CO-Token`):
 | `PUT /api/membros/{id}` | `{nivel?, projetos_controle?, projetos_leitura?, leitura_todos?, responder_pedidos?}` |
 | `POST /api/membros/{id}/token` | new token, shown once; rewrites `membro.json` |
 | `POST /api/membros/{id}/skill` | (re)install the skill |
+| `POST /api/membros/{id}/apresentar` | send the introduction message again |
 | `POST /api/membros/{id}/revogar` | `{remover_skill}` |
 | `GET /api/membros/{id}/atividade`, `/teste` | activity log; whether the bot already called `estrutura()` |
 | `GET/PUT /api/preferencias/membros-kit` | `{modo: perguntar\|automatico, nivel_padrao}` |

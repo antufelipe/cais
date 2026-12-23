@@ -35,6 +35,8 @@ class TesteIsolado(unittest.TestCase):
         os.environ["CO_DATA_DIR"] = str(self.tmp / "data")
         os.environ["CO_CLAUDE_PROJECTS"] = str(self.tmp / "projects")
         os.environ["OPENBOT_AGENTS_DIR"] = str(self.tmp / "openbot-agents")
+        os.environ["CO_FILA_AUTO"] = "0"  # fila de mensagens: os testes chamam passo(), sem thread
+        os.environ["CO_VIGIAS_AUTO"] = "0"  # avisos aos bots: os testes chamam passo_vigias()
         os.environ["CO_TUNEL_AUTO"] = "0"  # entrega automática do túnel (timers): só nos testes que a ligam
         for k in VARIAVEIS_HERDADAS:
             os.environ.pop(k, None)

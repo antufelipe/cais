@@ -8,9 +8,9 @@ direto: nada disso pode morar no co/cais_mcp.py).
 
 | Nível     | Rotas |
 |-----------|-------|
-| leitura   | GET eu, estrutura, abas/{tid}, abas/{tid}/ler, abas/{tid}/tarefas, bordo, mudancas |
-| conversa  | GET tunel/pares, tunel/pendentes; POST tunel/ler, tunel/enviar |
-| controle  | POST abas/{tid}/escrever, abas (abrir), abas/{tid}/interromper; abas/{tid}/responder (chave à parte) |
+| leitura   | GET eu, estrutura, torre, novidades, buscar, conversa, bordo, mudancas, abas/{tid}[/ler /tarefas /evidencias] |
+| conversa  | GET tunel/pares, tunel/pendentes; POST tunel/ler, tunel/enviar, assunto, vigias; DELETE vigias |
+| controle  | POST abas/{tid}/escrever, abas (abrir), abas/{tid}/interromper; DELETE fila/{id}; abas/{tid}/responder (chave à parte) |
 
 Gestão (token principal): /api/membros/*, /api/preferencias/membros-kit.
 
@@ -32,11 +32,12 @@ from typing import Any, Callable
 from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
-from . import chat, chat_tarefas, clis, config, i18n, launcher, tunel
+from . import bordo, chat, chat_tarefas, clis, config, i18n, launcher, torre, tunel
 from .i18n import M
 from .membros import (
-    HEADER, KIT_PADRAO, LIMITE_HORA, MODOS_KIT, NIVEIS, PREF_KIT, Membros, MembroErro, agora_iso, caminho_credencial,
-    credencial_dto, dar_boas_vindas, estado_kit, gravar_credencial, instalar_skill, normalizar_kit,
+    ARQ_ATALHO, HEADER, KIT_PADRAO, LIMITE_HORA, MODOS_KIT, NIVEIS, PREF_KIT, SUBPASTAS_SKILL, Membros, MembroErro,
+    agora_iso, atualizar_kits, caminho_credencial, credencial_dto, dar_boas_vindas, estado_kit, gravar_atalho,
+    gravar_credencial, instalar_skill, normalizar_kit,
     pasta_agentes_padrao, pasta_do_agente, revogar_kit, skill_instalada,
 )
 from .openbot import ErroOpenBot
@@ -49,6 +50,10 @@ SEM_DIGITAR_S = 4.0         # escrever() espera o usuário parar de digitar na a
 OCUPADA_APOS_ESCRITA_S = 8.0  # depois de um escrever(), a aba conta como ocupada (CLIs sem hooks completos)
 # escrever() só com a aba nestes estados (lista de permitidos, como a entrega automática do túnel): qualquer outro
 # (sem eventos ainda, erro, encerrado, desconhecido) recusa
+FILA_VALIDADE_MIN = 60       # pedido de bot na fila: some sozinho depois disto (ele pode pedir outro prazo)
+FILA_VALIDADE_MAX_MIN = 24 * 60
+CHAVES_MAX = 500             # chaves de escrever() já usadas (não repetir o mesmo pedido)
+NOVIDADES_MAX = 80
 ESTADOS_LIVRES = ("concluido", "ocioso", "aguardando_subagentes")
 
 _ANSI = re.compile(r"\x1b\[[0-9;?<>=]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\x1bP[^\x1b]*\x1b\\|\x1b[@-Z\\-_]")
@@ -115,6 +120,7 @@ class Ganchos:
     distribuir: Callable[[dict[str, Any], str, str], None]
     rotulo_aba: Callable[[str, str], str]
     chat_fonte: Callable[[Any], tuple[Any, Any]]
+    transcript_de: Callable[[dict[str, Any]], Any]
     pode_digitar: Callable[[str], bool]
     escrever_no_terminal: Callable[..., None]
     perfil_do_terminal: Callable[[Any], Any]
@@ -136,6 +142,31 @@ class EnviarIn(BaseModel):
 
 class EscreverIn(BaseModel):
     texto: str
+    fila: bool = False                # aba ocupada ou no limite: entra na fila em vez de recusar
+    revisao: str | None = None        # a de aba()/ler(): se a aba mudou desde então, recusa
+    chave: str | None = None          # repetir a mesma chave devolve o resultado do primeiro envio
+    validade_min: int | None = None
+
+
+class CartaoIn(BaseModel):
+    assunto: str
+    projeto: str | None = None
+    tid: str | None = None
+    titulo: str | None = None
+    proximo: str | None = None
+    espera: str | None = None
+    pergunta: str | None = None
+    opcoes: list[str] | None = None
+    achado: str | None = None
+    resumo: str | None = None
+    fechar: bool | None = None
+
+
+class VigiarIn(BaseModel):
+    eventos: list[str]
+    projeto: str | None = None
+    tid: str | None = None
+    horas: float = 8
 
 
 class AbrirIn(BaseModel):
@@ -156,6 +187,7 @@ class BoasVindasIn(BaseModel):
     nivel: str | None = None
     projetos_controle: list[int] | None = None
     instalar_skill: bool = True
+    apresentar: bool = False          # manda ao bot uma mensagem com o que ele ganhou e como começar
 
 
 class MembroPatch(BaseModel):
@@ -206,6 +238,8 @@ class Ponte:
         threading.Thread(target=self._encaminhar, args=(mid, par, idioma), name="cais-ponte-ob", daemon=True).start()
 
     def _encaminhar(self, mid: int, par: str, idioma: str) -> None:
+        cid = None
+        bots = getattr(self.app.state, "bots", None)
         try:
             sala = getattr(self.app.state, "openbot", None)
             if sala is None or not sala.cfg.get("ligado"):
@@ -223,9 +257,15 @@ class Ponte:
                     return  # o bot já leu por mensagens()
             texto = i18n.t("ferramental.ponte_entrada", idioma, de=self.g.rotulo_aba(m["de_tid"], idioma),
                            texto=m["texto"], par=par)
+            if bots is not None and m["de_tid"] != tunel.VOCE and not tunel.eh_bot(m["de_tid"]):
+                term = self.app.state.terminais.obter(m["de_tid"])
+                cid = bots.abrir_chamado(m["de_tid"], term.lancamento.session_id if term else None, membro["agente_id"],
+                                         membro["nome"], "aba", m["texto"])
             try:
                 r = sala.enviar(membro["agente_id"], _cortar_bytes(texto, 28000))
             except ErroOpenBot as e:
+                if cid is not None:
+                    bots.fechar_chamado(cid, "falhou", avisar=False)
                 # volta para a fila (o bot ainda pode ler por mensagens())
                 self.st().conn.execute(
                     "UPDATE tunel_entregas SET entregue_em = NULL, lida_em = NULL WHERE mensagem_id = ? AND tid = ?", (mid, par))
@@ -234,6 +274,11 @@ class Ponte:
                 ms.registrar(membro["id"], "ponte_entrada", m["de_tid"], ok=False, detalhe=e.tipo)
                 return
             did = str((r.get("entrega") or {}).get("id") or "")
+            if cid is not None:
+                if did:
+                    bots.ligar_entrega(cid, did)
+                else:
+                    bots.fechar_chamado(cid, "perdido", avisar=False)
             if did:
                 with self.trava:
                     self.pontes[did] = {"mid": mid, "par": par, "de": m["de_tid"], "canal": m["canal_id"],
@@ -252,6 +297,8 @@ class Ponte:
 
     def ao_fim(self, aid: str, did: str, status: str, resposta: str) -> None:
         """Do polling da sala: a entrega acabou. Resposta de uma pergunta do túnel volta pelo túnel."""
+        if getattr(self.app.state, "bots", None) is not None:
+            self.app.state.bots.ao_fim(aid, did, status, resposta)
         with self.trava:
             info = self.pontes.pop(str(did), None)
         if info is None or status != "completed" or not (resposta or "").strip() or info["de"] == tunel.VOCE:
@@ -304,6 +351,7 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
         """Lista de agentes que deu certo (thread do polling): órfãos, agentes novos e o kit automático."""
         membros = ms()
         mudou = bool(membros.marcar_orfaos({a["id"] for a in lista}))
+        mudou = bool(atualizar_kits(membros, base_agentes())) or mudou
         cfg = kit_cfg()
         novos = [a for a in lista if membros.por_agente(a["id"]) is None]
         aplicados = []
@@ -364,8 +412,20 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
         except tunel.TunelErro as e:
             ms().registrar(m["id"], ferramenta, tid, ok=False, detalhe=str(e)[:200], escrita=False)
             raise HTTPException(e.status, i18n.de_excecao(e)) from None
-        ms().registrar(m["id"], ferramenta, tid, ok=True, detalhe=detalhe, escrita=escrita)
+        ms().registrar(m["id"], ferramenta, tid_inteiro(tid), ok=True, detalhe=detalhe, escrita=escrita)
+        app.state.bots.tocar(tid_inteiro(tid), m, ferramenta)
         return r
+
+    def tid_inteiro(tid: str | None) -> str | None:
+        if not tid or app.state.terminais.obter(tid) is not None:
+            return tid
+        achados = [x.tid for x in app.state.terminais.listar() if len(tid) >= 4 and x.tid.startswith(tid)]
+        return achados[0] if len(achados) == 1 else tid
+
+    def revisao_de(term: Any, est: str | None = None) -> str:
+        """Muda a cada evento do agente e a cada troca de estado: quem escreve prova que leu a aba como ela está."""
+        est = est or g.resumo_terminal(term).get("estado")
+        return f"{st().ultimo_evento_id(term.tid)}.{est or '-'}"
 
     def aba_de(m: dict[str, Any], tid: str) -> Any:
         term = app.state.terminais.obter(tid)
@@ -389,9 +449,12 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
         return {
             "tid": term.tid, "id": tunel.id_curto(term.tid), "titulo": r.get("titulo_sessao") or r.get("titulo"),
             "agente": r.get("cli_nome") or r.get("cli"), "cli": r.get("cli"), "modo": r.get("modo"),
-            "estado": r.get("estado"), "estado_desde": r.get("estado_desde"), "precisa_de_voce": r.get("precisa_de_voce"),
+            "estado": r.get("estado"), "estado_desde": r.get("parado_desde") or r.get("estado_desde"), "precisa_de_voce": r.get("precisa_de_voce"),
             "projeto": r.get("hub_nome"), "projeto_id": term.hub_id, "grupo_aba_id": r.get("grupo_aba_id"),
             "pasta": str(term.lancamento.cwd or "") or None, "branch": branch_rapido(term.lancamento.cwd),
+            "limite_volta_em": r.get("limite_volta_em"), "revisao": revisao_de(term, r.get("estado")),
+            "arquivos_em_comum": r.get("choques") or 0, "parou_no_meio": r.get("cortado"),
+            "pergunta": r["pergunta"]["texto"] if r.get("pergunta") and not r.get("dispensado") else None,
             "vivo": r.get("vivo"), "subagentes_ativos": len(r.get("subagentes_ativos") or []),
             "tunel_pendentes": r.get("tunel_pendentes"),
         }
@@ -422,7 +485,11 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
             abas = [resumo_aba(x) for x in abas_visiveis(m)]
             ids = {a["grupo_aba_id"] for a in abas}
             ms().marcar(m["id"], estrutura_em=agora_iso())
-            return {"eu": {"nome": m["nome"], "par": m["par"], "nivel": m["nivel"]}, "agora": agora_iso(),
+            controla = [p["nome"] for p in projetos if p["controle"]]
+            eu = {"nome": m["nome"], "par": m["par"], "nivel": m["nivel"], "controla": controla,
+                  "responde_permissoes": bool(m.get("responder_pedidos")), "acoes_na_hora": ms().escritas_na_hora(m["id"]),
+                  "limite_hora": LIMITE_HORA, "cursor": cursor_atual(), "vigias": app.state.bots.vigias_de(m["id"])}
+            return {"eu": eu, "agora": agora_iso(),
                     "projetos": projetos, "grupos": [x for x in grupos if x["id"] in ids], "abas": abas}
         return acao(m, "estrutura", None, fazer)
 
@@ -436,11 +503,14 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
             pedidos = [{k: p.get(k) for k in ("id", "tipo", "ferramenta", "resumo", "segurando")}
                        for p in app.state.pendentes.abertos(term.tid)]
             r["pedidos"] = pedidos
+            r["fila_sua"] = [{"id": x["id"], "situacao": x["situacao"], "motivo": x["motivo"], "validade": x["validade"]}
+                             for x in app.state.fila.da_aba(term.tid) if x["de"] == m["par"]]
             r["dialogo"] = dialogo_na_tela(term) if term.lancamento.modo != "shell" else None
             try:
-                agora = g.bordo_da_aba(term.tid).get("agora") or {}
+                b = g.bordo_da_aba(term.tid)
             except HTTPException:
-                agora = {}
+                b = {}
+            agora = b.get("agora") or {}
             r["ultimo_prompt"] = (agora.get("ultimo_prompt") or "")[:2000] or None
             r["ultima_resposta"] = (agora.get("ultima_resposta") or "")[:4000] or None
             return r
@@ -451,7 +521,9 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
         if k in ("user", "texto"):
             return {"k": k, "texto": str(it.get("texto") or "")[:4000], "ts": it.get("ts")}
         if k == "ferramenta":
-            return {"k": k, "nome": it.get("nome"), "resumo": str(it.get("resumo") or "")[:300] or None}
+            # a descrição diz para que foi o comando; a primeira linha dele, quase sempre igual, não
+            desc = (it.get("entrada") or {}).get("description") if it.get("nome") in bordo.COMANDOS else None
+            return {"k": k, "nome": it.get("nome"), "resumo": str(desc or it.get("resumo") or "")[:300] or None}
         if k == "sistema":
             return {"k": k, "sub": it.get("sub"), "texto": str(it.get("texto") or "")[:500]}
         if k == "subagente":
@@ -471,9 +543,9 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
             if caminho is not None:
                 j = chat.janela(caminho, chat.fim_seguro(caminho), turnos)
                 itens = [x for x in (_item_compacto(i) for i in j.get("itens") or []) if x]
-                return {"tid": term.tid, "fonte": "chat", "itens": itens}
+                return {"tid": term.tid, "fonte": "chat", "revisao": revisao_de(term), "turnos": turnos, "itens": itens}
             linhas = [x.rstrip() for x in texto_da_tela(term.cauda_buffer(CAUDA_TERMINAL)).splitlines() if x.strip()]
-            return {"tid": term.tid, "fonte": "terminal", "texto": "\n".join(linhas[-max(20, turnos * 20):])[-8000:]}
+            return {"tid": term.tid, "fonte": "terminal", "revisao": revisao_de(term), "texto": "\n".join(linhas[-max(20, turnos * 20):])[-8000:]}
         return acao(m, "ler", tid, fazer)
 
     @app.get("/api/membro/abas/{tid}/tarefas")
@@ -533,13 +605,271 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
         Não entra na atividade (o MCP consulta a cada segundo)."""
         m = membro_da_req(request)
         alvo = [aba_de(m, tid)] if tid else abas_visiveis(m)
+        if tid:
+            app.state.bots.tocar(alvo[0].tid, m, "aguardar_mudanca")
         abas = {}
         for x in alvo:
             r = g.resumo_terminal(x)
-            abas[x.tid] = {"estado": r.get("estado"), "desde": r.get("estado_desde"),
+            abas[x.tid] = {"estado": r.get("estado"), "desde": r.get("parado_desde") or r.get("estado_desde"),
                            "titulo": r.get("titulo_sessao") or r.get("titulo")}
         pend = g.tun().pendentes(m["par"]) if Membros.tem_nivel(m, "conversa") else 0
         return {"abas": abas, "tunel_pendentes": pend}
+
+    def cursor_atual() -> str:
+        return str(int(st().conn.execute("SELECT COALESCE(MAX(id), 0) FROM eventos").fetchone()[0]))
+
+    def projetos_visiveis(m: dict[str, Any]) -> dict[int, str]:
+        return {h["id"]: h["nome"] for h in st().listar_hubs() if ms().pode_ler_projeto(m, h["id"])}
+
+    def sid_do_bot(m: dict[str, Any]) -> str:
+        return torre.SID_BOT + m["agente_id"]
+
+    def cartoes_de(m: dict[str, Any]) -> list[dict[str, Any]]:
+        vis, sid = projetos_visiveis(m), sid_do_bot(m)
+        saida = []
+        for a in app.state.assuntos.listar(fechados=False):
+            if a["hub_id"] in vis or a["session_id"] == sid:
+                d = torre.curto(a, sid)
+                d["seu"] = d.pop("desta_conversa")
+                saida.append({**d, "projeto": vis.get(a["hub_id"])})
+        return saida
+
+    @app.get("/api/membro/torre")
+    def membro_torre(request: Request) -> dict[str, Any]:
+        """O quadro num pedido só: quem espera o usuário, quem está no limite (e até quando), quem trabalha, os cartões."""
+        m = membro_da_req(request)
+
+        def fazer() -> dict[str, Any]:
+            grupos: dict[str, list[dict[str, Any]]] = {"esperando_usuario": [], "no_limite": [], "com_erro": [], "trabalhando": [], "livres": []}
+            onde = {"aguardando_permissao": "esperando_usuario", "limite": "no_limite", "erro": "com_erro",
+                    "trabalhando": "trabalhando", "aguardando_subagentes": "trabalhando"}
+            for x in abas_visiveis(m):
+                r = g.resumo_terminal(x)
+                d = {"tid": x.tid, "id": tunel.id_curto(x.tid), "titulo": r.get("titulo_sessao") or r.get("titulo"),
+                     "agente": r.get("cli_nome") or r.get("cli"), "projeto": r.get("hub_nome"), "desde": r.get("parado_desde") or r.get("estado_desde")}
+                if r.get("estado") == "limite":
+                    d["limite_volta_em"] = r.get("limite_volta_em")
+                if r.get("detalhe") and r.get("estado") in ("aguardando_permissao", "erro"):
+                    d["detalhe"] = str(r["detalhe"])[:300]
+                if r.get("fila"):
+                    d["na_fila"] = len(r["fila"])
+                if r.get("choques"):
+                    d["arquivos_em_comum"] = r["choques"]
+                if r.get("cortado"):
+                    d["parou_no_meio"] = r["cortado"]
+                falta_resposta = bool(r.get("pergunta")) and not r.get("dispensado")
+                if falta_resposta:
+                    d["pergunta"] = r["pergunta"]["texto"]
+                grupos["esperando_usuario" if falta_resposta else onde.get(r.get("estado") or "", "livres")].append(d)
+            return {"agora": agora_iso(), "cursor": cursor_atual(), **grupos, "cartoes": cartoes_de(m)}
+        return acao(m, "torre", None, fazer)
+
+    @app.get("/api/membro/novidades")
+    def membro_novidades(request: Request, cursor: str | None = None) -> dict[str, Any]:
+        """O que aconteceu nas abas visíveis depois do `cursor` (sem ele: a última hora). Serve para uma rotina que acorda
+        sem memória: ela guarda o cursor e lê só o que mudou."""
+        m = membro_da_req(request)
+
+        def fazer() -> dict[str, Any]:
+            if cursor and not cursor.strip().isdigit():
+                raise HTTPException(400, M("api.requisicao_invalida", campos="cursor"))
+            fim = cursor_atual()
+            itens: list[dict[str, Any]] = []
+            for x in abas_visiveis(m):
+                onde, args = ("id > ?", int(cursor)) if cursor else ("ts >= ?", agora_iso(time.time() - 3600))
+                linhas = st()._all(f"SELECT id, tipo, ts, payload_json FROM eventos WHERE tid = ? AND {onde} ORDER BY id DESC LIMIT 40", (x.tid, args))
+                r = None
+                for e in linhas:
+                    try:
+                        e["payload"] = json.loads(e.pop("payload_json") or "{}") or {}
+                    except ValueError:
+                        e["payload"] = {}
+                    it = torre.compactar(e)
+                    if it is None or it["tipo"] not in ("UserPromptSubmit", "Stop", "StopFailure", "Notification", "SessionEnd"):
+                        continue
+                    if r is None:
+                        r = g.resumo_terminal(x)
+                    itens.append({"n": e["id"], "quando": e["ts"], "aba": tunel.id_curto(x.tid), "titulo": r.get("titulo_sessao") or r.get("titulo"),
+                                  "projeto": r.get("hub_nome"), "o_que": {"UserPromptSubmit": "pedido", "Stop": "terminou"}.get(it["tipo"], it["k"]),
+                                  "texto": it.get("texto") or ""})
+            itens.sort(key=lambda i: i["n"])
+            cortados = max(0, len(itens) - NOVIDADES_MAX)
+            itens = itens[-NOVIDADES_MAX:]
+            for i in itens:
+                del i["n"]
+            return {"cursor": fim, "novidades": itens, "cortadas": cortados}
+        return acao(m, "novidades", None, fazer)
+
+    @app.get("/api/membro/abas/{tid}/evidencias")
+    def membro_evidencias(tid: str, request: Request) -> dict[str, Any]:
+        """O que sustenta o "terminei" da aba: provas reconhecidas na conversa e arquivos tocados. Dado, não opinião."""
+        m = membro_da_req(request)
+
+        def fazer() -> dict[str, Any]:
+            term = aba_de(m, tid)
+            b = g.bordo_da_aba(term.tid)
+            itens = ((b.get("arquivos") or {}).get("itens") or [])
+            p = b.get("provas")
+            return {"tid": term.tid, "revisao": revisao_de(term), "lendo": bool(b.get("lendo")),
+                    "provas": (p or {}).get("itens") or [], "ultima_edicao_em": (p or {}).get("ultima_edicao_em"),
+                    "nao_reconhecidos": (p or {}).get("outros") or [], "comandos_no_turno": (p or {}).get("comandos_no_turno"),
+                    "sem_teste_depois_da_edicao": (p or {}).get("sem_teste"), "turno": (b.get("agora") or {}).get("turno"),
+                    "arquivos": [{k: a.get(k) for k in ("caminho", "adicionadas", "removidas", "turno")} for a in itens[:60]],
+                    "disponivel": p is not None}
+        return acao(m, "evidencias", tid, fazer)
+
+    @app.get("/api/membro/abas/{tid}/pendencias")
+    def membro_pendencias(tid: str, request: Request) -> dict[str, Any]:
+        m = membro_da_req(request)
+
+        def fazer() -> dict[str, Any]:
+            term = aba_de(m, tid)
+            resumo = g.resumo_terminal(term)
+            interrupcoes = [resumo["cortado"]] if resumo.get("cortado") else []
+            if resumo.get("detalhe_codigo") == "interrompido":
+                interrupcoes.append({"detalhe": "interrompido", "desde": resumo.get("estado_desde")})
+            perguntas = []
+            if resumo.get("estado") == "aguardando_permissao":
+                perguntas.append({"detalhe": resumo.get("detalhe")})
+            caminho = g.chat_fonte(term)[1] if term.lancamento.modo != "shell" else None
+            tarefas = []
+            if caminho is not None:
+                janela = chat.janela(caminho, chat.fim_seguro(caminho), 10)
+                itens = janela.get("itens") or []
+                tf = chat_tarefas.Tarefas(caminho)
+                tf.notar(itens)
+                tarefas = [t for t in tf.ler() if t.get("estado") != "concluido"]
+                ultimo = next((i for i in reversed(itens) if i.get("k") in ("user", "texto")), None)
+                if ultimo and ultimo.get("k") == "user":
+                    perguntas.append({"texto": ultimo.get("texto"), "ts": ultimo.get("ts")})
+            return {"tid": term.tid, "interrupcoes": interrupcoes, "perguntas_sem_resposta": perguntas, "tarefas_incompletas": tarefas}
+        return acao(m, "pendencias", tid, fazer)
+
+    @app.post("/api/membro/abas/{tid}/provas")
+    def membro_registrar_prova(tid: str, body: dict[str, Any], request: Request) -> dict[str, Any]:
+        m = membro_da_req(request)
+
+        def fazer() -> dict[str, Any]:
+            term = aba_de(m, tid)
+            comando, resultado, log = body.get("comando"), body.get("resultado"), body.get("log")
+            if not isinstance(comando, str) or not comando.strip() or resultado not in ("ok", "falhou", "incerto") or not isinstance(log, str):
+                raise HTTPException(400, M("api.requisicao_invalida", campos="comando|resultado|log"))
+            caminho = g.chat_fonte(term)[1] if term.lancamento.modo != "shell" else None
+            prova = bordo.registrar_prova(caminho, comando, resultado, log) if caminho else None
+            if prova is None:
+                raise HTTPException(400, "Transcript indispon?vel para registrar prova.")
+            return {"tid": term.tid, "prova": prova}
+        return acao(m, "registrar_prova", tid, fazer)
+
+    @app.get("/api/membro/conflitos")
+    def membro_conflitos(request: Request, projeto: str = "") -> dict[str, Any]:
+        m = membro_da_req(request)
+
+        def fazer() -> dict[str, Any]:
+            hub = achar_projeto(projeto)
+            if not ms().pode_ler_projeto(m, hub["id"]):
+                raise HTTPException(404, M("membro.projeto_desconhecido", projeto=projeto))
+            arquivos: dict[str, list[str]] = {}
+            for term in abas_visiveis(m):
+                if term.hub_id != hub["id"]:
+                    continue
+                b = g.bordo_da_aba(term.tid)
+                for arq in ((b.get("arquivos") or {}).get("itens") or []):
+                    caminho = arq.get("caminho")
+                    if caminho and term.tid not in arquivos.setdefault(caminho, []):
+                        arquivos[caminho].append(term.tid)
+            conflitos = [{"arquivo": caminho, "tabs": tabs} for caminho, tabs in arquivos.items() if len(tabs) > 1]
+            return {"conflitos": conflitos, "total": len(conflitos)}
+        return acao(m, "conflitos", None, fazer)
+
+    @app.get("/api/membro/buscar")
+    def membro_buscar(request: Request, q: str = "", projeto: str | None = None, limite: int = 12) -> dict[str, Any]:
+        m = membro_da_req(request)
+
+        def fazer() -> dict[str, Any]:
+            if not q.strip():
+                raise HTTPException(400, M("assunto.busca_vazia"))
+            vis = projetos_visiveis(m)
+            n = max(1, min(30, limite))
+            if projeto:
+                hub = achar_projeto(projeto)
+                if hub["id"] not in vis:
+                    raise HTTPException(404, M("membro.projeto_desconhecido", projeto=projeto[:80]))
+                alvo: list[str] = [str(hub["id"])]
+            else:
+                alvo = ["todos"] if Membros.projetos_leitura(m) is None else [str(i) for i in vis]
+            achados = [x for h in alvo for x in app.state.torre_fontes.buscar(q=q, hub_id=h, limite=n)["resultados"]]
+            achados.sort(key=lambda x: str(x.get("ts") or ""), reverse=True)
+            r = torre.resultados({"resultados": achados[:n]}, "")
+            for x, y in zip(r["resultados"], achados):
+                x.pop("desta_conversa")
+                x["projeto"] = vis.get(y.get("hub_id"))
+            return r
+        return acao(m, "buscar", None, fazer, detalhe=q[:80])
+
+    @app.get("/api/membro/conversa")
+    def membro_conversa(request: Request, conversa: str, turnos: int = torre.LER_TURNOS, antes_de: int | None = None) -> dict[str, Any]:
+        m = membro_da_req(request)
+
+        def fazer() -> dict[str, Any]:
+            s = st().sessao(conversa)
+            if s is None or s.get("hub_id") is None or not ms().pode_ler_projeto(m, s["hub_id"]):
+                raise HTTPException(404, M("membro.conversa_fora"))
+            _s, caminho, _fonte = app.state.torre_fontes.localizar(conversa, None)
+            return {"conversa": conversa, "titulo": str(s.get("titulo") or ""), **torre.ler_conversa(caminho, turnos, antes_de)}
+        return acao(m, "ler_conversa", None, fazer, detalhe=conversa[:36])
+
+    # ---- conversa: cartões na Torre e avisos por evento ------------------------------------------------
+    @app.post("/api/membro/assunto")
+    def membro_assunto(body: CartaoIn, request: Request) -> dict[str, Any]:
+        """O cartão do próprio bot na Torre. Só mexe nos dele; os das abas ele lê em torre()."""
+        m = membro_da_req(request)
+        exigir_nivel(m, "conversa")
+
+        def fazer() -> dict[str, Any]:
+            slug = torre.slug_de(body.assunto)
+            if not slug:
+                raise HTTPException(400, M("assunto.sem_nome"))
+            sid = sid_do_bot(m)
+            atual = app.state.assuntos.da_sessao(sid, slug)
+            hub, tid = (atual["hub_id"], atual["tid"]) if atual else (None, None)
+            if body.tid:
+                term = aba_de(m, body.tid)
+                hub, tid = term.hub_id, term.tid
+            if body.projeto:
+                hub = achar_projeto(body.projeto)["id"]
+                if not ms().pode_ler_projeto(m, hub):
+                    raise HTTPException(404, M("membro.projeto_desconhecido", projeto=body.projeto[:80]))
+            campos = {**body.model_dump(exclude={"assunto", "fechar", "projeto", "tid"}), "fechado": body.fechar}
+            if atual is None and not campos["titulo"]:
+                campos["titulo"] = body.assunto
+            elif atual is not None and atual["fechado"] and body.fechar is None:
+                campos["fechado"] = False
+            a = app.state.assuntos.gravar(sid=sid, slug=slug, hub_id=hub, tid=tid, origem="openbot", campos=campos, atual=atual)
+            app.state.push.publicar("assunto", None)
+            d = torre.curto(a, sid)
+            d.pop("desta_conversa")
+            return d
+        return acao(m, "assunto", None, fazer, escrita=True, detalhe=body.assunto[:80])
+
+    @app.post("/api/membro/vigias")
+    def membro_vigiar(body: VigiarIn, request: Request) -> dict[str, Any]:
+        m = membro_da_req(request)
+        exigir_nivel(m, "conversa")
+
+        def fazer() -> dict[str, Any]:
+            hub = None
+            if body.projeto:
+                hub = achar_projeto(body.projeto)["id"]
+                if not ms().pode_ler_projeto(m, hub):
+                    raise HTTPException(404, M("membro.projeto_desconhecido", projeto=body.projeto[:80]))
+            return app.state.bots.vigiar(m, body.eventos, hub, aba_de(m, body.tid).tid if body.tid else None, body.horas)
+        return acao(m, "avisar_me", body.tid, fazer, escrita=True, detalhe=", ".join(body.eventos)[:80])
+
+    @app.delete("/api/membro/vigias")
+    def membro_parar_vigias(request: Request, id: int | None = None) -> dict[str, Any]:
+        m = membro_da_req(request)
+        return acao(m, "parar_avisos", None, lambda: {"paradas": app.state.bots.parar_vigia(m["id"], id)})
 
     # ---- conversa (túnel) -----------------------------------------------------------------------------
     @app.get("/api/membro/tunel/pares")
@@ -589,6 +919,8 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
             return "permissao"
         if est == "trabalhando":
             return "ocupada"
+        if est == "limite":
+            return "limite"
         if est not in ESTADOS_LIVRES:
             return "estado"
         if st().ultimo_evento_id(term.tid) <= int(getattr(term, "partida_evento_id", 0) or 0):
@@ -604,7 +936,10 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
     MSG_BLOQUEIO = {"parada": "membro.aba_parada", "confianca": "membro.bloqueio_confianca", "menu": "membro.bloqueio_menu",
                     "permissao": "membro.bloqueio_permissao", "ocupada": "membro.bloqueio_ocupada",
                     "rascunho": "membro.bloqueio_rascunho", "digitando": "membro.bloqueio_digitando",
-                    "estado": "membro.bloqueio_estado"}
+                    "estado": "membro.bloqueio_estado", "limite": "membro.bloqueio_limite"}
+    # com fila=True: o que passa sozinho espera a vez. Agente parado e diálogo de confiança seguem recusando na hora
+    NA_FILA = ("ocupada", "limite", "rascunho", "digitando", "permissao", "menu")
+    chaves: dict[tuple[int, str], dict[str, Any]] = {}
 
     @app.post("/api/membro/abas/{tid}/escrever")
     def membro_escrever(tid: str, body: EscreverIn, request: Request) -> dict[str, Any]:
@@ -615,23 +950,53 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
             texto = tunel.linha_terminal(body.texto)[:TEXTO_MAX]
             if not texto:
                 raise HTTPException(400, M("membro.texto_vazio"))
+            linha = tunel.linha_terminal(f"{marca(m)} {texto}")
+            fila_ok = body.fila and g.perfil_do_terminal(term).caps.hooks == "completo"
             # conferir e escrever sob a mesma trava da entrega automática do túnel: duas escritas (ou escrita +
             # entrega) simultâneas não passam juntas pela checagem de aba livre
             with app.state.tunel_trava:
+                feito = chaves.get((m["id"], body.chave)) if body.chave else None
+                if feito is not None:
+                    return {**feito, "repetido": True}
+                if body.revisao and body.revisao.strip() != revisao_de(term):
+                    raise HTTPException(409, M("membro.aba_mudou"))
                 motivo = bloqueio(term)
                 if not motivo and time.time() - float(getattr(term, "membro_escrita_em", 0) or 0) < OCUPADA_APOS_ESCRITA_S:
                     motivo = "ocupada"  # CLIs sem hooks completos não marcam "trabalhando" na hora
+                if not motivo and app.state.fila.da_aba(term.tid):
+                    motivo = "ocupada"  # o que o usuário já pôs na fila vai antes
+                if motivo and not (fila_ok and motivo in NA_FILA):
+                    raise HTTPException(409, M(MSG_BLOQUEIO[motivo], hora=str(g.resumo_terminal(term).get("limite_volta_em") or "—"))
+                                        if motivo == "limite" else M(MSG_BLOQUEIO[motivo]))
                 if motivo:
-                    raise HTTPException(409, M(MSG_BLOQUEIO[motivo]))
+                    minutos = max(1, min(FILA_VALIDADE_MAX_MIN, int(body.validade_min or FILA_VALIDADE_MIN)))
+                    p = app.state.fila.por(term.tid, linha, de=m["par"], validade_s=minutos * 60)
+                    r = {"resultado": "na_fila", "id": p["id"], "na_frente": p["na_frente"], "motivo": motivo,
+                         "vale_min": minutos, "tid": term.tid}
+                    return lembrar(m, body.chave, r)
                 # a linha inteira (marca com o nome do bot inclusive) sem controle; o Enter atrasado não vai se o
                 # usuário digitar nesse meio-tempo (automatico=True), como na entrega automática do túnel
-                g.escrever_no_terminal(term, tunel.linha_terminal(f"{marca(m)} {texto}"), automatico=True)
+                g.escrever_no_terminal(term, linha, automatico=True)
                 term.rascunho = (0, False)
                 term.membro_escrita_em = time.time()
                 if g.perfil_do_terminal(term).caps.hooks == "completo":
                     term.otimista = (time.time(), st().ultimo_evento_id(term.tid))
-            return {"ok": True, "tid": term.tid}
+                return lembrar(m, body.chave, {"resultado": "entregue", "tid": term.tid})
         return acao(m, "escrever", tid, fazer, escrita=True)
+
+    def lembrar(m: dict[str, Any], chave: str | None, r: dict[str, Any]) -> dict[str, Any]:
+        if chave:
+            while len(chaves) >= CHAVES_MAX:
+                chaves.pop(next(iter(chaves)))
+            chaves[(m["id"], chave)] = r
+        return r
+
+    @app.delete("/api/membro/fila/{mid}")
+    def membro_cancelar(mid: int, request: Request) -> dict[str, Any]:
+        """Tira da fila um pedido que o próprio bot pôs e que ainda não foi para a aba."""
+        m = membro_da_req(request)
+        exigir_nivel(m, "controle")
+        return acao(m, "cancelar", None, lambda: {"ok": True, "tid": app.state.fila.tirar_do_bot(mid, m["par"])}, escrita=True)
 
     def achar_projeto(projeto: str) -> dict[str, Any]:
         alvo = str(projeto or "").strip()
@@ -702,13 +1067,12 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
                 raise HTTPException(400, M("membro.opcao_invalida"))
             if dialogo_na_tela(term) == "confianca":
                 raise HTTPException(409, M("membro.bloqueio_confianca"))  # nunca, em nível nenhum
-            pend = [p for p in app.state.pendentes.abertos(term.tid) if p.get("tipo") == "permissao" and p.get("segurando")]
-            if body.pedido:
-                pend = [p for p in pend if p["id"] == body.pedido]
+            if not (body.pedido or "").strip():
+                raise HTTPException(400, M("membro.pedido_sem_id"))  # um "sim" solto aprovaria o que estiver aberto agora
+            pend = [p for p in app.state.pendentes.abertos(term.tid)
+                    if p.get("tipo") == "permissao" and p.get("segurando") and p["id"] == body.pedido]
             if not pend:
                 raise HTTPException(409, M("membro.pedido_nao_segurado"))
-            if len(pend) > 1:
-                raise HTTPException(409, M("membro.pedido_ambiguo"))
             ok = app.state.pendentes.decidir(term.tid, pend[0]["id"], "allow" if body.opcao == "permitir" else "deny")
             if not ok:
                 raise HTTPException(409, M("membro.pedido_nao_segurado"))
@@ -723,7 +1087,21 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
                 "data_dir": str(config.data_dir())}
 
     def dto(m: dict[str, Any]) -> dict[str, Any]:
-        return ms().dto(m, base_agentes())
+        return {**ms().dto(m, base_agentes()), "vigias": app.state.bots.vigias_de(m["id"])}
+
+    def apresentar(m: dict[str, Any], idioma: str) -> str | None:
+        """A primeira mensagem ao bot: o que ele ganhou, como começar. Devolve o tipo do erro, ou None."""
+        if sala is None:
+            return "nao_configurado"
+        controla = [h["nome"] for h in st().listar_hubs() if ms().pode_controlar_projeto(m, h["id"])]
+        pasta = pasta_do_agente(base_agentes(), m["agente_id"], exigir=False)
+        texto = i18n.t("membro.apresentacao", idioma, nome=m["nome"], nivel=m["nivel"], par=m["par"],
+                       controla=", ".join(controla) or "—", atalho=str(pasta / ARQ_ATALHO), skill=str(pasta / SUBPASTAS_SKILL[0] / "SKILL.md"))
+        try:
+            sala.enviar(m["agente_id"], texto)
+        except ErroOpenBot as e:
+            return e.tipo
+        return None
 
     @app.get("/api/membros")
     def listar_membros() -> dict[str, Any]:
@@ -788,10 +1166,12 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
         except OSError as e:
             raise HTTPException(500, M("membro.falha_gravar", erro=e)) from None
         ms().registrar(r["membro"]["id"], "kit", None, ok=True, detalhe=r["aviso"])
+        falhou = apresentar(r["membro"], i18n.idioma_salvo(st()) or i18n.PADRAO) if body.apresentar else None
         if sala is not None:
             sala._equipe_mudou()
         app.state.push.publicar("tunel", None)
-        return {"membro": dto(r["membro"]), "aviso": r["aviso"], "credencial": r["credencial"]}
+        return {"membro": dto(r["membro"]), "aviso": r["aviso"], "credencial": r["credencial"],
+                "apresentado": body.apresentar and falhou is None, "apresentacao_falhou": falhou}
 
     def membro_ou_404(mid: int) -> dict[str, Any]:
         m = ms().obter(mid)
@@ -840,13 +1220,24 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
         try:
             pasta = pasta_do_agente(base_agentes(), m["agente_id"], exigir=True)
             feitos = instalar_skill(pasta)
+            gravar_atalho(pasta)
         except MembroErro as e:
             raise falha(e) from None
         except OSError as e:
             raise HTTPException(500, M("membro.falha_gravar", erro=e)) from None
         ms().marcar(mid, skill_em=agora_iso())
         ms().registrar(mid, "skill", None, ok=True)
+        if sala is not None:
+            sala._equipe_mudou()
         return {"pastas": feitos, "membro": dto(ms().obter(mid))}
+
+    @app.post("/api/membros/{mid}/apresentar")
+    def apresentar_membro(mid: int, request: Request) -> dict[str, bool]:
+        """A mensagem de boas-vindas de novo (o bot perdeu o fio, ou ganhou outro nível)."""
+        falhou = apresentar(membro_ou_404(mid), g.idioma(request))
+        if falhou:
+            raise HTTPException(503, M("membro.apresentacao_falhou"))
+        return {"ok": True}
 
     @app.post("/api/membros/{mid}/revogar")
     def revogar_membro(mid: int, body: RevogarIn | None = None) -> dict[str, Any]:

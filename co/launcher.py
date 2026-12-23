@@ -20,7 +20,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import clis, config
+from . import clis, config, segundo_plano
 from .i18n import M
 from . import workspaces
 from .hook import ENV_ALVO, ENV_HUB, ENV_ORIGEM, ENV_TID, EVENTOS_SUBAGENTE, MATCHER_SUBAGENTE
@@ -325,10 +325,10 @@ def pasta_toolkit() -> Path | None:
 
 def linha_claude(
     modo: str, session_id: str | None, nome: str | None, settings: Path, prompt: str | None = None,
-    workspace: dict | None = None, tunel: dict | None = None,
+    workspace: dict | None = None, tunel: dict | None = None, anexar: str | None = None,
 ) -> str:
     """Compatibilidade: a linha do claude agora mora no perfil (co/clis/claude.py)."""
-    return clis.linha_claude(modo, session_id, nome, settings, prompt, workspace=workspace, tunel=tunel)
+    return clis.linha_claude(modo, session_id, nome, settings, prompt, workspace=workspace, tunel=tunel, anexar=anexar)
 
 
 def comando_da_aba(linha: str) -> str:
@@ -338,13 +338,14 @@ def comando_da_aba(linha: str) -> str:
 
 def linha_retomar(
     session_id: str, settings: Path | None = None, workspace: dict | None = None, tunel: dict | None = None,
+    anexar: str | None = None,
 ) -> str:
     """O que o "retomar aqui" digita no PowerShell da aba (a função do marcador já existe lá).
 
     `workspace`: o contexto de co/workspaces.contexto_lancamento (--add-dir, --plugin-dir, mapa).
     `tunel`: o contexto de `contexto_tunel` (o mesmo da abertura da aba)."""
     settings = settings or config.hook_settings_path()
-    return f"{linha_claude('resume', session_id, None, settings, workspace=workspace, tunel=tunel)}; {FUNCAO_FIM}"
+    return f"{linha_claude('resume', session_id, None, settings, workspace=workspace, tunel=tunel, anexar=anexar)}; {FUNCAO_FIM}"
 
 
 # ---- túnel entre abas (co/tunel_mcp.py) ------------------------------------------
@@ -589,7 +590,7 @@ def montar(
                         .replace('"', "'").split())
 
     argv = [powershell_bin(), "-NoLogo", "-NoExit"]
-    linha = comando = None
+    linha = comando = fundo = None
     ws = contexto_workspace(hub, idioma) if modo != "shell" else None
     tun = None
     if modo != "shell" and hook_porta and token and tunel_ligado() and perfil_tem_tunel(perfil):
@@ -600,6 +601,9 @@ def montar(
             extras["workspace"] = ws
         if tun:
             extras["tunel"] = tun
+        fundo = segundo_plano.da_sessao(session_id) if modo == "resume" and perfil.id == clis.PADRAO else None
+        if fundo:
+            extras["anexar"] = fundo["job"]
         linha = perfil.linha(modo, session_id, nome, settings, prompt, **extras)
         comando = comando_da_aba(linha)
         argv += ["-EncodedCommand", codificar_ps(comando)]
@@ -632,7 +636,7 @@ def montar(
         linha=linha,
         comando=comando,
         extra={**({"alvo": session_id} if modo in ("resume", "fork") else {}), **({"workspace": ws} if ws else {}),
-               **({"tunel": tun} if tun else {}),
+               **({"tunel": tun} if tun else {}), **({segundo_plano.MARCA: fundo} if fundo else {}),
                **({"sinais": perfil.fonte_sinais()} if modo != "shell" and perfil.fonte_sinais() else {}),
                # aba aberta com prompt: o detector de turno (co/sinais_pty.py) conta o primeiro spinner como turno
                **({"sinais_prompt": True} if prompt and modo != "shell" and perfil.fonte_sinais() else {})},

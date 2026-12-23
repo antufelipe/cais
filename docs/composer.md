@@ -14,7 +14,25 @@ Turn it on or off with **Ctrl+Shift+M**, or open the palette (Ctrl+K) and pick "
 | Snippets | Ctrl+Space or the **Snippets** button opens a list. Save the current text under a name and insert it later. Variables: `{{projeto}}`, `{{pasta}}`, `{{data}}`, `{{hora}}`, `{{selecao}}` (terminal selection), `{{area}}` (clipboard text), `{{cursor}}` (where the caret lands). Any other `{{field}}` is a blank to fill: Tab jumps to the next one. |
 | Attachments | Use the paperclip button, paste an image or a copied file into the box, or drop files on the tab. The file is saved as a normal [attachment](bordo.md) and its path goes into the box instead of the terminal prompt. |
 | Send to several tabs | The destination button switches between **This tab**, **Whole group (N)** and a list of chosen tabs. One message goes to each of them. |
-| Queue | While the agent is working or waiting for permission, a sent message waits in a queue above the box and goes out when the turn ends. Click a queued message to edit it, × removes it, Alt+Enter skips the queue. The queue needs hook-based states (Claude Code). Turn it off in the options. |
+| Queue | While the agent is busy, a sent message waits above the box and goes out when it can. Each one shows why it is waiting, with **Send now**, **Edit** and **Remove**. Alt+Enter skips the queue. See [The queue](#the-queue). Turn it off in the options. |
+
+## The queue
+
+The queue lives in the Cais server and its database, not in the window. A message is only removed after Claude Code confirms it (the `UserPromptSubmit` hook), one at a time and in order.
+
+| The message says | When it goes |
+|---|---|
+| goes when the turn ends | right after the current turn, however short |
+| waiting for you to answer the permission / there's a menu open in the terminal | after you answer there. Cais never types over a dialog |
+| goes when the limit is back | after the usage limit resets and Claude is free |
+| the turn failed | when you dismiss the error, or with **Send now** |
+| there's text in the terminal's box / you're typing in the terminal | when that box is empty and you stop |
+| the agent didn't confirm | held. Check the terminal, then **Release** or **Remove** it |
+| left over from before the app closed | held until you release it, so nothing is sent by surprise |
+
+Closing the tab keeps your queued messages with the conversation. Resume it and they come back **held**: you decide whether to send. Messages put there by a bot show the plug icon and go away with the tab.
+
+`/commands`, `!bash` and `#memory` lines don't start a turn, so they count as delivered after a moment. The queue needs hook-based states (Claude Code).
 
 ## Safety
 
@@ -61,6 +79,7 @@ A thin **Tasks** row sits between the conversation and the message box. It shows
 
 When Claude asks for permission, a card shows the tool, the command or the diff, and the buttons. The menu is also open in the terminal at the same time: whichever answer comes first wins.
 
+- **Deny and guide** denies and tells the agent, in your words, what to do instead. It goes with the denial, so the turn continues in the right direction.
 - **While the chat is open,** Cais holds Claude's permission request (a `PermissionRequest` hook) and **Allow** / **Deny** go straight to Claude, with no key press. If nobody answers within 5 minutes, or you type in the terminal, or you close the chat, Cais lets go. Nothing is decided for you: the menu in the terminal decides, as usual.
 - **Without the hook** (the request is no longer held, or the agent's state comes only from notifications), the buttons send the keys `1` (allow) and Esc (deny) to the terminal, as if you pressed them there.
 - **Allow and don't ask again** shows only when Claude offered that option. It sends the key `2`.
@@ -83,4 +102,4 @@ Only agents whose conversation Cais can read, so Claude Code today. Codex, Curso
 - The chat shows no token-by-token streaming and no thinking text (Claude Code stores thinking blocks empty). Subagent messages stay in the reader. Only their activity shows on the Agent row.
 - "Load earlier" pages by turns, but never reads more than 4 MB of the file at once: in a long run with few prompts a page may start in the middle of a turn.
 - Slash commands that open a picker (`/model`, `/resume`) are sent like any text. Answer the picker in the terminal.
-- Preferences, snippets and history live in the Cais database (`/api/preferencias/compositor`). Drafts and the queue live only in the open window.
+- Preferences, snippets and history live in the Cais database (`/api/preferencias/compositor`). The queue lives in the database too. Drafts live only in the open window.

@@ -65,12 +65,14 @@
     const padrao = info.padrao?.nivel_padrao || "leitura";
     const sel = el("select", { class: "fm-select", "aria-label": tx("fmNivelInicial") },
       ...NIVEIS.map((n) => el("option", { value: n, selected: n === padrao }, tx(ROT_NIVEL[n]))));
+    const apresentar = el("input", { type: "checkbox", checked: true });
     const botao = el("button", { class: "btn primario", type: "button", id: "fm-boas-vindas" }, icone("plug"), tx("fmDarBoasVindas"));
     botao.onclick = async () => {
       botao.disabled = true;
       try {
-        const r = await api("POST", "/api/membros/boas-vindas", { agente_id: atual.aid, nome: atual.nome, nivel: sel.value });
+        const r = await api("POST", "/api/membros/boas-vindas", { agente_id: atual.aid, nome: atual.nome, nivel: sel.value, apresentar: apresentar.checked });
         toast(r.aviso === "falta_projetos" ? tx("fmKitFaltaProjetos", { nome: atual.nome }) : tx("fmKitAplicado", { nome: atual.nome }), r.aviso ? "aviso" : "ok");
+        if (r.apresentacao_falhou) toast(tx("fmApresentacaoFalhou"), "aviso");
         window.OpenBot?.atualizarEquipe?.();
         await pintar();
       } catch (e) { botao.disabled = false; toast(e.message, "erro"); }
@@ -83,6 +85,8 @@
         el("li", {}, tx("fmKitPasso3", { pasta: info.pasta || "" })), el("li", {}, tx("fmKitPasso4"))),
       info.pasta_existe ? null : el("p", { class: "alerta aviso fm-alerta" }, icone("alert"), el("span", {}, tx("fmSemPasta", { pasta: info.pasta || "" }))),
       el("div", { class: "fm-acoes" }, el("label", { class: "fm-rot-inline" }, tx("fmNivelInicial"), sel), botao),
+      el("label", { class: "fm-projeto" }, apresentar, el("span", {}, tx("fmApresentar"))),
+      el("p", { class: "fm-nota" }, tx("fmApresentarDica")),
       el("p", { class: "fm-nota" }, tx("fmNotaControleKit")),
     ].filter(Boolean);
   }
@@ -99,6 +103,12 @@
     };
     const avisos = [];
     if (m.orfao) avisos.push(el("p", { class: "alerta aviso fm-alerta" }, icone("alert"), el("span", {}, tx("fmOrfao"))));
+    if (m.kit_em_dia === false) {
+      avisos.push(el("div", { class: "alerta aviso fm-alerta" }, icone("alert"), el("span", {}, tx("fmKitVelho")), " ",
+        el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
+          try { await api("POST", `/api/membros/${m.id}/skill`); toast(tx("fmKitEmDia"), "ok"); await pintar(); } catch (e) { toast(e.message, "erro"); }
+        } }, icone("refresh"), tx("fmAtualizarKit"))));
+    }
     if (m.aviso === "falta_projetos") avisos.push(el("p", { class: "alerta aviso fm-alerta" }, icone("alert"), el("span", {}, tx("fmFaltaProjetos"))));
 
     // nível
@@ -141,6 +151,23 @@
       if (!ok) return;
       try { await api("POST", `/api/membros/${m.id}/skill`); toast(tx("fmSkillInstalada"), "ok"); await pintar(); } catch (e) { toast(e.message, "erro"); }
     };
+
+    const btApresentar = el("button", { class: "btn btn-sm", type: "button" }, icone("send"), tx("fmReapresentar"));
+    btApresentar.onclick = async () => {
+      btApresentar.disabled = true;
+      try { await api("POST", `/api/membros/${m.id}/apresentar`); toast(tx("fmApresentado", { nome: m.nome }), "ok"); } catch (e) { toast(e.message, "erro"); }
+      btApresentar.disabled = false;
+    };
+
+    // avisos por evento que o bot ligou (avisar_me)
+    const vigias = m.vigias || [];
+    const secVigias = !vigias.length ? null : secao(tx("fmVigias"), el("p", { class: "fm-nota" }, tx("fmVigiasDica")),
+      el("ul", { class: "fm-atividade" }, ...vigias.map((v) => el("li", { class: "fm-ativ" },
+        el("span", { class: "fm-ativ-det" }, tx("fmVigiaLinha", { eventos: v.eventos.map((x) => tx(`fmEv_${x}`)).join(", "), ate: new Date(v.ate).toLocaleString(idiomaAtual(), { hour: "2-digit", minute: "2-digit" }), n: v.avisos })),
+        el("button", { class: "btn btn-sm", type: "button", onclick: async () => {
+          try { await api("DELETE", `/api/membros/${m.id}/vigias/${v.id}`); } catch (e) { toast(e.message, "erro"); }
+          await pintar();
+        } }, tx("fmVigiaParar"))))));
 
     // MCP
     const c = info.config || {};
@@ -215,14 +242,16 @@
       secao(tx("fmProjetosControle"), el("p", { class: "fm-nota" }, tx("fmProjetosControleDica")), projetos),
       secao(tx("fmPedidos"), el("label", { class: "interruptor" }, chave, el("span", { class: "interruptor-trilho" }), tx("fmPedidosRotulo")),
         el("p", { class: "fm-nota" }, tx("fmPedidosDica"))),
-      secao(tx("fmSkill"), el("p", { class: "fm-nota" }, info.skill_instalada ? tx("fmSkillSim") : tx("fmSkillNao")), el("div", { class: "fm-acoes" }, btSkill)),
+      secao(tx("fmSkill"), el("p", { class: "fm-nota" }, info.skill_instalada ? tx("fmSkillSim") : tx("fmSkillNao")),
+        info.skill_instalada ? el("p", { class: "fm-nota" }, `${m.kit_em_dia ? `${tx("fmKitEmDia")} ` : ""}${tx("fmTerminal")}`) : null, el("div", { class: "fm-acoes" }, btSkill, btApresentar)),
+      secVigias,
       secao(tx("fmMcp"), mcp),
       secao(tx("fmTestar"), el("p", { class: "fm-nota" }, tx("fmTestarDica")),
         el("div", { class: "fm-acoes" }, el("button", { class: "btn btn-sm", type: "button", onclick: testar }, icone("check"), tx("fmTestar"))), resultado),
       secao(tx("fmToken"), el("p", { class: "fm-nota" }, tx("fmTokenDica")), el("div", { class: "fm-acoes" }, btToken), tokenBox),
       secao(tx("fmAtividade"), lista),
       secao(tx("fmRevogarSecao"), el("p", { class: "fm-nota" }, tx("fmRevogarDica")), el("div", { class: "fm-acoes" }, btRevogar)),
-    ];
+    ].filter(Boolean);
   }
 
   function linhaTeste(ok, texto) {

@@ -199,10 +199,12 @@ const Chat = (() => {
     const ch = t.chat;
     const noFim = ch.noFim !== false && perto(ch.lista);
     let mudou = false;
+    const novos = [];
     for (const it of itens) {
       const n = montarItem(t, it);
-      if (n) { ch.lista.append(n); mudou = true; }
+      if (n) { ch.lista.append(n); novos.push(n); mudou = true; }
     }
+    if (noFim) for (const n of novos.slice(-3)) chegar(n, { y: 8 }); // só o que chega ao vivo, à vista; o histórico já está lá
     if (mudou) ch.lista.querySelector(":scope > .cmp-chat-vazio")?.remove();
     if (noFim) ch.lista.scrollTop = ch.lista.scrollHeight;
     pintarStatus(t);
@@ -299,6 +301,7 @@ const Chat = (() => {
     if (it.sub === "saida") return el("div", { class: "chat-sis" }, el("pre", { class: "chat-pre" }, txt));
     const rot = {
       compact: tx("chatCompactada"),
+      interrompido: tx("chatInterrompido"),
       comando: null,
       notificacao: tx("chatNotificacao", { texto: txt }),
       aviso: txt,
@@ -508,8 +511,19 @@ const Chat = (() => {
     return b;
   }
 
+  let verFora = null; // fora do chat (Modo Torre): o que "ver" faz ali
   function verTerminalBtn(t) {
-    return botaoCartao(tx("cmpChatVerTerminal"), null, "", () => alternar(t, false));
+    const fora = verFora;
+    return fora ? botaoCartao(fora.rotulo, null, "", () => fora.fn(t)) : botaoCartao(tx("cmpChatVerTerminal"), null, "", () => alternar(t, false));
+  }
+
+  /** O cartão de um pedido (ou o genérico, sem pedido) para outra tela, com o botão "ver" dela. */
+  function cartaoDe(t, p, ver) {
+    verFora = ver;
+    try {
+      if (!p) return cartaoGenerico(t);
+      return p.tipo === "pergunta" ? cartaoPergunta(t, p) : p.tipo === "plano" ? cartaoPlano(t, p) : cartaoPermissao(t, p);
+    } finally { verFora = null; }
   }
 
   function enviarTecla(t, d, cartao) {
@@ -517,16 +531,31 @@ const Chat = (() => {
     for (const b of cartao.querySelectorAll("button")) b.disabled = true;
   }
 
-  async function decidir(t, p, decisao, cartao) {
+  async function decidir(t, p, decisao, cartao, orientacao = null) {
     for (const b of cartao.querySelectorAll("button")) b.disabled = true;
     let ok = false;
-    try { ok = (await api("POST", `/api/terminais/${encodeURIComponent(t.info.tid)}/permissao`, { id: p.id, decisao })).ok; }
+    try { ok = (await api("POST", `/api/terminais/${encodeURIComponent(t.info.tid)}/permissao`, { id: p.id, decisao, orientacao })).ok; }
     catch { ok = false; }
     if (!ok) {
       // já não está segurado (prazo, tecla no terminal): o cartão volta em modo tecla — nada é mandado sozinho
       toast(tx("chatDecisaoTarde"), "aviso");
       for (const b of cartao.querySelectorAll("button")) b.disabled = false;
     }
+  }
+
+  /** "Negar e dizer o que fazer": nega com a sua frase; o agente segue por ela, sem esperar outro pedido seu. */
+  function abrirOrientacao(t, p, cartao, b) {
+    const aberto = cartao.querySelector(".cmp-orientar");
+    if (aberto) { aberto.remove(); b.setAttribute("aria-expanded", "false"); return; }
+    b.setAttribute("aria-expanded", "true");
+    const ta = el("textarea", { rows: "2", maxlength: "2000", placeholder: tx("negarOrientarDica"), "aria-label": tx("negarOrientarDica") });
+    const mandar = () => { if (ta.value.trim()) decidir(t, p, "deny", cartao, ta.value.trim()); else ta.focus(); };
+    ta.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); mandar(); }
+      if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); abrirOrientacao(t, p, cartao, b); b.focus(); }
+    });
+    cartao.querySelector(".cmp-perm-acoes").after(el("div", { class: "cmp-orientar" }, ta, botaoCartao(tx("negarOrientarEnviar"), null, "perigo", mandar)));
+    ta.focus();
   }
 
   function cartaoPermissao(t, p) {
@@ -542,7 +571,8 @@ const Chat = (() => {
     if (p.segurando) {
       acoes.append(
         botaoCartao(tx("cmpChatPermitir"), null, "ok", (b) => decidir(t, p, "allow", cartao)),
-        botaoCartao(tx("cmpChatNegar"), null, "perigo", (b) => decidir(t, p, "deny", cartao)));
+        botaoCartao(tx("cmpChatNegar"), null, "perigo", (b) => decidir(t, p, "deny", cartao)),
+        botaoCartao(tx("negarOrientar"), null, "", (b) => abrirOrientacao(t, p, cartao, b)));
     } else {
       acoes.append(botaoCartao(tx("cmpChatPermitir"), "1", "ok", () => enviarTecla(t, "1", cartao)));
     }
@@ -651,5 +681,5 @@ const Chat = (() => {
 
   // montarItem/pararSemResultado/menuCopiar: o chat-tarefas.js desenha a conversa de um subagente (só leitura) com o
   // mesmo visual, passando um Object.create(t) com o próprio `chat` (nós, subs, seq) — o estado da conversa principal fica intacto
-  return { pode, ligado, alternar, auto, aoAtualizar, aoFechar, montarItem, pararSemResultado, menuCopiar };
+  return { pode, ligado, alternar, auto, aoAtualizar, aoFechar, montarItem, pararSemResultado, menuCopiar, cartaoDe };
 })();

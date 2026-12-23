@@ -33,7 +33,8 @@ def _ler_metadados_v1(transcript: Path) -> dict:
                 ts = d.get("timestamp")
                 if ts:
                     meta["inicio"] = meta["inicio"] or ts
-                    meta["fim"] = ts
+                    if tipo in ("user", "assistant") and not d.get("isMeta") and not d.get("isSidechain"):
+                        meta["fim"] = ts
                 if d.get("gitBranch") and not d.get("isSidechain"):
                     meta["git_branch"] = None if d["gitBranch"] == "HEAD" else d["gitBranch"]
                 if tipo == "custom-title" and d.get("customTitle"):
@@ -55,7 +56,7 @@ def _ler_metadados_v1(transcript: Path) -> dict:
                     if texto:
                         meta["n_prompts"] += 1
                         meta["primeiro_prompt"] = meta["primeiro_prompt"] or sessions.resumir(texto)
-                        meta["ultimo_prompt"] = sessions.resumir(texto)
+                        meta["ultimo_prompt"] = sessions.resumir(texto, sessions.PEDIDO_MAX)
     except OSError:
         pass
     return meta

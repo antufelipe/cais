@@ -384,9 +384,12 @@ class ControleTests(BaseMembros):
         r = self.botc.post(f"/api/membro/abas/{self.a}/responder", json={"opcao": "permitir"})
         self.assertEqual(r.status_code, 403)
         self.cli.put(f"/api/membros/{self.mid}", json={"responder_pedidos": True})
-        self.assertEqual(self.botc.post(f"/api/membro/abas/{self.a}/responder", json={"opcao": "permitir"}).status_code, 409)
+        self.assertEqual(self.botc.post(f"/api/membro/abas/{self.a}/responder", json={"opcao": "permitir", "pedido": "x"}).status_code, 409)
         p = self.app.state.pendentes.abrir(self.a, {"tool_name": "Bash", "tool_input": {"command": "npm test"}}, segurar=True)
-        r = self.botc.post(f"/api/membro/abas/{self.a}/responder", json={"opcao": "negar"})
+        self.assertEqual(self.botc.post(f"/api/membro/abas/{self.a}/responder", json={"opcao": "negar"}).status_code, 400,
+                         "sem o id do pedido, um sim solto aprovaria o que estiver aberto")
+        self.assertIsNone(p.decisao)
+        r = self.botc.post(f"/api/membro/abas/{self.a}/responder", json={"opcao": "negar", "pedido": p.id})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(p.decisao, "deny")
 

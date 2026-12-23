@@ -1,0 +1,45 @@
+/* =========================================================================
+   Início (static/inicio.js): quem espera você, quem terminou, quem trabalha e as conversas recentes de todos os Projetos.
+   Só tokens do Cais, vale nos dois temas. One Lamp: âmbar só na célula de quem espera você.
+   ========================================================================= */
+.inicio { max-width: 1120px; margin: 0 auto; container: inicio / inline-size; }
+.inicio[hidden] { display: none; }
+.inicio :is(h1, h2, p, ul) { margin: 0; padding: 0; }
+.inicio h1 { font-size: var(--fs-xl); font-weight: 600; line-height: 1.25; }
+.in-calmo { margin-top: 4px !important; color: var(--texto-2); font-size: var(--fs-md); }
+.in-sec { margin-top: var(--e-6); }
+.in-sec[hidden], .in-calmo[hidden] { display: none; }
+.in-sec h2 { margin-bottom: var(--e-2); font-size: var(--fs-lg); font-weight: 600; }
+.in-lista { list-style: none; border-bottom: 1px solid var(--borda); }
+
+.in-linha {
+  display: grid; grid-template-columns: 84px minmax(0, 1fr) auto auto; column-gap: var(--e-3); align-items: center;
+  min-height: 52px; padding: var(--e-2) var(--e-2) var(--e-2) 0; border-top: 1px solid var(--borda); cursor: pointer;
+}
+.in-linha:hover { background: var(--sup-1); }
+.in-linha > .cod-cel, .in-quando { align-self: start; margin-top: 1px; }
+.in-linha:not(:has(p)) > :is(.cod-cel, .in-quando) { align-self: center; margin: 0; } /* linha só com o título */
+.in-quando { color: var(--texto-3); font: var(--fs-sm)/20px var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.in-textos { min-width: 0; }
+.in-titulo { display: flex; align-items: center; gap: var(--e-2); min-width: 0; min-height: 20px; }
+.in-titulo strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-md); font-weight: 600; }
+.in-projeto { display: inline-flex; align-items: center; gap: 5px; flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-3); font-size: var(--fs-sm); }
+.in-projeto.tem-cor .pt-cor { background: var(--cp); box-shadow: none; }
+.in-textos p {
+  margin-top: 2px; color: var(--texto); font-size: var(--fs-md); line-height: 1.45; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.in-textos p.in-sub { color: var(--texto-2); -webkit-line-clamp: 1; }
+.in-textos p.in-mono { font: var(--fs-sm)/1.5 var(--mono); }
+.in-rot { color: var(--texto-3); }
+.in-tempo { color: var(--texto-3); font: var(--fs-sm)/1 var(--mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.in-acoes { display: flex; gap: 4px; justify-content: flex-end; min-width: 118px; }
+
+/* a volta da página do Projeto */
+.hub-volta { margin: 0 0 var(--e-2) calc(var(--e-2) * -1); }
+.hub-volta .ic { transform: rotate(180deg); }
+
+@container inicio (max-width: 620px) {
+  .in-linha { grid-template-columns: 84px minmax(0, 1fr) auto; }
+  .in-acoes { grid-column: 2 / -1; justify-content: flex-start; margin-top: 6px; }
+}

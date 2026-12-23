@@ -10,7 +10,8 @@
  *   - @arquivo com autocompletar pela pasta da aba
  *   - anexos (botão, colar imagem/arquivo, soltar arquivo): o caminho entra no texto
  *   - destino: esta aba, todas as abas do grupo, ou uma lista escolhida
- *   - fila: com o agente trabalhando (ou esperando permissão), a mensagem espera o turno acabar
+ *   - fila: com o agente ocupado, em limite de uso ou com um menu aberto, a mensagem espera no servidor (co/fila.py),
+ *     que a entrega e confirma pelo hook; aqui só se desenha t.info.fila e o motivo da espera
  * Preferências (visível, envio, fila, altura, snippets, histórico) ficam no servidor
  * (/api/preferencias/compositor): a janela nativa roda em modo privado.
  *
@@ -23,7 +24,7 @@ const Compositor = (() => {
   const prefs = { visivel: false, envio: "enter", fila: true, altura: 0, snippets: [], historico: [], chat_padrao: false, chat_sessoes: {} };
   let carregado = false;
   let timerSalvar = 0;
-  const OCUPADO = new Set(["trabalhando", "aguardando_permissao"]);
+  const OCUPADO = new Set(["trabalhando", "aguardando_permissao", "limite"]);
   const RE_ARROBA = /(^|[\s(])@([^\s@]*)$/;
   const RE_CAMPO = /\{\{([^{}\n]{1,40})\}\}/;
 
@@ -73,7 +74,7 @@ const Compositor = (() => {
     );
     t.host.append(raiz);
     t.cmp = { raiz, texto, pop, fila, dica, destino, bEnviar, arquivo, bChat, itens: [], sel: -1, popTipo: null,
-      hist: -1, rascunho: "", filaItens: [], destinoModo: "aba", destinoTids: [], enviando: 0, timerArq: 0, buscaArq: 0 };
+      hist: -1, rascunho: "", sigFila: "", enviandoAgora: false, destinoModo: "aba", destinoTids: [], timerArq: 0, buscaArq: 0 };
 
     texto.addEventListener("input", () => { autoAltura(t); t.cmp.hist = -1; detectarArroba(t); });
     texto.addEventListener("keydown", (ev) => teclas(t, ev));
@@ -98,6 +99,7 @@ const Compositor = (() => {
     ligarAlca(t, alca);
     pintarDestino(t);
     pintarDica(t);
+    pintarFila(t);
     return t.cmp;
   }
 
@@ -105,10 +107,11 @@ const Compositor = (() => {
 
   function aplicarVisivel(t) {
     if (!t?.cmp) return;
-    const ver = prefs.visivel || Chat.ligado(t); // o chat escreve pela caixa: com ele ligado, ela fica à vista
+    const ver = prefs.visivel || Chat.ligado(t) || (t.info.fila || []).some((m) => m.situacao === "retida"); // o chat escreve pela caixa: com ele ligado, ela fica à vista
     if (t.cmp.raiz.hidden === !ver) return;
     t.cmp.raiz.hidden = !ver;
     t.host.classList.toggle("com-compositor", ver);
+    t.passe?.querySelector(".ps-msg")?.setAttribute("aria-pressed", ver ? "true" : "false");
     if (ver) autoAltura(t);
   }
 
@@ -184,6 +187,7 @@ const Compositor = (() => {
     c.texto.placeholder = tx(prefs.envio === "enter" ? "cmpPlaceholderEnter" : "cmpPlaceholderCtrl", { agente });
     let msg = "";
     if (e === "aguardando_permissao") msg = tx("cmpDicaPermissao");
+    else if (e === "limite") msg = tx(prefs.fila ? "cmpDicaLimiteFila" : "cmpDicaLimite", { hora: horaDaVolta(t.info.limite_volta_em) });
     else if (ocupado(t)) msg = prefs.fila ? tx("cmpDicaFila") : tx("cmpDicaTrabalhando");
     else if (!t.info.vivo) msg = tx("cmpDicaEncerrado");
     c.dica.textContent = msg;
@@ -195,20 +199,12 @@ const Compositor = (() => {
     if (!t?.cmp) return;
     pintarDica(t);
     Chat.aoAtualizar(t);
-    const c = t.cmp;
-    if (!c.filaItens.length) return;
-    if (c.enviando && Date.now() - c.enviando < 2500) return; // o otimista ainda não virou "trabalhando"
-    if (!t.info.vivo || claudeSaiu(t)) return;
-    if (ocupado(t) || dialogoAberto(t)) return;
-    const prox = c.filaItens.shift();
     pintarFila(t);
-    escreverNoPty(t, prox);
   }
 
   // ---- envio --------------------------------------------------------------------------------------
   function escreverNoPty(t, texto) {
     if (t.ws?.readyState !== 1) { toast(tx("cmpSemConexao"), "erro"); return false; }
-    t.cmp && (t.cmp.enviando = Date.now());
     const corpo = texto.replace(/\r\n?/g, "\n");
     if (corpo) t.term.paste(corpo); // bracketed paste quando o programa pediu (Claude, Codex…): quebras não enviam
     // o Enter vai num pacote separado: junto do colado, alguns TUIs o tratam como parte da colagem
@@ -240,10 +236,23 @@ const Compositor = (() => {
     return RE_OPCAO.test(s) && RE_RODAPE.test(s);
   }
 
-  function enviarPara(t, texto, { agora }) {
+  /** A fila só existe para agente com hooks completos: sem eles não há como saber que o turno acabou. */
+  function temFila(t) {
+    return prefs.fila && t.info.vivo && !claudeSaiu(t) && t.info.modo !== "shell" && capsDaAba(t).hooks === "completo";
+  }
+
+  async function porNaFila(t, texto) {
+    const r = await api("POST", `/api/terminais/${encodeURIComponent(t.info.tid)}/fila`, { texto });
+    // já aparece aqui: a próxima mensagem, mandada antes da sincronização, precisa ver que há fila
+    t.info.fila = [...(t.info.fila || []), { id: r.id, texto: texto.slice(0, 400), situacao: "espera", motivo: null }];
+    pintarFila(t);
+    return "fila";
+  }
+
+  async function enviarPara(t, texto, { agora }) {
     montar(t);
     if (!t.info.vivo) { toast(tx("cmpAbaEncerrada", { aba: t.info.titulo_sessao || t.info.titulo }), "aviso"); return; }
-    if (!agora && prefs.fila && ocupado(t)) { t.cmp.filaItens.push(texto); pintarFila(t); return "fila"; }
+    if (!agora && temFila(t) && (ocupado(t) || (t.info.fila || []).length || dialogoAberto(t))) return porNaFila(t, texto);
     if (dialogoAberto(t)) {
       toast(tx("cmpDialogoAberto", { aba: t.info.titulo_sessao || t.info.titulo }), "aviso", {
         acoes: [
@@ -252,11 +261,6 @@ const Compositor = (() => {
         ],
       });
       return null;
-    }
-    if (!agora && prefs.fila && (ocupado(t) || t.cmp.filaItens.length)) {
-      t.cmp.filaItens.push(texto);
-      pintarFila(t);
-      return "fila";
     }
     return escreverNoPty(t, texto) ? "ok" : null;
   }
@@ -278,47 +282,98 @@ const Compositor = (() => {
     let texto = c.texto.value;
     if (!texto.trim()) { t.term.focus(); return; }
     texto = texto.replace(/\{\{cursor\}\}/g, "");
+    if (c.enviandoAgora) return; // Enter repetido enquanto o servidor responde: não duplica
+    c.enviandoAgora = true;
     const destino = alvos(t);
     let n = 0, naFila = 0;
-    for (const d of destino) {
-      const r = enviarPara(d, texto, { agora });
-      if (r) n++;
-      if (r === "fila") naFila++;
-    }
-    if (!n) return;
+    try {
+      for (const d of destino) {
+        let r = null;
+        try { r = await enviarPara(d, texto, { agora }); } catch (e) { toast(e.message, "erro"); }
+        if (r) n++;
+        if (r === "fila") naFila++;
+      }
+    } finally { c.enviandoAgora = false; }
+    if (!n || t.cmp !== c) return; // nada saiu: o texto fica na caixa
     guardarHistorico(texto);
     c.texto.value = "";
     c.hist = -1;
     c.rascunho = "";
     autoAltura(t);
     fecharPop(t);
-    if (destino.length > 1) toast(tx("cmpEnviadoVarias", { n }), "ok", { duracao: 2200 });
+    if (destino.length > 1) {
+      // o destino múltiplo vale para um envio: armado, a próxima resposta ("sim, pode apagar") iria a todas
+      const antes = { modo: c.destinoModo, tids: c.destinoTids };
+      c.destinoModo = "aba";
+      c.destinoTids = [];
+      pintarDestino(t);
+      toast(tx("cmpEnviadoVarias", { n }), "ok", { duracao: 5000, sub: tx("cmpDestinoVoltou"), acao: { rotulo: tx("cmpDestinoManter"), fn: () => {
+        if (t.cmp !== c) return;
+        c.destinoModo = antes.modo;
+        c.destinoTids = antes.tids;
+        pintarDestino(t);
+        c.texto.focus();
+      } } });
+    }
     else if (naFila) toast(tx("cmpNaFila"), "info", { duracao: 2200 });
+  }
+
+  /** Por que a fila espera, em palavras: o servidor manda o motivo de cada mensagem. */
+  function motivoDaFila(t, m) {
+    if (m.situacao === "enviando") return tx("filaEnviando");
+    if (m.motivo === "limite") return tx("filaMotivo_limite", { hora: horaDaVolta(t.info.limite_volta_em) });
+    return tx(m.motivo ? `filaMotivo_${m.motivo}` : "filaMotivo_ocupada");
+  }
+
+  async function acaoDaFila(t, metodo, sufixo, corpo) {
+    try { return await api(metodo, `/api/terminais/${encodeURIComponent(t.info.tid)}/fila${sufixo}`, corpo); }
+    catch (e) { toast(e.message, e.status === 409 ? "aviso" : "erro"); return null; }
+    finally { sincronizarTerminais().catch(() => {}); }
+  }
+
+  /** A fila da aba (compositor e Modo Torre usam a mesma lista). `editar(texto)`: para onde vai o texto ao editar. */
+  function linhasDaFila(t, editar) {
+    const itens = t.info.fila || [];
+    if (!itens.length) return [];
+    const retidas = itens.some((m) => m.situacao === "retida");
+    const linhas = itens.map((m, i) => {
+      const enviando = m.situacao === "enviando";
+      const botao = (rot, fn, classe = "") => el("button", { class: `cmp-fila-ac ${classe}`.trim(), type: "button", disabled: enviando, onclick: fn }, rot);
+      return el("div", { class: "cmp-fila-item", "data-situacao": m.situacao },
+        el("span", { class: "cmp-fila-n" }, String(i + 1)),
+        m.de ? el("span", { class: "cmp-fila-de", title: tx("filaDeBot") }, icone("plug")) : null,
+        el("span", { class: "cmp-fila-txt", title: m.texto }, m.texto.replace(/\s+/g, " ").slice(0, 160)),
+        i === 0 || m.situacao !== "espera" ? el("span", { class: "cmp-fila-mot" }, motivoDaFila(t, m)) : null,
+        botao(tx("filaEnviarJa"), () => acaoDaFila(t, "POST", `/${m.id}/agora`)),
+        editar && !m.de ? botao(tx("filaEditar"), async () => {
+          const inteiras = await acaoDaFila(t, "GET", "");
+          const x = (inteiras || []).find((y) => y.id === m.id);
+          if (x && await acaoDaFila(t, "DELETE", `/${m.id}`)) editar(x.texto);
+        }) : null,
+        botao(tx("filaTirar"), () => acaoDaFila(t, "DELETE", `/${m.id}`), "perigo"));
+    });
+    return [
+      el("div", { class: "cmp-fila-cab" }, el("span", {}, tx("cmpFilaCab", { n: itens.length })),
+        retidas ? el("button", { class: "cmp-fila-ja", type: "button", onclick: () => acaoDaFila(t, "POST", "/soltar") }, tx("filaSoltar")) : null),
+      ...linhas,
+    ];
   }
 
   function pintarFila(t) {
     const c = t.cmp;
-    c.fila.replaceChildren();
-    c.fila.hidden = !c.filaItens.length;
-    c.filaItens.forEach((txt, i) => {
-      const rm = el("button", { class: "cmp-fila-x", type: "button", "aria-label": tx("cmpTirarDaFila") }, icone("x"));
-      rm.addEventListener("click", () => { c.filaItens.splice(i, 1); pintarFila(t); });
-      const editar = el("button", { class: "cmp-fila-txt", type: "button", title: tx("cmpEditarDaFila") }, txt.replace(/\s+/g, " ").slice(0, 90));
-      editar.addEventListener("click", () => {
-        c.filaItens.splice(i, 1);
-        pintarFila(t);
-        c.texto.value = txt;
-        autoAltura(t);
-        c.texto.focus();
-      });
-      c.fila.append(el("div", { class: "cmp-fila-item" }, el("span", { class: "cmp-fila-n" }, String(i + 1)), editar, rm));
-    });
-    if (c.filaItens.length) {
-      const ja = el("button", { class: "cmp-fila-ja", type: "button" }, tx("cmpEnviarFilaJa"));
-      ja.addEventListener("click", () => { const p = c.filaItens.shift(); pintarFila(t); escreverNoPty(t, p); });
-      c.fila.prepend(el("div", { class: "cmp-fila-cab" }, el("span", {}, tx("cmpFilaCab", { n: c.filaItens.length })), ja));
-    }
-    requestAnimationFrame(() => autoAltura(t));
+    if (!c) return;
+    const sig = JSON.stringify([t.info.fila || [], t.info.limite_volta_em, idiomaAtual()]);
+    if (sig === c.sigFila) return;
+    c.sigFila = sig;
+    c.fila.replaceChildren(...linhasDaFila(t, (texto) => {
+      c.texto.value = c.texto.value.trim() ? `${texto}\n${c.texto.value}` : texto;
+      autoAltura(t);
+      c.texto.focus();
+    }));
+    c.fila.hidden = !(t.info.fila || []).length;
+    // mensagem que precisa de você (não confirmada, ou de uma conversa reaberta): a caixa aparece mesmo escondida
+    if (!c.fila.hidden && c.raiz.hidden && (t.info.fila || []).some((m) => m.situacao === "retida")) aplicarVisivel(t);
+    requestAnimationFrame(() => { if (t.cmp === c) autoAltura(t); });
   }
 
   // ---- histórico ----------------------------------------------------------------------------------
@@ -685,7 +740,7 @@ const Compositor = (() => {
   }
 
   return { carregar, montar, aplicarVisivel, alternar, focar, visivel, aoAtualizar, receberAnexo, aoFechar, salvar, tecla,
-    dialogoAberto, pintar: pintarDica, alternarChat: (t, forcar) => Chat.alternar(t, forcar),
+    dialogoAberto, linhasDaFila, pintar: pintarDica, retraduzir: (t) => { if (t.cmp) pintarDestino(t); }, alternarChat: (t, forcar) => Chat.alternar(t, forcar),
     get prefs() { return prefs; }, get carregado() { return carregado; } };
 })();
 

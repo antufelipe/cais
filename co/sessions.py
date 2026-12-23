@@ -14,6 +14,7 @@ from . import config
 from .i18n import M
 
 TITULO_MAX = 80
+PEDIDO_MAX = 280  # o último pedido: cabe quem mandou e o começo do que foi pedido
 
 
 def slug_da_pasta(pasta: str) -> str:
@@ -72,6 +73,22 @@ def eh_prompt_humano(texto: str | None) -> bool:
     return not texto.lstrip().startswith("<")
 
 
+def eh_interrupcao(texto: str | None) -> bool:
+    """A marca que o Claude Code grava no lugar de um prompt quando o turno é cortado: não é fala de ninguém."""
+    return bool(texto) and texto.lstrip().startswith("[Request interrupted by user")
+
+
+_RE_CMD = re.compile(r"\s*<command-name>\s*(\S+?)\s*</command-name>.*?<command-args>(.*?)</command-args>", re.S)
+
+
+def pedido_por_comando(d: Any) -> str | None:
+    """"/goal conserte a fila e…": comando com um texto seu dentro é pedido; "/model opus" é ajuste. Não conta como turno."""
+    if not isinstance(d, dict) or d.get("type") != "user" or d.get("isMeta") or d.get("isSidechain"):
+        return None
+    m = _RE_CMD.match(_texto_do_conteudo((d.get("message") or {}).get("content")) or "")
+    return f"{m.group(1)} {m.group(2).strip()}" if m and len(m.group(2).split()) >= 4 else None
+
+
 def prompt_da_linha(d: Any) -> str | None:
     """Texto do prompt humano da linha, ou None.
 
@@ -116,7 +133,7 @@ def linhas_completas(transcript: Path) -> Iterator[tuple[bytes, Any]]:
 # cai no cache em memória.
 
 ANCORA_META = 256
-VERSAO_META = 1  # suba ao mudar `_aplicar_linha` ou `_meta_vazio`: o cache antigo é ignorado
+VERSAO_META = 6  # 2: a marca de interrupção não é pedido; 3: nem o resumo da compactação; 4: "/goal …" é; 5: `fim` é a última fala; 6: último pedido mais longo. suba ao mudar `_aplicar_linha` ou `_meta_vazio`: o cache antigo é ignorado
 _TRAVA_CARGA = threading.Lock()
 _CACHE_META: dict[str, dict[str, Any]] = {}
 _TRAVA_META = threading.Lock()
@@ -166,7 +183,9 @@ def _aplicar_linha(meta: dict[str, Any], d: Any) -> None:
     ts = d.get("timestamp")
     if ts:
         meta["inicio"] = meta["inicio"] or ts
-        meta["fim"] = ts
+        # só fala conta: ao reabrir uma conversa parada o Claude grava linhas internas (frame-link…) com a hora de agora
+        if tipo in ("user", "assistant") and not d.get("isMeta") and not d.get("isSidechain"):
+            meta["fim"] = ts
     if d.get("gitBranch") and not d.get("isSidechain"):
         # Fora de repositório (ou HEAD destacado) o Claude grava "HEAD": não é branch.
         meta["git_branch"] = None if d["gitBranch"] == "HEAD" else d["gitBranch"]
@@ -188,8 +207,11 @@ def _aplicar_linha(meta: dict[str, Any], d: Any) -> None:
         texto = prompt_da_linha(d)
         if texto:
             meta["n_prompts"] += 1
-            meta["primeiro_prompt"] = meta["primeiro_prompt"] or resumir(texto)
-            meta["ultimo_prompt"] = resumir(texto)
+            if not eh_interrupcao(texto) and not d.get("isCompactSummary"):  # conta como turno (a numeração é a mesma dos checkpoints), mas não é um pedido
+                meta["primeiro_prompt"] = meta["primeiro_prompt"] or resumir(texto)
+                meta["ultimo_prompt"] = resumir(texto, PEDIDO_MAX)
+        elif comando := pedido_por_comando(d):
+            meta["ultimo_prompt"] = resumir(comando, PEDIDO_MAX)
 
 
 def _json_da_linha(bruta: bytes) -> Any:
@@ -573,37 +595,44 @@ def _iso_mtime(path: Path) -> str:
     return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc).isoformat(timespec="seconds")
 
 
+def arquivos_externos(pasta_hub: str, conhecidas: set[str]) -> list[tuple[Path, float]]:
+    """(transcript, mtime) da pasta do hub que o app não abriu; nenhum arquivo é lido."""
+    saida = []
+    try:
+        for arquivo in dir_projeto(pasta_hub).glob("*.jsonl"):
+            if arquivo.stem not in conhecidas:
+                saida.append((arquivo, arquivo.stat().st_mtime))
+    except OSError:  # pasta que não existe, ou conversa apagada no meio
+        pass
+    return saida
+
+
+def sessao_externa(arquivo: Path) -> dict[str, Any] | None:
+    """A linha de uma conversa que o app não abriu; None se ela não tem pedido nenhum."""
+    meta = ler_metadados(arquivo)
+    if meta["n_prompts"] == 0 and not meta["titulo_custom"]:
+        return None
+    return {
+        **contexto(meta),
+        "session_id": arquivo.stem,
+        "titulo": titulo_automatico(meta),
+        "titulo_manual": False,
+        "origem": "externa",
+        "iniciada_em": meta["inicio"],
+        "encerrada_em": None,
+        "ultimo_evento_em": meta["fim"] or _iso_mtime(arquivo),
+        "n_checkpoints": 0,
+        "transcript_path": str(arquivo),
+        "pai_session_id": None,
+        "grupo_id": None,
+        "arquivada": False,
+        "ordem_grupo": 0,
+    }
+
+
 def sessoes_externas(pasta_hub: str, conhecidas: set[str]) -> list[dict[str, Any]]:
     """Transcripts da pasta do hub que o app não abriu (sem hook, sem checkpoint)."""
-    base = dir_projeto(pasta_hub)
-    if not base.is_dir():
-        return []
-    saida = []
-    for arquivo in base.glob("*.jsonl"):
-        sid = arquivo.stem
-        if sid in conhecidas:
-            continue
-        meta = ler_metadados(arquivo)
-        if meta["n_prompts"] == 0 and not meta["titulo_custom"]:
-            continue
-        saida.append(
-            {
-                **contexto(meta),
-                "session_id": sid,
-                "titulo": titulo_automatico(meta),
-                "titulo_manual": False,
-                "origem": "externa",
-                "iniciada_em": meta["inicio"],
-                "encerrada_em": None,
-                "ultimo_evento_em": meta["fim"] or _iso_mtime(arquivo),
-                "n_checkpoints": 0,
-                "transcript_path": str(arquivo),
-                "pai_session_id": None,
-                "grupo_id": None,
-                "arquivada": False,
-                "ordem_grupo": 0,
-            }
-        )
+    saida = [s for arquivo, _ in arquivos_externos(pasta_hub, conhecidas) if (s := sessao_externa(arquivo)) is not None]
     saida.sort(key=lambda s: s["ultimo_evento_em"] or "", reverse=True)
     return saida
 

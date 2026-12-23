@@ -84,12 +84,14 @@ def caminho_instancia(data_dir: str | Path) -> Path:
 
 
 def escrever_instancia(data_dir: str | Path, porta: int, token: str, pid: int | None = None) -> Path:
-    """Grava {porta, token, pid} de forma atômica (tmp + replace). Chamado pelo app.py com o servidor de pé."""
+    """Grava {porta, token, pid, app} de forma atômica (tmp + replace). Chamado pelo app.py com o servidor de pé.
+    `app` é a pasta deste Cais: quem lança o co/cais_mcp.py (o plugin torre) acha o app sem caminho fixo."""
     destino = caminho_instancia(data_dir)
     destino.parent.mkdir(parents=True, exist_ok=True)
     tmp = destino.with_name(destino.name + f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps({"porta": int(porta), "token": str(token),
-                               "pid": int(os.getpid() if pid is None else pid)}), encoding="utf-8")
+                               "pid": int(os.getpid() if pid is None else pid),
+                               "app": str(Path(__file__).resolve().parent.parent)}), encoding="utf-8")
     os.replace(tmp, destino)
     return destino
 

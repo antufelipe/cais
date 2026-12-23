@@ -23,6 +23,7 @@ import os
 import re
 import secrets
 import shutil
+import threading
 import sqlite3
 import time
 import unicodedata
@@ -50,6 +51,7 @@ PASTA_SKILL = Path(__file__).resolve().parent / "recursos" / "skill-cais"
 NOME_SKILL = "cais"
 SUBPASTAS_SKILL = (Path(".agents") / "skills" / NOME_SKILL, Path(".claude") / "skills" / NOME_SKILL)
 ARQ_CREDENCIAL = Path(".cais") / "membro.json"
+ARQ_ATALHO = Path(".cais") / "cais.cmd"  # as mesmas ferramentas pelo terminal: serve sem MCP configurado no OpenBot
 
 
 class MembroErro(ValueError):
@@ -141,19 +143,61 @@ def skill_instalada(pasta: Path) -> bool:
     return all((pasta / sub / "SKILL.md").is_file() for sub in SUBPASTAS_SKILL)
 
 
+_TRAVA_SKILL = threading.Lock()
+
+
 def instalar_skill(pasta: Path, origem: Path = PASTA_SKILL) -> list[str]:
-    """Copia a pasta da skill para as duas pastas de skill do agente (substitui só a pasta `cais`)."""
+    """Deixa as duas pastas de skill do agente iguais à do Cais (só mexe na pasta `cais`).
+
+    Arquivo a arquivo, sem apagar a pasta antes: no Windows ela pode seguir existindo um instante depois do rmtree, e o
+    agente poderia ler a skill no meio. A trava: a atualização automática roda em outra thread (ferramental.ao_agentes)."""
     if not (origem / "SKILL.md").is_file():
         raise MembroErro(M("membro.skill_ausente"), 500)
+    arquivos = {k: v for k, v in _arquivos(origem).items() if not k.endswith(".pyc")}
     feitos = []
-    for sub in SUBPASTAS_SKILL:
-        destino = pasta / sub
-        if destino.exists():
-            shutil.rmtree(destino)
-        destino.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copytree(origem, destino, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-        feitos.append(str(destino))
+    with _TRAVA_SKILL:
+        for sub in SUBPASTAS_SKILL:
+            destino = pasta / sub
+            for rel, dados in arquivos.items():
+                alvo = destino / rel
+                alvo.parent.mkdir(parents=True, exist_ok=True)
+                if not alvo.is_file() or alvo.read_bytes() != dados:
+                    alvo.write_bytes(dados)
+            for sobra in set(_arquivos(destino)) - set(arquivos):
+                (destino / sobra).unlink(missing_ok=True)
+            feitos.append(str(destino))
     return feitos
+
+
+def conteudo_atalho() -> str:
+    from . import launcher  # import tardio: só o kit precisa do caminho do Python
+    script = Path(__file__).resolve().parent / "cais_mcp.py"
+    # CAIS_LINHA: a linha de comando inteira. O cmd corta os argumentos na primeira quebra de linha; com ela o script percebe
+    return ("@echo off\r\nrem Ferramental do Cais pelo terminal. Regravado pelo Cais a cada versao: nao edite.\r\n"
+            'setlocal EnableDelayedExpansion\r\nset "CAIS_LINHA=!CMDCMDLINE!"\r\nsetlocal DisableDelayedExpansion\r\n'
+            f'set "PYTHONUTF8=1"\r\n"{launcher.python_tunel()}" "{script}" --credencial "%~dp0membro.json" %*\r\n')
+
+
+def gravar_atalho(pasta: Path) -> Path:
+    alvo = pasta / ARQ_ATALHO
+    alvo.parent.mkdir(parents=True, exist_ok=True)
+    alvo.write_bytes(conteudo_atalho().encode("utf-8"))
+    return alvo
+
+
+def _arquivos(pasta: Path) -> dict[str, bytes]:
+    return {p.relative_to(pasta).as_posix(): p.read_bytes() for p in sorted(pasta.rglob("*"))
+            if p.is_file() and "__pycache__" not in p.parts}
+
+
+def kit_em_dia(pasta: Path, origem: Path = PASTA_SKILL) -> bool:
+    """A skill e o atalho do agente são os desta versão do Cais? Compara o conteúdo: não há número para esquecer de subir."""
+    try:
+        atual = _arquivos(origem)
+        return (all((pasta / sub).is_dir() and _arquivos(pasta / sub) == atual for sub in SUBPASTAS_SKILL)
+                and (pasta / ARQ_ATALHO).read_bytes() == conteudo_atalho().encode("utf-8"))
+    except OSError:
+        return False
 
 
 def remover_skill(pasta: Path) -> list[str]:
@@ -185,6 +229,7 @@ def apagar_credencial(pasta: Path) -> bool:
         alvo.unlink()
     except FileNotFoundError:
         return False
+    (pasta / ARQ_ATALHO).unlink(missing_ok=True)
     try:
         alvo.parent.rmdir()  # só se ficou vazia
     except OSError:
@@ -274,8 +319,10 @@ class Membros:
                 pasta = pasta_do_agente(base_agentes, m["agente_id"], exigir=False)
                 d["skill_instalada"] = skill_instalada(pasta)
                 d["credencial"] = caminho_credencial(pasta).is_file()
+                d["kit_em_dia"] = kit_em_dia(pasta) if d["ativo"] and d["skill_instalada"] else None
             except MembroErro:
                 d["skill_instalada"] = d["credencial"] = False
+                d["kit_em_dia"] = None
         return d
 
     # ---- escrita ----------------------------------------------------------------------------------
@@ -464,9 +511,32 @@ def dar_boas_vindas(membros: Membros, base_agentes: Path, agente_id: str, nome: 
     skill: list[str] = []
     if instalar:
         skill = instalar_skill(pasta)
+        gravar_atalho(pasta)
     cred = gravar_credencial(pasta, credencial_dto(m, token, data_dir))
     membros.marcar(m["id"], kit_em=agora_iso(), aviso=aviso, **({"skill_em": agora_iso()} if instalar else {}))
     return {"membro": membros.obter(m["id"]), "aviso": aviso, "skill": skill, "credencial": str(cred)}
+
+
+def atualizar_kits(membros: Membros, base_agentes: Path) -> list[int]:
+    """Quem já tem o kit recebe a skill e o atalho desta versão. Só nas pastas do kit, e só se a credencial de lá é a
+    deste Cais: um segundo Cais (o de desenvolvimento) não troca o atalho do agente do outro."""
+    feitos = []
+    for m in membros.listar(ativos=True):
+        if not (m["kit_em"] and m["skill_em"] and m["token_hash"]):
+            continue
+        try:
+            pasta = pasta_do_agente(base_agentes, m["agente_id"])
+            token = json.loads(caminho_credencial(pasta).read_text(encoding="utf-8")).get("token")
+            if hash_token(str(token)) != m["token_hash"] or kit_em_dia(pasta):
+                continue
+            instalar_skill(pasta)
+            gravar_atalho(pasta)
+        except (MembroErro, OSError, ValueError, AttributeError):
+            continue  # agente sem pasta, arquivo em uso: fica o botão "Atualizar kit"
+        membros.marcar(m["id"], skill_em=agora_iso())
+        membros.registrar(m["id"], "kit_atualizado", None, ok=True)
+        feitos.append(m["id"])
+    return feitos
 
 
 def revogar_kit(membros: Membros, base_agentes: Path, mid: int, remover_skill_tambem: bool = False) -> dict[str, Any]:
@@ -496,8 +566,8 @@ def estado_kit(membros: Membros, agente_id: str) -> dict[str, Any]:
 
 
 __all__ = [
-    "AVISO_FALTA_PROJETOS", "HEADER", "KIT_PADRAO", "LIMITE_HORA", "MODOS_KIT", "Membros", "MembroErro", "NIVEIS",
-    "PASTA_SKILL", "PREF_KIT", "PREFIXO_PAR", "caminho_credencial", "dar_boas_vindas", "estado_kit", "hash_token",
-    "instalar_skill", "nome_do_par", "normalizar_kit", "pasta_agentes_padrao", "pasta_do_agente", "remover_skill",
+    "ARQ_ATALHO", "AVISO_FALTA_PROJETOS", "HEADER", "KIT_PADRAO", "LIMITE_HORA", "MODOS_KIT", "Membros", "MembroErro", "NIVEIS",
+    "PASTA_SKILL", "PREF_KIT", "PREFIXO_PAR", "SUBPASTAS_SKILL", "atualizar_kits", "caminho_credencial", "dar_boas_vindas",
+    "estado_kit", "gravar_atalho", "hash_token", "instalar_skill", "kit_em_dia", "nome_do_par", "normalizar_kit", "pasta_agentes_padrao", "pasta_do_agente", "remover_skill",
     "revogar_kit", "skill_instalada",
 ]

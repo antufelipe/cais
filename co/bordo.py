@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -31,7 +32,7 @@ from typing import Any
 
 from . import config, sessions
 
-VERSAO = 2  # 2: +/− de linhas por arquivo. suba ao mudar `aplicar_linha` ou `acc_vazio`: o estado gravado de outra versão é ignorado
+VERSAO = 6  # 2: +/− de linhas por arquivo; 3: provas (testes, checagens, commits); 4: turno interrompido; 5: pedido por comando; 6: descrição da ação. suba ao mudar `aplicar_linha` ou `acc_vazio`: o estado gravado de outra versão é ignorado
 ANCORA = 256
 CACHE_MAX = 32
 TURNOS_MAX = 6  # turnos guardados para o fio da conversa (o painel mostra 3)
@@ -43,6 +44,25 @@ RESPOSTA_MAX = 600
 RESUMO_COMPACTACAO_MAX = 2000
 RECAP_NATIVO_MAX = 1000
 COMANDOS = ("Bash", "PowerShell")
+PROVAS_MAX = 12
+OUTROS_MAX = 5  # últimos comandos do turno que não viraram prova
+# provas: o que o agente rodou para conferir o próprio trabalho, reconhecido pelo começo de cada comando da linha. Só o
+# que é inequívoco: um script com nome próprio não entra, e o painel diz "reconhecido" por isso.
+_PREFIXO = re.compile(r"^(?:\w+=\S*\s+|(?:rtk|npx|bunx|uvx|sudo|time|uv run|poetry run|pipenv run|pnpm exec|yarn exec|bundle exec)\s+)+")
+_PYTHON_M = re.compile(r"^\S*python[\d.]*(?:\.exe)?[\"']?\s+(?:-[a-zA-LN-Z]\S*\s+\S*\s*)*-m\s+", re.I)
+_PROVA = (
+    ("teste", re.compile(r"^(?:pytest|unittest|vitest|jest|mocha|ava|phpunit|rspec|ctest|tox|nox|playwright test|cypress run|"
+                         r"(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?test\S*|npm t\b|bun test|deno test|node\s+(?:\S+\s+)*--test|cargo (?:test|nextest)|"
+                         r"go test|dotnet test|mvn\S*\s.*\b(?:test|verify)\b|(?:\./)?gradlew?\S*\s.*\btest|swift test|flutter test|make test)\b", re.I)),
+    ("checagem", re.compile(r"^(?:tsc|eslint|ruff|mypy|pyright|biome|flake8|pylint|prettier\s.*--check|cargo (?:check|clippy)|go vet|golangci-lint|"
+                            r"(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?(?:lint|typecheck|type-check|check)\S*)\b", re.I)),
+    ("build", re.compile(r"^(?:vite build|next build|cargo build|go build|dotnet build|docker build|make|"
+                         r"(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?build\S*|mvn\S*\s.*\bpackage\b)(?:\s|$)", re.I)),
+    ("commit", re.compile(r"^git\s+(?:-C\s+\S+\s+)?commit\b", re.I)),
+    ("push", re.compile(r"^(?:git\s+(?:-C\s+\S+\s+)?push|gh pr create)\b", re.I)),
+)
+_FALHOU = re.compile(r"\b[1-9]\d*\s+(?:failed|failures?|errors?|failing)\b|^FAILED\b|^FAIL\b|# fail [1-9]|Tests:\s+[1-9]\d* failed|error TS\d+", re.I | re.M)
+_PASSOU = re.compile(r"\b\d+ (?:passed|passing)\b|^OK\b|# pass [1-9]|test result: ok|Tests:\s+\d+ passed", re.I | re.M)
 # só linhas que podem mudar o acumulador são parseadas (snapshot, progresso, anexos do CLI ficam de fora)
 _MARCAS = (b'"tool_', b'"usage"', b'"user"', b'"assistant"', b'"system"', b"cost-state")
 
@@ -84,8 +104,52 @@ def acc_vazio() -> dict[str, Any]:
         "recap_nativo": None,
         "resumo_compactacao": None,
         "ultima_acao": None,
+        "comando": None,    # último "/goal …" (sessions.pedido_por_comando): pedido que não abre turno
         "custo_usd": None,
+        "passo": 0,         # conta edições e provas, para saber qual veio depois
+        "edicao": None,     # {ts, passo} da última edição de arquivo confirmada
+        "provas": [],       # {tipo, comando, ts, passo, resultado: ok|falhou|incerto}
+        "provas_abertas": {},  # tool_use_id → {tipo, comando}
     }
+
+
+def tipo_de_prova(comando: str) -> str | None:
+    """teste | checagem | build | commit | push, pelo primeiro comando da linha que se reconhece (teste ganha)."""
+    achados = []
+    for parte in re.split(r"&&|\|\||[;\n|]", str(comando or "")[:4000]):
+        p = _PREFIXO.sub("", parte.strip().lstrip("&").strip())
+        p = _PYTHON_M.sub("", p)
+        achados += [tipo for tipo, rx in _PROVA if rx.match(p)]
+    return next((t for t, _ in _PROVA if t in achados), None)
+
+
+def resultado_da_prova(comando: str, saida: str, erro: bool) -> str:
+    """O código de saída some atrás de um pipe (`pytest | tail`): aí só a contagem escrita na saída decide."""
+    if erro:
+        return "falhou"
+    if _FALHOU.search(saida):
+        return "falhou"
+    if re.search(r"(?<!\|)\|(?!\|)", comando) and not _PASSOU.search(saida):
+        return "incerto"
+    return "ok"
+
+
+def _texto_do_resultado(c: Any) -> str:
+    if isinstance(c, list):
+        c = "\n".join(str(x.get("text") or "") for x in c if isinstance(x, dict))
+    c = str(c or "")
+    return c if len(c) <= 6000 else c[:2000] + "\n" + c[-4000:]
+
+
+def _fechar_provas(acc: dict[str, Any], d: dict[str, Any]) -> None:
+    conteudo = (d.get("message") or {}).get("content") if isinstance(d.get("message"), dict) else None
+    for b in conteudo if isinstance(conteudo, list) else []:
+        if isinstance(b, dict) and b.get("type") == "tool_result" and b.get("tool_use_id") in acc["provas_abertas"]:
+            p = acc["provas_abertas"].pop(b["tool_use_id"])
+            acc["passo"] += 1
+            acc["provas"].append({**p, "ts": d.get("timestamp"), "passo": acc["passo"],
+                                  "resultado": resultado_da_prova(p["comando"], _texto_do_resultado(b.get("content")), bool(b.get("is_error")))})
+            del acc["provas"][:-PROVAS_MAX]
 
 
 def _int(v: Any) -> int:
@@ -97,15 +161,27 @@ def _turno_atual(acc: dict[str, Any]) -> dict[str, Any] | None:
     return t if t and t["n"] == acc["turno"] else None
 
 
+def _descricao(nome: str, entrada: Any) -> str | None:
+    """O que o agente disse que o comando faz ("Roda os testes"): mais claro que a linha de comando."""
+    d = entrada.get("description") if nome in COMANDOS and isinstance(entrada, dict) else None
+    return sessions.resumir(d, 160) if isinstance(d, str) and d.strip() else None
+
+
 def aplicar_linha(acc: dict[str, Any], d: Any) -> None:
     """Redutor único do Bordo (passe completo e incremental usam o mesmo)."""
     if not isinstance(d, dict):
         return
     tipo = d.get("type")
     lateral = bool(d.get("isSidechain"))
+    if tipo == "user" and acc["provas_abertas"]:
+        _fechar_provas(acc, d)
     if tipo == "user" and not lateral:
         texto = sessions.prompt_da_linha(d)
-        if texto is not None:  # a regra de "turno" do leitor (nº do prompt humano)
+        if texto is not None and sessions.eh_interrupcao(texto):  # numera como o leitor, mas quem foi cortado é o turno de antes
+            acc["turno"] += 1
+            if acc["turnos"]:
+                acc["turnos"][-1]["interrompido"] = True
+        elif texto is not None:  # a regra de "turno" do leitor (nº do prompt humano)
             acc["turno"] += 1
             compactacao = bool(d.get("isCompactSummary"))
             if compactacao:
@@ -113,9 +189,11 @@ def aplicar_linha(acc: dict[str, Any], d: Any) -> None:
             acc["turnos"].append({
                 "n": acc["turno"], "ts": d.get("timestamp"),
                 "prompt": None if compactacao else sessions.resumir(texto, PROMPT_MAX),
-                "compactacao": compactacao, "resposta": None, "arquivos": [], "comandos": 0,
+                "compactacao": compactacao, "resposta": None, "arquivos": [], "comandos": 0, "outros": [],
             })
             del acc["turnos"][:-TURNOS_MAX]
+        elif comando := sessions.pedido_por_comando(d):
+            acc["comando"] = {"n": acc["turno"], "ts": d.get("timestamp"), "prompt": sessions.resumir(comando, PROMPT_MAX)}
     elif tipo == "assistant" and not lateral:
         msg = d.get("message") if isinstance(d.get("message"), dict) else {}
         modelo = msg.get("model")
@@ -138,10 +216,22 @@ def aplicar_linha(acc: dict[str, Any], d: Any) -> None:
                 turno["resposta"] = b["text"].strip()[:RESPOSTA_MAX]
             elif b.get("type") == "tool_use":
                 nome = b.get("name") or "?"
-                acc["ultima_acao"] = {"resumo": sessions.resumo_ferramenta(nome, b.get("input"), d.get("cwd")),
+                acc["ultima_acao"] = {"descricao": _descricao(nome, b.get("input")), "resumo": sessions.resumo_ferramenta(nome, b.get("input"), d.get("cwd")),
                                       "ferramenta": nome, "ts": d.get("timestamp")}
                 if nome in COMANDOS and turno is not None:
                     turno["comandos"] += 1
+                entrada_cmd = b.get("input") if nome in COMANDOS and isinstance(b.get("input"), dict) else None
+                if entrada_cmd:
+                    prova, fundo = tipo_de_prova(entrada_cmd.get("command")), bool(entrada_cmd.get("run_in_background"))
+                    if turno is not None and (fundo or not prova):  # em 2º plano o resultado não vem na linha
+                        outros = turno.setdefault("outros", [])
+                        outros.append({"comando": sessions.resumir(str(entrada_cmd.get("description") or entrada_cmd.get("command") or ""), 160),
+                                       "ts": d.get("timestamp"), "tipo": prova, "fundo": fundo})
+                        del outros[:-OUTROS_MAX]
+                    if prova and not fundo and b.get("id"):
+                        acc["provas_abertas"][b["id"]] = {"tipo": prova, "comando": sessions.resumir(str(entrada_cmd["command"]), 160)}
+                        while len(acc["provas_abertas"]) > PROVAS_MAX:
+                            acc["provas_abertas"].pop(next(iter(acc["provas_abertas"])))
     elif tipo == "system" and not lateral:
         sub = d.get("subtype")
         if sub == "away_summary" and isinstance(d.get("content"), str) and d["content"].strip():
@@ -160,6 +250,8 @@ def aplicar_linha(acc: dict[str, Any], d: Any) -> None:
     # arquivos: o redutor de co/sessions.py (o tool_result confirma; com erro, descarta)
     sessions.aplicar_linha_arquivos(acc, d)
     if acc["confirmados"]:
+        acc["passo"] += 1
+        acc["edicao"] = {"ts": d.get("timestamp"), "passo": acc["passo"]}
         por_turno = {t["n"]: t for t in acc["turnos"]}
         for chave, n in acc["confirmados"]:
             t = por_turno.get(n)
@@ -386,6 +478,29 @@ def _ler_em_segundo_plano(transcript: Path, chave: str) -> None:
     threading.Thread(target=rodar, name="bordo-frio", daemon=True).start()
 
 
+def registrar_prova(transcript: Path, comando: str, resultado: str, log: str) -> dict[str, Any] | None:
+    """Acrescenta uma prova declarada ao acumulador persistido do transcript."""
+    from datetime import datetime, timezone
+
+    chave = str(Path(transcript))
+    with sessions._trava_de("bordo:" + chave):
+        try:
+            st = os.stat(sessions.caminho_longo(transcript))
+        except OSError:
+            return None
+        acc = _ler_travado(Path(transcript), chave, st)
+        if acc is None:
+            return None
+        acc["passo"] += 1
+        prova = {"tipo": "teste", "comando": comando[:4000], "resultado": resultado,
+                 "log": log[:6000], "ts": datetime.now(timezone.utc).isoformat(),
+                 "passo": acc["passo"], "origem": "externa"}
+        acc["provas"].append(prova)
+        del acc["provas"][:-PROVAS_MAX]
+        _salvar(chave, _CACHE[chave])
+        return prova
+
+
 def espiar(transcript: Path) -> dict[str, Any] | None:
     """O acumulador que já existe (memória, senão o estado gravado no centro.db), sem tocar no transcript.
 
@@ -460,13 +575,30 @@ def contexto(acc: dict[str, Any], modelo_sessao: str | None = None) -> dict[str,
     return saida
 
 
+def provas(acc: dict[str, Any]) -> dict[str, Any]:
+    """O que sustenta um "terminei": a última de cada tipo e se ela veio depois da última edição. `sem_teste`: houve
+    edição e nenhum teste reconhecido passou depois dela (o painel avisa; não prova que está quebrado)."""
+    edicao = acc.get("edicao")
+    corte = edicao["passo"] if edicao else 0
+    por_tipo: dict[str, dict[str, Any]] = {}
+    for p in acc.get("provas") or []:
+        por_tipo[p["tipo"]] = {"tipo": p["tipo"], "comando": p["comando"], "ts": p["ts"], "resultado": p["resultado"],
+                               "antes_da_edicao": p["passo"] < corte, **({"log": p["log"], "origem": p.get("origem")} if "log" in p else {})}
+    itens = [por_tipo[t] for t, _ in _PROVA if t in por_tipo]
+    teste = por_tipo.get("teste")
+    # o turno mais recente que rodou algo: um pedido recém-chegado ainda não rodou nada
+    ultimo = next((t for t in reversed(acc.get("turnos") or []) if t.get("comandos")), {})
+    return {"itens": itens, "outros": list(reversed(ultimo.get("outros") or [])), "comandos_no_turno": ultimo.get("comandos", 0), "ultima_edicao_em": edicao["ts"] if edicao else None,
+            "sem_teste": bool(edicao) and not (teste and teste["resultado"] == "ok" and not teste["antes_da_edicao"])}
+
+
 def recap(acc: dict[str, Any], n: int = 3) -> dict[str, Any]:
     """Camada 0 (fio da conversa: os últimos `n` turnos, o mais recente primeiro) e camada 1 (o que o
     próprio Claude Code escreveu: recap ao voltar e resumo da compactação)."""
     turnos = []
     for t in reversed(acc.get("turnos") or []):
         turnos.append({"n": t["n"], "ts": t.get("ts"), "prompt": t.get("prompt"), "compactacao": bool(t.get("compactacao")),
-                       "resposta": t.get("resposta"), "arquivos": len(t.get("arquivos") or []), "comandos": t.get("comandos", 0)})
+                       "resposta": t.get("resposta"), "interrompido": bool(t.get("interrompido")), "arquivos": len(t.get("arquivos") or []), "comandos": t.get("comandos", 0)})
         if len(turnos) >= n:
             break
     return {"turnos": turnos, "total_turnos": acc.get("turno", 0),

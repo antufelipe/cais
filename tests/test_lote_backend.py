@@ -317,6 +317,7 @@ class ApiBase(TesteApi):
             novo = estado.iso(estado._ts(row[1]) - segundos)
             self.store.conn.execute("UPDATE eventos SET ts = ? WHERE id = ?", (novo, row[0]))
         self.store.conn.commit()
+        self.app.state.terminais.obter(tid).eventos_memo = None  # só o teste reescreve a história; o app relê quando chega evento novo
 
 
 class VistoTests(ApiBase):

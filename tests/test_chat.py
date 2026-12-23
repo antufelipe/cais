@@ -195,6 +195,11 @@ class TestPendentes(unittest.TestCase):
         self.assertTrue(self.p.decidir("t1", a.id, "allow"))
         self.assertFalse(self.p.decidir("t1", a.id, "deny"), "já decidido")
         self.assertEqual(chat.resposta_hook(a)["hookSpecificOutput"]["decision"], {"behavior": "allow"})
+        n = self.p.abrir("t1", evento_perm(), segurar=True)
+        self.assertTrue(self.p.decidir("t1", n.id, "deny", "use o banco local"))
+        d = chat.resposta_hook(n)["hookSpecificOutput"]["decision"]
+        self.assertEqual(d["behavior"], "deny")
+        self.assertTrue(d["message"].endswith("use o banco local"), "a orientação vai junto com a negativa")
         b = self.p.abrir("t1", evento_perm(), segurar=False)
         self.assertFalse(self.p.decidir("t1", b.id, "allow"), "sem chat: resposta só por tecla")
         self.assertEqual(chat.resposta_hook(b), {})

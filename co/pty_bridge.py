@@ -30,7 +30,7 @@ from typing import Any, Callable
 
 from winpty import PtyProcess
 
-from . import clis, launcher, processos, sinais_pty
+from . import clis, launcher, processos, segundo_plano, sinais_pty
 from .launcher import Lancamento
 
 SCROLLBACK_MAX = 512 * 1024
@@ -288,7 +288,8 @@ class Terminal:
         """Pede ao claude para sair (Ctrl+C duas vezes → SessionEnd dispara) e mata o shell."""
         if self.encerrado:
             return
-        if gracioso and self.lancamento.modo != "shell":
+        # conversa em segundo plano: a aba só a mostra. O Ctrl+C não a encerraria, só cortaria o turno dela
+        if gracioso and self.lancamento.modo != "shell" and not segundo_plano.da_sessao(self.lancamento.session_id):
             try:
                 self.proc.write("\x03")
                 time.sleep(0.3)
@@ -318,6 +319,14 @@ class GerenciadorTerminais:
         # Quem grava os eventos de turno lidos do PTY (o servidor liga em `ao_sinal(tid, tipo, payload)`).
         self.ao_sinal: Callable[[str, str, dict[str, Any]], None] | None = None
         self._sinais: sinais_pty.Vigia | None = None
+        self.ao_fechar: Callable[[Terminal], None] | None = None  # antes do Ctrl+C (o servidor anota turno cortado)
+
+    def _avisar_fechamento(self, term: Terminal) -> None:
+        if self.ao_fechar is not None and not term.encerrado:
+            try:
+                self.ao_fechar(term)
+            except Exception:  # noqa: BLE001 — uma anotação nunca impede de fechar
+                pass
 
     def _vigia_sinais(self) -> sinais_pty.Vigia:
         if self._sinais is None:
@@ -446,6 +455,7 @@ class GerenciadorTerminais:
             term = self.terminais.pop(tid, None)
         if not term:
             return
+        self._avisar_fechamento(term)
         vigia, term.vigia_sinais, term.sinais = term.vigia_sinais, None, None
         if vigia is not None:
             vigia.enviar(tid, "fechar")  # a leitora ainda pode ler sobras: sem vigia, elas não chegam a ele
@@ -460,6 +470,8 @@ class GerenciadorTerminais:
         with self.lock:
             termos = list(self.terminais.values())
             self.terminais.clear()
+        for t in termos:
+            self._avisar_fechamento(t)
         threads = [threading.Thread(target=t.encerrar, daemon=True) for t in termos]
         for th in threads:
             th.start()

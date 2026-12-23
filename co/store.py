@@ -210,6 +210,65 @@ CREATE TABLE IF NOT EXISTS membros_atividade (
     detalhe    TEXT,
     escrita    INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS fila_mensagens (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    tid        TEXT NOT NULL,
+    session_id TEXT,
+    texto      TEXT NOT NULL,
+    criada_em  TEXT NOT NULL,
+    situacao   TEXT NOT NULL DEFAULT 'espera',
+    motivo     TEXT,
+    de         TEXT,
+    validade   TEXT
+);
+CREATE TABLE IF NOT EXISTS bot_chamados (
+    id         INTEGER PRIMARY KEY AUTOINCREMENT,
+    tid        TEXT NOT NULL,
+    session_id TEXT,
+    agente_id  TEXT NOT NULL,
+    nome       TEXT NOT NULL,
+    origem     TEXT NOT NULL,
+    texto      TEXT NOT NULL,
+    situacao   TEXT NOT NULL,
+    entrega    TEXT,
+    resposta   TEXT,
+    criado_em  TEXT NOT NULL,
+    fim_em     TEXT
+);
+CREATE TABLE IF NOT EXISTS bot_vigias (
+    id        INTEGER PRIMARY KEY AUTOINCREMENT,
+    membro_id INTEGER NOT NULL,
+    eventos   TEXT NOT NULL,
+    hub_id    INTEGER,
+    tid       TEXT,
+    criado_em TEXT NOT NULL,
+    ate       TEXT NOT NULL,
+    avisos    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS assuntos (
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    hub_id        INTEGER,
+    tid           TEXT,
+    session_id    TEXT NOT NULL,
+    origem        TEXT NOT NULL DEFAULT 'cais',
+    slug          TEXT NOT NULL,
+    titulo        TEXT NOT NULL,
+    fechado       INTEGER NOT NULL DEFAULT 0,
+    pergunta      TEXT,
+    opcoes        TEXT NOT NULL DEFAULT '[]',
+    espera        TEXT,
+    proximo       TEXT,
+    resumo        TEXT,
+    achados       TEXT NOT NULL DEFAULT '[]',
+    criado_em     TEXT NOT NULL,
+    atualizado_em TEXT NOT NULL,
+    fechado_em    TEXT,
+    UNIQUE (session_id, slug)
+);
+CREATE INDEX IF NOT EXISTS ix_fila_tid ON fila_mensagens(tid);
+CREATE INDEX IF NOT EXISTS ix_bot_chamados_tid ON bot_chamados(tid, id);
+CREATE INDEX IF NOT EXISTS ix_assuntos_hub ON assuntos(hub_id);
+CREATE INDEX IF NOT EXISTS ix_eventos_ts ON eventos(ts);
 CREATE INDEX IF NOT EXISTS ix_sessoes_hub ON sessoes(hub_id);
 CREATE INDEX IF NOT EXISTS ix_terminais_sessao ON terminais_abertos(session_id);
 CREATE INDEX IF NOT EXISTS ix_checkpoints_sessao ON checkpoints(session_id);
@@ -253,6 +312,10 @@ COLUNAS_NOVAS = {
     "eventos": [
         ("tid", "TEXT"),
     ],
+    "fila_mensagens": [
+        ("de", "TEXT"),        # par ob:<Nome> do bot que pôs a mensagem (NULL = o usuário)
+        ("validade", "TEXT"),  # passou disto sem sair, a mensagem do bot é descartada
+    ],
     "tunel_canais": [
         ("par", "TEXT"),  # canal de um membro externo (origem 'openbot'): o par ob:<Nome> dono do canal
     ],
@@ -276,6 +339,7 @@ POS_MIGRACAO = """
 CREATE INDEX IF NOT EXISTS ix_sessoes_grupo ON sessoes(grupo_id);
 CREATE INDEX IF NOT EXISTS ix_eventos_sessao ON eventos(session_id, id);
 CREATE INDEX IF NOT EXISTS ix_eventos_tid ON eventos(tid, id);
+CREATE INDEX IF NOT EXISTS ix_eventos_inicio ON eventos(tid, id) WHERE tipo = 'SessionStart';
 CREATE INDEX IF NOT EXISTS ix_terminais_grupo_aba ON terminais_abertos(grupo_aba_id);
 CREATE INDEX IF NOT EXISTS ix_grupos_abas_execucao ON grupos_abas(execucao);
 CREATE INDEX IF NOT EXISTS ix_workspace_pastas_hub ON workspace_pastas(hub_id, ordem);
@@ -289,6 +353,7 @@ CREATE INDEX IF NOT EXISTS ix_anexos_tid ON anexos(tid, id);
 CREATE INDEX IF NOT EXISTS ix_anexos_sessao ON anexos(session_id, id);
 CREATE UNIQUE INDEX IF NOT EXISTS ux_tunel_canal_do_bot ON tunel_canais(par) WHERE origem = 'openbot';
 CREATE INDEX IF NOT EXISTS ix_membros_atividade ON membros_atividade(membro_id, id);
+CREATE INDEX IF NOT EXISTS ix_membros_atividade_tid ON membros_atividade(tid, id);
 CREATE INDEX IF NOT EXISTS ix_membros_token ON membros_externos(token_hash);
 """
 
@@ -973,6 +1038,12 @@ class Store:
         )
         return [self._fmt_sessao(s) for s in linhas]  # type: ignore[misc]
 
+    def sessoes_recentes(self, limite: int) -> list[dict[str, Any]]:
+        """As últimas de todos os hubs, sem as arquivadas."""
+        linhas = self._all("SELECT * FROM sessoes WHERE arquivada = 0 AND hub_id IS NOT NULL "
+                           "ORDER BY COALESCE(ultimo_evento_em, iniciada_em) DESC LIMIT ?", (limite,))
+        return [self._fmt_sessao(s) for s in linhas]  # type: ignore[misc]
+
     def sessoes_do_grupo(self, grupo_id: int) -> list[dict[str, Any]]:
         """Sessões não arquivadas do grupo, mais recentes primeiro."""
         linhas = self._all(
@@ -1155,11 +1226,11 @@ class Store:
     # ---- eventos e checkpoints --------------------------------------------
 
     def registrar_evento(
-        self, session_id: str, tipo: str, payload: dict[str, Any], tid: str | None = None
+        self, session_id: str, tipo: str, payload: dict[str, Any], tid: str | None = None, ts: str | None = None
     ) -> None:
         self.conn.execute(
             "INSERT INTO eventos (session_id, tipo, ts, payload_json, tid) VALUES (?, ?, ?, ?, ?)",
-            (session_id, tipo, agora(), json.dumps(payload, ensure_ascii=False), tid),
+            (session_id, tipo, ts or agora(), json.dumps(payload, ensure_ascii=False), tid),
         )
         self.conn.commit()
 
@@ -1233,6 +1304,29 @@ class Store:
             if os.path.normcase(os.path.abspath(c)) == alvo:
                 return True
         return False
+
+    def ultimo_sinal(self, session_id: str) -> str | None:
+        """Quando a conversa andou pela última vez, em qualquer aba."""
+        e = self._one("SELECT ts FROM eventos WHERE session_id = ? AND tipo IN "
+                      "('UserPromptSubmit', 'Stop', 'StopFailure', 'TurnoCortado') ORDER BY id DESC LIMIT 1", (session_id,))
+        return e["ts"] if e else None
+
+    def pedido_sem_fim(self, session_id: str) -> dict[str, Any] | None:
+        """O último pedido da conversa, em qualquer aba, se nenhum fim de turno chegou depois dele. `pelo_cais`: o próprio
+        Cais fechou a aba com o turno rodando (evento TurnoCortado); sem isso, só a conversa diz se acabou."""
+        e = self._one("SELECT id, tipo FROM eventos WHERE session_id = ? AND tipo IN "
+                      "('UserPromptSubmit', 'Stop', 'StopFailure', 'TurnoCortado') ORDER BY id DESC LIMIT 1", (session_id,))
+        if e is None or e["tipo"] not in ("UserPromptSubmit", "TurnoCortado"):
+            return None
+        p = self._one("SELECT ts, payload_json FROM eventos WHERE session_id = ? AND tipo = 'UserPromptSubmit' AND id <= ? "
+                      "ORDER BY id DESC LIMIT 1", (session_id, e["id"]))
+        if p is None:
+            return None
+        try:
+            prompt = (json.loads(p["payload_json"] or "{}") or {}).get("prompt")
+        except ValueError:
+            prompt = None
+        return {"ts": p["ts"], "prompt": prompt, "pelo_cais": e["tipo"] == "TurnoCortado"}
 
     def ultimo_evento_id(self, tid: str) -> int:
         """Id do evento mais recente da aba (0 se nenhum): marca de "algo chegou depois"."""
@@ -1541,10 +1635,12 @@ class Store:
         return cur.rowcount
 
     def herdar_canais_tunel(self, tid_antigo: str, tid_novo: str) -> None:
-        """A aba restaurada entra nos canais manuais em que a antiga estava (os de grupo seguem o grupo)."""
+        """A aba restaurada entra nos canais manuais em que a antiga estava (os de grupo seguem o grupo) e herda os avisos de bots."""
         # troca o tid (não copia): o antigo está morto e não pode se acumular como par fantasma no canal
         self.conn.execute("UPDATE OR IGNORE tunel_membros SET tid = ? WHERE tid = ?", (tid_novo, tid_antigo))
         self.conn.execute("DELETE FROM tunel_membros WHERE tid = ?", (tid_antigo,))
+        # o bot que pediu para ser avisado desta conversa continua avisado
+        self.conn.execute("UPDATE bot_vigias SET tid = ? WHERE tid = ?", (tid_novo, tid_antigo))
         self.conn.commit()
 
     def sessao_teve_conversa(self, session_id: str) -> bool:

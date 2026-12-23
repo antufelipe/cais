@@ -569,6 +569,10 @@ function itensPreferencias() {
       rotulo: tx("retomarAoAbrir"), icone: "resume", interruptor: true, local: true, marcado: retomada.ligada,
       dica: tx("retomarAoAbrirDica"), acao: () => definirRetomar(!retomada.ligada),
     },
+    {
+      rotulo: tx("tituloAuto"), icone: "edit", interruptor: true, local: true, marcado: retomada.titulo,
+      dica: tx("tituloAutoDica"), acao: () => definirTituloAuto(!retomada.titulo),
+    },
     { separador: true },
     { titulo: tx("idiomaTitulo") },
     ...idiomas.disponiveis.map((x) => ({
@@ -632,6 +636,7 @@ function aplicarIdioma() {
     t.passe?.setAttribute("aria-label", tx("cartaoAba"));
     const x = t.aba && $(".fechar", t.aba);
     if (x) x.title = tx("fecharCtrlWCliqueMeio");
+    Compositor.retraduzir(t);
     atualizarAba(t);
   }
   atualizarSufixosAbas();
@@ -671,6 +676,7 @@ I18N.aoMudar(() => pintarTextosCss());
 const estado = {
   hubs: [],
   hubAtual: null,
+  vista: "geral", // o que a aba Início mostra: "geral" (todos os Projetos, inicio.js) ou "projeto" (a página do hubAtual)
   sessoes: [],
   sessoesCarregadas: false,
   reqSessoes: 0,
@@ -1105,6 +1111,8 @@ function criarNivelMenu(itens, nivel, pos, titulo, pai, busca) {
   document.body.append(menu);
   menuCtx.niveis.push({ menu, pai });
 
+  // mais alto que a janela (Preferências numa tela de notebook): duas colunas, para nada ficar escondido
+  if (!pai && menu.scrollHeight > menu.clientHeight + 2) menu.classList.add("duas");
   // posicionamento com limite na janela
   const r = menu.getBoundingClientRect();
   const m = 6;
@@ -1122,7 +1130,11 @@ function criarNivelMenu(itens, nivel, pos, titulo, pai, busca) {
   x = Math.max(m, Math.min(x, innerWidth - r.width - m));
   y = Math.max(m, Math.min(y, innerHeight - r.height - m));
   menu.style.left = `${Math.round(x)}px`;
-  menu.style.top = `${Math.round(y)}px`;
+  if (!pai && y < pos.y) { // abriu para cima: preso por baixo, porque itens que chegam depois (OpenBot, kit) aumentam a altura
+    const pe = Math.round(y + r.height);
+    menu.style.bottom = `${innerHeight - pe}px`;
+    menu.style.maxHeight = `${pe - m}px`;
+  } else menu.style.top = `${Math.round(y)}px`;
   return menu;
 }
 
@@ -1425,11 +1437,12 @@ const ESTADOS = {
   pronto: { ordem: 2, nivel: 2, get codigo() { return tx("codPronto"); }, get rotulo() { return tx("rotEstPronto"); } },
   ativo: { ordem: 3, nivel: 3, get codigo() { return tx("codAtivo"); }, get rotulo() { return tx("rotEstAtivo"); } },
   subag: { ordem: 3, nivel: 3, get codigo() { return tx("codSubag"); }, get rotulo() { return tx("rotEstSubag"); } },
+  limite: { ordem: 3.5, nivel: 4, get codigo() { return tx("codLimite"); }, get rotulo() { return tx("rotEstLimite"); } }, // volta sozinha: não pede você
   livre: { ordem: 4, nivel: 4, get codigo() { return tx("codLivre"); }, get rotulo() { return tx("rotEstLivre"); } },
   aberta: { ordem: 5, nivel: 4, get codigo() { return tx("codAberta"); }, get rotulo() { return tx("rotEstAberta"); } },
   fim: { ordem: 6, nivel: 4, get codigo() { return tx("codFim"); }, get rotulo() { return tx("rotEstFim"); } },
 };
-const ORDEM_ESTADOS = Object.keys(ESTADOS); // aguarda, erro, pronto, ativo, subag, livre, aberta, fim
+const ORDEM_ESTADOS = Object.keys(ESTADOS); // aguarda, erro, pronto, ativo, subag, limite, livre, aberta, fim
 const nivelDe = (k) => ESTADOS[k]?.nivel ?? 4;
 const ehN1 = (k) => nivelDe(k) === 1;
 const ehN3 = (k) => nivelDe(k) === 3;
@@ -1464,10 +1477,19 @@ function saidaInesperada(t) {
  * Detalhe do estado para exibir: o backend manda `detalhe_codigo` quando o detalhe não é texto do agente
  * (task_notification sem <summary>, interrompido pelo Esc, subagentes sem atividade) — traduzido aqui.
  */
-const DETALHE_CODIGO = { task_notification: "retomandoAposTarefa", interrompido: "detalheInterrompido", subagentes_sem_atividade: "subagentesSemAtividade" };
+const DETALHE_CODIGO = { task_notification: "retomandoAposTarefa", interrompido: "detalheInterrompido", subagentes_sem_atividade: "subagentesSemAtividade", limite_voltou: "detalheLimiteVoltou", turno_cortado: "detalheCortado" };
+/** Hora em que o limite de uso volta: "14:50"; outro dia ganha o dia ("sáb., 22:00"). */
+function horaDaVolta(iso) {
+  const d = new Date(iso || "");
+  if (isNaN(d)) return "?";
+  const op = { hour: "2-digit", minute: "2-digit" };
+  if (d.toDateString() !== new Date().toDateString()) op.weekday = "short";
+  return d.toLocaleString(idiomaAtual(), op);
+}
 function detalheDe(i) {
   const c = i?.detalhe_codigo;
   if (c && DETALHE_CODIGO[c]) return tx(DETALHE_CODIGO[c]);
+  if (i?.estado === "limite") return tx("detalheLimite", { hora: horaDaVolta(i.limite_volta_em) });
   return i?.detalhe || "";
 }
 
@@ -1487,6 +1509,7 @@ function codigoBruto(t) {
   if (i.modo === "shell" || abaBasica(t)) return "aberta";
   if (i.estado === "erro") return erroDispensado(t) ? "livre" : "erro";
   if (i.precisa_de_voce || i.estado === "aguardando_permissao") return "aguarda";
+  if (i.estado === "limite") return "limite";
   if (i.estado === "trabalhando") return "ativo";
   if (i.estado === "aguardando_subagentes") return "subag";
   if (i.estado === "concluido") return abaNaoVista(t) ? "pronto" : "livre";
@@ -1506,6 +1529,23 @@ function classificar(t) {
 }
 
 /** Rótulo da tabela única, com o detalhe que só o estado sabe (pluralizado para SUBAG, permissão para AGUARDA). */
+/** Reabriu, mas o último pedido tinha sido cortado no meio (co/server.py, `cortado`). "Dispensar" na Torre tira o aviso. */
+/** A última resposta acabou numa pergunta e você ainda não respondeu nem dispensou. */
+const faltaResposta = (t) => !!t.info.pergunta && !t.info.dispensado && !claudeSaiu(t);
+/** Quem fez o pedido: você, um bot do OpenBot ou outra aba (pelo túnel). O servidor marca o começo do texto. */
+function pedidoDe(texto) {
+  const s = String(texto || "");
+  const bot = /^\[OpenBot · ([^\]]+)\]\s*/.exec(s);
+  if (bot) return { rot: `${bot[1]}:`, texto: s.slice(bot[0].length), seu: false };
+  // o formato de antes do 2.1 era "[Túnel] Mensagem de a1b2c3 (Título): …"
+  const tunel = /^\[(?:Cais · )?(?:túnel|tunnel)\] (?:Mensagem de|Message from) (.+?)(?: (?:para você|to you)(?: \([^)]*\))?:|\):)\s*/i.exec(s);
+  if (tunel) return { rot: `${tunel[1].replace(/^[0-9a-f]{6} \(| \([0-9a-f]{6}\)$/g, "")}:`, texto: s.slice(tunel[0].length), seu: false };
+  const plugin = /^The (\S+) plugin sent a message:\s*(?:\[\1\]\s*)?/.exec(s);
+  if (plugin) return { rot: `${plugin[1]}:`, texto: s.slice(plugin[0].length), seu: false };
+  return { rot: tx("bordoVoce"), texto: s, seu: true };
+}
+const turnoCortado = (t) => !!t.info.cortado && !t.info.dispensado && !claudeSaiu(t);
+
 function rotuloEstado(t, k = codigoPartida(t)) {
   const i = t.info;
   if (k === "subag") {
@@ -1514,6 +1554,8 @@ function rotuloEstado(t, k = codigoPartida(t)) {
   }
   if (k === "aguarda" && i.estado === "aguardando_permissao") return `${ESTADOS.aguarda.rotulo}${tx("permissao")}`;
   if (k === "erro" && claudeSaiu(t)) return tx("rotEstSaidaInesperada", { nomeAgente: nomeAgente(t) });
+  if (k === "limite") return `${ESTADOS.limite.rotulo} · ${detalheDe(i)}`;
+  if (turnoCortado(t) && k !== "fim") return tx("rotEstCortado");
   return ESTADOS[k].rotulo;
 }
 
@@ -1553,12 +1595,51 @@ const painelDe = (tid) => (emGrade() ? grade.paineis.indexOf(tid) : -1);
 const FLIP_MS = 220;
 const FLIP_CURVA = "cubic-bezier(.16, 1, .3, 1)";
 
+// ---- movimento: mostra o que mudou e para (DESIGN.md, "Motion"). Só posição, escala, opacidade e um realce de fundo ----
+const MOV_MS = 240, MOV_CURVA = "cubic-bezier(.22, 1, .36, 1)"; // --lento e --curva-suave
+const podeMover = () => !reduzMovimento.matches && document.visibilityState === "visible";
+const mover = (no, quadros, ms = MOV_MS) => (no && podeMover() ? no.animate(quadros, { duration: ms, easing: MOV_CURVA }) : null);
+/** Entra vindo de (x, y) px, com fade. `de`: opacidade inicial; acima de 0 quando a área inteira troca (de 0, pisca vazia). */
+const chegar = (no, { x = 0, y = 0, de = 0, ms = MOV_MS } = {}) => mover(no, [{ opacity: de, transform: `translate(${x}px, ${y}px)` }, { opacity: 1, transform: "none" }], ms);
+/** O estado mudou: a célula troca num sopro e a linha tem UM realce, em tinta neutra (âmbar é só de quem espera você).
+ *  Várias linhas mudando juntas não acendem em coro: cada uma fica opaca só enquanto desliza. */
+const realces = new Map(); // lista → linhas que mudaram nesta passada
+function realcarMudanca(linha, celula) {
+  if (!podeMover()) return;
+  mover(celula, [{ opacity: .3, transform: "scale(.94)" }, { opacity: 1, transform: "none" }], 180);
+  const lista = linha.closest("#inicio-geral, ul, ol") || linha;
+  if (realces.has(lista)) { realces.get(lista).push(linha); return; }
+  realces.set(lista, [linha]);
+  queueMicrotask(() => {
+    const linhas = realces.get(lista);
+    realces.delete(lista);
+    // por cima das vizinhas; sem quadro final, volta ao fundo que a linha tem agora (âmbar, se ela passou a esperar você)
+    const topo = { backgroundColor: "var(--sup-4)", position: "relative", zIndex: 1 };
+    const so = linhas.length === 1;
+    for (const l of linhas) l.animate([{ ...topo, offset: 0 }, { ...topo, offset: so ? .3 : .6, easing: "ease-out" }], { duration: so ? 900 : 300 });
+  });
+}
+/** Redesenha e faz cada nó (achado por `chave`) deslizar de onde estava; o que é novo entra com fade. */
+function deslizar(raiz, seletor, chave, desenhar) {
+  if (!podeMover() || raiz.offsetParent === null) return desenhar();
+  // offsetTop é o lugar no layout: um deslize ainda em curso não muda a medida, e redesenhar sem mudar nada não o recomeça
+  const lugares = () => $$(seletor, raiz).filter((n) => n.offsetParent !== null).map((n) => [n, n.offsetTop]);
+  const antes = new Map(lugares().map(([n, y]) => [chave(n), y]));
+  desenhar();
+  if (!antes.size) return;
+  for (const [n, y] of lugares()) {
+    const y0 = antes.get(chave(n));
+    if (y0 === undefined) chegar(n, { y: 6 });
+    else if (Math.abs(y0 - y) > .5) mover(n, [{ transform: `translateY(${y0 - y}px)` }, { transform: "none" }]);
+  }
+}
+
 /** Código da linha (k da tabela ESTADOS): aguarda > erro > pronto > ativo = subag > livre > aberta > fim. */
 function codigoPartida(t) {
   return classificar(t).k;
 }
 
-const desdeDaAba = (t) => t.info.estado_desde || t.desdeLocal || null;
+const desdeDaAba = (t) => (t.info.estado === "ocioso" && t.info.parado_desde) || t.info.estado_desde || t.desdeLocal || null;
 
 /** Abas na ordem do painel: urgência; quem espera há mais tempo primeiro; o resto, a mudança mais recente; a faixa de abas desempata. */
 function partidasOrdenadas() {
@@ -1608,6 +1689,14 @@ function linhaPartida(tid) {
   return el("li", { "data-tid": tid }, b);
 }
 
+/** Arquivos que outra aba do mesmo Projeto também editou há pouco: só quem vê todas as abas pode avisar. */
+function seloChoque(t) {
+  const n = Number(t.info.choques) || 0;
+  if (!n) return null;
+  const dica = txp("choqueArquivos", n);
+  return el("span", { class: "selo-choque", title: dica, "aria-label": dica }, icone("files"), String(n));
+}
+
 function pintarPartida(li, t, k) {
   const b = li.firstChild;
   const i = t.info;
@@ -1619,11 +1708,12 @@ function pintarPartida(li, t, k) {
   const painel = painelDe(i.tid);
   const g = grupoDaAba(i.tid);
   const cor = corDaAba(t);
-  const sig = JSON.stringify([k, rotulo, titulo, i.hub_nome, tempo, i.cli, i.modo, i.cli_nome, estado.abaAtiva === i.tid, painel, detalheDe(i), g?.nome ?? null, g?.destacado ?? null, cor.e, cor.c, sigSubagentes(t), sigTunel(t), i.segundo_plano?.shells || 0, idiomaAtual()]);
+  const sig = JSON.stringify([k, rotulo, titulo, i.hub_nome, tempo, i.cli, i.modo, i.cli_nome, estado.abaAtiva === i.tid, painel, detalheDe(i), faltaResposta(t) && i.pergunta.texto, g?.nome ?? null, g?.destacado ?? null, cor.e, cor.c, sigSubagentes(t), sigTunel(t), i.segundo_plano?.shells || 0, idiomaAtual(), window.BotsAba?.sig(t), i.choques || 0]);
   if (b.dataset.sig === sig) return;
   pintarCorProjeto(b, cor);
   pintarTunelPartida(li, t);
   b.dataset.sig = sig;
+  if (b.dataset.k && b.dataset.k !== k && b.dataset.k !== "aberta") realcarMudanca(li, $(".pt-cod", b));
   b.dataset.k = k;
   b.classList.toggle("acesa", acesa);
   b.classList.toggle("nova", k === "pronto");
@@ -1645,13 +1735,17 @@ function pintarPartida(li, t, k) {
     el("span", { class: "pt-hub" }, i.hub_nome || ""),
     g && !sub ? el("span", { class: "pt-grupo" }, g.destacado ? icone("external") : null, g.nome) : null,
     sub,
+    turnoCortado(t) ? el("span", { class: "pt-cortado" }, tx("rotEstCortado")) : null,
+    faltaResposta(t) ? el("span", { class: "pt-cortado", title: i.pergunta.texto }, tx("rotEstPergunta")) : null,
+    window.BotsAba?.rostos(t),
+    seloChoque(t),
     seloSegundoPlano(t, "pt-plano")].filter(Boolean));
   $(".pt-tempo", b).textContent = tempo;
   const agente = i.modo === "shell" ? tx("terminal") : nomeAgente(t);
   const noGrupo = g ? tx("noGrupo", { nome: g.nome }) : "";
   const subTxt = textoSubagentes(t);
   const planoTxt = textoSegundoPlano(t);
-  b.title = `${titulo}\n${p.codigo} — ${rotulo}${tempo ? ` · ${tempo}` : ""}\n${agente}${i.hub_nome ? ` · ${i.hub_nome}` : ""}${noGrupo ? ` · ${noGrupo}` : ""}${subTxt ? `\n${subTxt}` : ""}${planoTxt ? `\n${planoTxt}` : ""}${detalheDe(i) ? `\n${detalheDe(i)}` : ""}`;
+  b.title = `${titulo}\n${rotulo}${desdeDaAba(t) ? tx("desde", { dataAbsoluta: dataAbsoluta(desdeDaAba(t)) }) : ""}\n${agente}${i.hub_nome ? ` · ${i.hub_nome}` : ""}${noGrupo ? ` · ${noGrupo}` : ""}${subTxt ? `\n${subTxt}` : ""}${planoTxt ? `\n${planoTxt}` : ""}${detalheDe(i) ? `\n${detalheDe(i)}` : ""}`;
   b.setAttribute("aria-label", `${titulo}, ${rotulo}${tempo && tempo !== tx("agora") ? ` ${tx("haTempo", { tempo })}` : ""}, ${agente}${i.hub_nome ? `, ${i.hub_nome}` : ""}${noGrupo ? `, ${noGrupo}` : ""}${subTxt ? `, ${subTxt}` : ""}${planoTxt ? `, ${planoTxt}` : ""}${painel >= 0 ? tx("painel", { v: painel + 1 }) : ""}`);
 }
 
@@ -1660,7 +1754,7 @@ function renderPartidas() {
   if (!ul) return;
   const itens = partidasOrdenadas();
   const sig = JSON.stringify([estado.abaAtiva, grade.modo, grade.paineis, assinaturaGrupos(), idiomaAtual(),
-    itens.map(({ t, k }) => [t.info.tid, k, rotuloEstado(t, k), tituloPartida(t), t.info.hub_nome, tempoCurto(desdeDaAba(t)), t.info.cli, t.info.modo, detalheDe(t.info), corDaAba(t).e, sigSubagentes(t), sigTunel(t), t.info.segundo_plano?.shells || 0])]);
+    itens.map(({ t, k }) => [t.info.tid, k, rotuloEstado(t, k), tituloPartida(t), t.info.hub_nome, tempoCurto(desdeDaAba(t)), t.info.cli, t.info.modo, detalheDe(t.info), corDaAba(t).e, sigSubagentes(t), sigTunel(t), t.info.segundo_plano?.shells || 0, window.BotsAba?.sig(t), t.info.choques || 0])]);
   if (sig === estado.assinaturaPartidas) return;
   estado.assinaturaPartidas = sig;
   $("#partidas-vazia").hidden = itens.length > 0;
@@ -1739,6 +1833,12 @@ function resumoGrupo(abas, sep = ", ") {
   return [n.aguarda && txp("aguardando", n.aguarda), n.erro && txp("erros", n.erro), n.pronto && txp("prontas", n.pronto)].filter(Boolean).join(sep);
 }
 
+/** Quando o limite de uso volta (o mais tarde entre as abas paradas por ele); null = nenhuma. */
+function limiteAtual() {
+  const v = [...estado.terminais.values()].filter((t) => t.info.vivo && t.info.estado === "limite").map((t) => t.info.limite_volta_em).filter(Boolean);
+  return v.sort().pop() || null;
+}
+
 /** Linha da marca: "2 aguardando · 1 erro · 3 prontas · 6 ativas" (ativas = ATIVO + SUBAG). */
 function renderResumoVivo() {
   const n = contarEstados(estado.terminais.values());
@@ -1749,9 +1849,11 @@ function renderResumoVivo() {
   if (n.erro) partes.push(el("span", { class: "rv-erro" }, txp("erros", n.erro)));
   if (n.pronto) partes.push(el("span", { class: "rv-pronto" }, txp("prontas", n.pronto)));
   if (ativo) partes.push(el("span", {}, txp("ativas", ativo)));
+  const volta = n.limite ? horaDaVolta(limiteAtual()) : "";
+  if (n.limite) partes.push(el("span", { title: tx("rvLimiteDica") }, txp("rvLimite", n.limite, { hora: volta })));
   if (!partes.length && abertas) partes.push(el("span", {}, txp("abasAbertas", abertas)));
   if (!partes.length) partes.push(el("span", {}, estado.hubs.length ? txp("projetos", estado.hubs.length) : tx("nenhumProjetoAinda")));
-  const sig = JSON.stringify([n.aguarda, n.erro, n.pronto, ativo, abertas, estado.hubs.length, idiomaAtual()]);
+  const sig = JSON.stringify([n.aguarda, n.erro, n.pronto, ativo, n.limite, volta, abertas, estado.hubs.length, idiomaAtual()]);
   const alvo = $("#resumo-vivo");
   if (alvo.dataset.sig === sig) return;
   alvo.dataset.sig = sig;
@@ -1789,7 +1891,7 @@ function renderHubs() {
   renderPartidas();
   pintarBotaoNovaConversa();
   const lista = estado.hubs;
-  const assinatura = JSON.stringify([estado.hubAtual?.id ?? null, lista.map((h) => [h.id, h.nome, h.pasta, h.cor, h.cor_claro]), idiomaAtual()]);
+  const assinatura = JSON.stringify([estado.hubAtual?.id ?? null, estado.vista, lista.map((h) => [h.id, h.nome, h.pasta, h.cor, h.cor_claro]), idiomaAtual()]);
   $("#hubs-contador").textContent = estado.hubs.length ? String(estado.hubs.length) : "";
   $("#hubs-vazio").hidden = estado.hubs.length > 0 || projetosRecolhidos();
   if (assinatura === estado.assinaturaHubs) { estado.pendente.hubs = false; return; }
@@ -1802,7 +1904,7 @@ function renderHubs() {
   const focadoMais = document.activeElement?.classList.contains("hub-mais");
   ul.replaceChildren();
   for (const h of lista) {
-    const atual = estado.hubAtual?.id === h.id;
+    const atual = estado.vista === "projeto" && estado.hubAtual?.id === h.id;
     const mais = el("button", { class: "btn-icone btn-icone-xs hub-mais", type: "button", "aria-label": tx("acoesProjeto", { nome: h.nome }), title: tx("acoes") }, icone("more"));
     ligarBotaoMenu(mais, () => ({ itens: itensMenuHub(h), titulo: h.nome }));
     // "+" no hover: nova conversa neste Projeto com o agente de sempre (o menu ⋯ tem os outros agentes)
@@ -1878,7 +1980,7 @@ async function removerHub(h) {
     const anterior = estado.hubs.find((x) => x.id === estado.hubAnterior);
     const proximo = anterior || (existe(vizinho) ? vizinho : estado.hubs[0]);
     if (proximo) {
-      await selecionarHub(proximo.id);
+      await selecionarHub(proximo.id, { noInicio: estado.vista === "geral" });
       $(`li[data-hub-id="${proximo.id}"] .hub-item`)?.focus({ preventScroll: true });
     } else {
       estado.hubAtual = null;
@@ -1893,11 +1995,36 @@ async function removerHub(h) {
   }
 }
 
-async function selecionarHub(id) {
+/** O Início de todos os Projetos (a aba Início, Alt+0, "‹ Início" na página do Projeto). */
+function irParaInicio() {
+  if (estado.vista !== "geral") {
+    estado.vista = "geral";
+    fecharLeitor({ focarLinha: false });
+    estado.editando?.terminar(false);
+    renderPainel();
+    renderHubs();
+    if (estado.abaAtiva === "painel") chegar($("#inicio-geral"), { x: -10, de: .4 });
+  }
+  ativarAba("painel", { carregar: false });
+  $("#painel").scrollTop = 0;
+}
+/** A página do Projeto atual, para quem precisa da lista de conversas (leitor, "ver no histórico"). */
+function mostrarPaginaDoProjeto() {
+  if (estado.vista === "projeto") return;
+  estado.vista = "projeto";
+  renderPainel();
+  renderHubs();
+  renderSessoes();
+}
+
+/** `noInicio`: só escolhe o Projeto da "Nova conversa" (partida do app); a tela fica no Início. */
+async function selecionarHub(id, { noInicio = false } = {}) {
   const mudou = estado.hubAtual?.id !== id;
+  const doInicio = !noInicio && estado.vista === "geral" && estado.abaAtiva === "painel";
   if (mudou && estado.hubAtual) estado.hubAnterior = estado.hubAtual.id;
   if (mudou && leitor.aberto && leitor.hubId !== id) fecharLeitor();
   estado.hubAtual = estado.hubs.find((h) => h.id === id) || null;
+  if (!noInicio) estado.vista = "projeto";
   armazenamento.gravar("co-hub", String(id));
   if (mudou && ehWorkspace(estado.hubAtual)) carregarAgentesWs(id, { forcar: true }); // as pastas mudam fora do app
   if (mudou) {
@@ -1911,6 +2038,7 @@ async function selecionarHub(id) {
   renderHubs();
   renderPainel();
   ativarAba("painel", { carregar: false });
+  if (doInicio) chegar($("#painel-hub"), { x: 10, de: .4 }); // sentido contrário ao da volta
   await carregarSessoes({ skeleton: mudou, manual: true });
 }
 
@@ -1920,7 +2048,9 @@ const caminhoCurto = (p) => String(p || "").replace(/^[A-Za-z]:\\Users\\[^\\]+/i
 function renderPainel() {
   const h = estado.hubAtual;
   $("#painel-vazio").hidden = !!h;
-  $("#painel-hub").hidden = !h;
+  const geral = estado.vista === "geral" && !!h;
+  $("#inicio-geral").hidden = !geral;
+  $("#painel-hub").hidden = !h || geral;
   $("#btn-vazio-novo-hub").hidden = false;
   $("#painel-vazio h2").textContent = estado.hubs.length ? tx("escolhaProjeto") : tx("comeceAdicionandoProjeto");
   if (!h) return;
@@ -2098,6 +2228,11 @@ function renderSkeleton() {
   tabela.append(tb);
   $("#sessoes-vazio").hidden = true;
   $("#sessoes-contador").textContent = "";
+  // os números e a "última" do projeto anterior não valem para este
+  $("#desc-ultima").replaceChildren();
+  $("#btn-ultima").disabled = true;
+  $("#btn-ultima").title = "";
+  $("#rotulo-ultima").textContent = tx("retomarUltima");
   estado.assinaturaHistorico = ""; // o esqueleto apagou as linhas: o próximo render desenha tudo
 }
 
@@ -2113,7 +2248,7 @@ function sessaoEncerrando(s) {
 function statusSessao(s, aberta) {
   if (aberta) {
     const i = aberta.info;
-    const desde = i.estado_desde ? tx("desde", { dataAbsoluta: dataAbsoluta(i.estado_desde) }) : "";
+    const desde = desdeDaAba(aberta) ? tx("desde", { dataAbsoluta: dataAbsoluta(desdeDaAba(aberta)) }) : "";
     const det = detalheDe(i) ? `\n${detalheDe(i)}` : "";
     // da tabela única: o mesmo código e rótulo da célula (os badges st-* foram aposentados; só a dica é usada)
     const k = codigoPartida(aberta);
@@ -3623,9 +3758,11 @@ async function verCheckpoints(s) {
 
 /** Resumo de uma resposta para caber numa linha: sem cercas de código, marcadores nem quebras. */
 function resumoResposta(texto, max = 150) {
-  const t = String(texto || "")
+  const inteiro = String(texto || ""), antes = inteiro.split(/^\s*\|/m)[0];
+  const t = (antes.trim() ? antes : inteiro) // para antes da tabela: sem as linhas ela vira uma frase corrida
     .replace(/```[\s\S]*?(```|$)/g, tx("codigo"))
-    .replace(/^\s{0,3}(#{1,6}|>|[-*+]|\|)\s*/gm, "") // títulos, citações, itens e tabelas no começo da linha
+    .replace(/^\s*\|[\s:|-]+$/gm, "").replace(/^\s*\|.*$/gm, (l) => l.replace(/\|/g, " ")) // tabelas
+    .replace(/^\s{0,3}(#{1,6}\s|>|[-*+]\s)\s*/gm, "") // títulos, citações e itens no começo da linha
     .replace(/\*\*|__|`/g, "")
     .replace(/\s+/g, " ").trim();
   return t.length > max ? `${t.slice(0, max - 1).trimEnd()}…` : t;
@@ -3687,6 +3824,11 @@ ligarBotaoMenu($("#btn-exibir"), () => ({
 function ativarAba(id, { focarTerminal = true, carregar = true } = {}) {
   // janela destacada: só as abas dela (o Início mora na janela principal)
   if (MODO_JANELA && !estado.terminais.has(id)) id = primeiraAbaDaJanela() || id;
+  // as salas cobrem as abas: escolher uma aba com a sala aberta tem de mostrar a aba
+  window.Torre?.fechar({ foco: false });
+  window.OpenBot?.fechar();
+  const entrou = id === "painel" && (estado.abaAtiva !== "painel" || $("#inicio-geral").dataset.vista !== estado.vista);
+  $("#inicio-geral").dataset.vista = id === "painel" ? estado.vista : "";
   estado.abaAtiva = id;
   if (!MODO_JANELA && !retomada.segurarAba && (id === "painel" || estado.terminais.has(id))) espelhoUi.anotar("aba", String(id));
   sincronizarBotaoBordo();
@@ -3713,6 +3855,7 @@ function ativarAba(id, { focarTerminal = true, carregar = true } = {}) {
     carregarContextoAba(t);
   }
   if (id === "painel" && carregar) carregarSessoes();
+  if (entrou && estado.vista === "geral") window.Inicio?.entrar();
   atualizarCursorBlink();
   atualizarTituloJanela();
   pintarBotaoNovaConversa();
@@ -3744,7 +3887,7 @@ function atualizarTituloJanela() {
   const t = estado.terminais.get(estado.abaAtiva);
   const gJanela = MODO_JANELA?.grupo != null ? estado.gruposAbas.get(MODO_JANELA.grupo) : null;
   if (gJanela) base = `${gJanela.nome} · ${NOME_PRODUTO}`; // janela destacada: o nome do grupo (como a janela nativa)
-  else if (estado.abaAtiva === "painel" && estado.hubAtual) base = `${estado.hubAtual.nome} · ${NOME_PRODUTO}`;
+  else if (estado.abaAtiva === "painel" && estado.vista === "projeto" && estado.hubAtual) base = `${estado.hubAtual.nome} · ${NOME_PRODUTO}`;
   else if (t) base = `${rotuloAba(t)} · ${NOME_PRODUTO}`;
   const n = contarEstados(estado.terminais.values());
   const n1 = n.aguarda + n.erro;
@@ -3821,7 +3964,8 @@ const abaEmFoco = (tid) => estado.abaAtiva === tid && document.visibilityState =
 /** A aba está à vista nesta janela: a ativa, ou um painel da grade do grupo em vista (não no Início). */
 const abaAVista = (tid) => document.visibilityState === "visible" && estado.abaAtiva !== "painel" && (estado.abaAtiva === tid || painelDe(tid) >= 0);
 /** "Olhando" = janela do Cais COM FOCO e a aba à vista (não basta a página estar visível num 2º monitor). */
-const olhandoAba = (tid) => document.hasFocus() && abaAVista(tid);
+// Torre e Equipe OpenBot cobrem as abas: com uma delas aberta, nenhuma aba está sendo vista
+const olhandoAba = (tid) => document.hasFocus() && !window.Torre?.aberta() && !window.OpenBot?.aberta() && abaAVista(tid);
 
 /** Painéis da grade que o usuário está olhando (janela com foco) contam como vistos, não só a aba ativa. */
 function marcarPaineisAVista() {
@@ -3973,6 +4117,15 @@ function anunciarPronto(t) {
   }, 10000);
 }
 
+/** Limite de uso: um aviso por limite, e não um por conversa nem por tentativa. Sem som nem aviso do Windows. */
+const limitesAvisados = new Set();
+function avisarLimite(volta) {
+  const chave = String(volta || "").slice(0, 16);
+  if (MODO_JANELA || !chave || limitesAvisados.has(chave)) return;
+  limitesAvisados.add(chave);
+  toast(tx("limiteAviso", { hora: horaDaVolta(volta) }), "info", { sub: tx("limiteAvisoSub"), duracao: 12000 });
+}
+
 /**
  * Transição de código de uma aba (sincronização ou fim da carência). Só N1 avisa; PRONTO só anuncia
  * (agrupado) ao leitor de tela; ATIVO↔SUBAG, LIVRE, ABERTA e FIM normal não fazem nada.
@@ -3980,6 +4133,7 @@ function anunciarPronto(t) {
 function notificarTransicao(t, kAntes, chaveAntes) {
   const i = t.info;
   const k = codigoPartida(t);
+  if (k === "limite" && kAntes !== "limite") avisarLimite(i.limite_volta_em);
   // saiu de N1/PRONTO: o aviso nativo ainda na fila (junção/agrupamento) não sai mais
   if ((ehN1(kAntes) || kAntes === "pronto") && !ehN1(k) && k !== "pronto") {
     nativo.chamar("esquecer", i.tid);
@@ -4069,7 +4223,8 @@ function moverAba(aba, delta) {
   return true;
 }
 
-$("#aba-painel").addEventListener("click", () => ativarAba("painel"));
+$("#aba-painel").addEventListener("click", irParaInicio);
+$("#btn-voltar-inicio").addEventListener("click", irParaInicio);
 $("#abas").addEventListener("keydown", (ev) => {
   const aba = ev.target.closest?.(".aba, .grupo-chip");
   if (!aba || ev.target.closest(".fechar, .gc-menu, .editor-inline")) return;
@@ -4089,7 +4244,7 @@ $("#abas").addEventListener("keydown", (ev) => {
   else if (ev.key === "ArrowLeft") alvo = abas[(i - 1 + abas.length) % abas.length];
   else if (ev.key === "Home") alvo = abas[0];
   else if (ev.key === "End") alvo = abas[abas.length - 1];
-  else if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); return ativar(aba); }
+  else if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); return aba.dataset.aba === "painel" ? irParaInicio() : ativar(aba); }
   else if (ev.key === "F2" && chip) { ev.preventDefault(); return renomearGrupoAba(Number(aba.dataset.grupo)); }
   else if (ev.key === "F2" && aba.dataset.aba !== "painel") {
     ev.preventDefault();
@@ -4371,14 +4526,27 @@ function agendarResize(t, cols, rows) {
   if (abaEmOutraJanela(t)) return;
   t.resizePendente = { c: cols, r: rows };
   clearTimeout(t.timerResize);
-  t.timerResize = setTimeout(() => {
-    const p = t.resizePendente;
-    t.resizePendente = null;
-    if (!p || t.ws?.readyState !== 1) return;
-    if (t.resizeEnviado && t.resizeEnviado.c === p.c && t.resizeEnviado.r === p.r) return;
-    t.resizeEnviado = p;
-    t.ws.send(JSON.stringify({ t: "r", c: p.c, r: p.r }));
-  }, RESIZE_DEBOUNCE_MS);
+  t.timerResize = setTimeout(() => enviarResize(t), RESIZE_DEBOUNCE_MS);
+}
+
+function enviarResize(t) {
+  clearTimeout(t.timerResize);
+  const p = t.resizePendente;
+  t.resizePendente = null;
+  if (!p || t.ws?.readyState !== 1) return;
+  if (t.resizeEnviado && t.resizeEnviado.c === p.c && t.resizeEnviado.r === p.r) return;
+  t.resizeEnviado = p;
+  t.ws.send(JSON.stringify({ t: "r", c: p.c, r: p.r }));
+}
+
+/** A área mudou de uma vez só (Bordo abre ou fecha): ajusta e avisa o agente já. No próximo quadro o terminal nasce na
+ *  largura certa; esperando o ResizeObserver ele aparecia cortado, sumia e só depois quebrava as linhas. */
+function ajustarJa() {
+  for (const t of estado.terminais.values()) {
+    if (!t.host.classList.contains("ativo")) continue;
+    ajustar(t);
+    enviarResize(t);
+  }
 }
 
 /** Fonte do terminal: a mesma pilha de --mono (CSS), 13px e entrelinha 1,2 (respiro sem abrir frestas nas molduras). */
@@ -4459,7 +4627,7 @@ function atalhoNoTerminal(ev) {
   if (ev.key === "Tab") return true;                           // Ctrl+Tab / Ctrl+Shift+Tab
   if (ehBarraInvertida(ev)) return true;                       // Ctrl+\ e Ctrl+Shift+\ (grade)
   if (!ev.shiftKey && emGrade() && /^Digit[1-6]$/.test(ev.code)) return true; // Ctrl+1…6: painel da grade
-  if (ev.shiftKey && /^[twkfaedumo]$/i.test(ev.key)) return true; // Ctrl+Shift+T/W/K/F/A/E/D/U/M/O (O: Equipe OpenBot)
+  if (ev.shiftKey && /^[twkfaedumol]$/i.test(ev.key)) return true; // Ctrl+Shift+T/W/K/F/A/E/D/U/M/O/L (O: Equipe OpenBot; L: Torre)
   return false;
 }
 
@@ -4920,12 +5088,12 @@ function atualizarAba(t) {
   const rot = rotuloAba(t);
   const saiu = est === "claude_saiu";
   const txt = textoEstado(t);
-  const desde = i.estado_desde ? ` ${quando(i.estado_desde)}` : "";
+  const desde = desdeDaAba(t) ? tx("desde", { dataAbsoluta: dataAbsoluta(desdeDaAba(t)) }) : ""; // a hora exata não envelhece na dica
   // no claude_saiu o backend põe o motivo cru em `detalhe`: a aba mostra a versão legível
   const extra = saiu ? `\n${motivoSaida(i.saida?.motivo, i.saida?.codigo)}` : detalheDe(i) ? `\n${detalheDe(i)}` : "";
   const subTxt = textoSubagentes(t);
   const planoTxt = textoSegundoPlano(t);
-  t.aba.title = `${rot} — ${txt}${desde}${extra}${subTxt ? `\n${subTxt}` : ""}${planoTxt ? `\n${planoTxt}` : ""}${i.session_id ? `\n${i.session_id}` : ""}`;
+  t.aba.title = `${rot} — ${txt}${desde}${extra}${subTxt ? `\n${subTxt}` : ""}${planoTxt ? `\n${planoTxt}` : ""}`;
   t.aba.setAttribute("aria-label", `${rot}, ${txt}${subTxt ? `, ${subTxt}` : ""}${planoTxt ? `, ${planoTxt}` : ""}`);
   $(".rotulo", t.aba).textContent = tituloPartida(t);
   // ↳ alias · Nome: o subagente que roda agora (workspace), na cor da pasta
@@ -5072,7 +5240,9 @@ async function fecharTerminal(tid, { confirmar: pedirConfirmacao = true } = {}) 
   if (t.info.vivo && pedirConfirmacao) {
     const rot = rotuloAba(t); // título real da conversa (o mesmo da aba), não o rótulo fixo da abertura
     const nome = nomeAgente(t);
-    const fica = capsDaAba(t).retomar ? tx("conversaContinuaListaRetomar") : "";
+    const naFila = (t.info.fila || []).filter((m) => !m.de).length;
+    const fica = (capsDaAba(t).retomar ? tx("conversaContinuaListaRetomar") : "")
+      + (naFila ? ` ${txp(t.info.session_id && capsDaAba(t).retomar ? "fecharFilaGuardada" : "fecharFilaPerdida", naFila)}` : "");
     const ok = await confirmar({
       titulo: tx("encerrarEsteTerminal"),
       mensagem: claude
@@ -5095,6 +5265,7 @@ async function fecharTerminal(tid, { confirmar: pedirConfirmacao = true } = {}) 
   const vizinha = doGrupo.find((x) => grade.paineis.includes(x)) || doGrupo[0] || ordem[i + 1] || ordem[i - 1] || (MODO_JANELA ? null : "painel");
 
   estado.terminais.delete(tid);
+  window.BotsAba?.esquecer(tid);
   if (typeof Compositor !== "undefined") Compositor.aoFechar(t); // o WebSocket do modo Chat fecha junto
   estado.vistos.delete(tid);
   for (const k of estado.vistosEnviados) if (k.startsWith(`${tid}|`)) estado.vistosEnviados.delete(k);
@@ -5172,7 +5343,7 @@ async function sincronizarTerminaisAgora() {
   // o que outra janela viu sair no meio do turno desde a última sincronização
   estado.saiuNoTurno = lerMapaLocal(CHAVE_SAIU_NO_TURNO, estado.saiuNoTurno);
   let janelaMudou = false; // aba solta destacada/devolvida em outro lugar: a vista (aviso x terminal) muda
-  const CAMPOS = ["vivo", "titulo", "titulo_sessao", "session_id", "estado", "estado_desde", "detalhe", "precisa_de_voce", "claude_ativo", "cli_nome", "visto", "dispensado", "detalhe_codigo",
+  const CAMPOS = ["vivo", "titulo", "titulo_sessao", "session_id", "estado", "estado_desde", "parado_desde", "detalhe", "precisa_de_voce", "claude_ativo", "cli_nome", "visto", "dispensado", "detalhe_codigo", "limite_volta_em",
     "hub_cor", "hub_cor_claro", "janela_id", "hub_nome"];
   for (let info of lista) {
     noServidor.add(info.tid);
@@ -5196,6 +5367,9 @@ async function sincronizarTerminaisAgora() {
       || JSON.stringify(antes.saida ?? null) !== JSON.stringify(info.saida ?? null) || (claudeSaiu(t) && quando(info.saida?.em) !== quando(antes.saida?.em))
       || JSON.stringify(antes.subagentes_ativos ?? []) !== JSON.stringify(info.subagentes_ativos ?? [])
       || JSON.stringify(antes.segundo_plano ?? null) !== JSON.stringify(info.segundo_plano ?? null)
+      || JSON.stringify(antes.pergunta ?? null) !== JSON.stringify(info.pergunta ?? null)
+      || JSON.stringify(antes.fila ?? []) !== JSON.stringify(info.fila ?? [])
+      || JSON.stringify([antes.bots ?? [], antes.bots_passaram ?? [], antes.choques ?? 0]) !== JSON.stringify([info.bots ?? [], info.bots_passaram ?? [], info.choques ?? 0])
       || sigTunelInfo(antes) !== sigTunelInfo(info);
     t.info = info;
     // saída no meio do turno (trabalhando/subagentes → saiu): é ERRO, não FIM
@@ -5205,6 +5379,7 @@ async function sincronizarTerminaisAgora() {
       gravarMapaLocal(CHAVE_SAIU_NO_TURNO, estado.saiuNoTurno);
     }
     registrarSubagentes(t, !existente || estado.primeiraSinc);
+    if (JSON.stringify(antes.bots ?? []) !== JSON.stringify(info.bots ?? [])) window.OpenBot?.presencaMudou();
     confirmarAbertura(t);
     if (olhandoAba(info.tid)) registrarVisto(info); // ativa ou painel da grade à vista
     // carência de 3 s ao virar PRONTO vindo de ATIVO/SUBAG (relógio local: o polling é de 5/15 s)
@@ -5247,6 +5422,8 @@ async function sincronizarTerminaisAgora() {
   renderBordo();
   if (leitor.aberto && leitor.sid) pintarCabecalhoLeitor(); // "Retomar" ↔ "Ir para aba"
   tunelAposSincronizar();
+  window.Torre?.aoSincronizar();
+  window.Inicio?.aoSincronizar();
 }
 
 // janela voltou ao foco: a aba ativa e os painéis da grade à vista contam como vistos
@@ -6318,6 +6495,7 @@ async function verNoHistorico(sid, hubId) {
   dlgBusca.close();
   if (estado.hubAtual?.id !== hubId) await selecionarHub(hubId);
   else if (estado.abaAtiva !== "painel") ativarAba("painel", { carregar: false });
+  mostrarPaginaDoProjeto();
   if (!acharSessao(sid) && !mostrarArquivadas()) {
     // pode estar arquivada: liga o filtro e recarrega
     $("#chk-arquivadas").checked = true;
@@ -6533,6 +6711,7 @@ function hubDoLeitor() {
 async function abrirLeitor(sid, hubId, { turno = null, ateTurno = null, termo = "" } = {}) {
   hubId = hubId ?? estado.hubAtual?.id;
   if (!sid || hubId == null) return;
+  mostrarPaginaDoProjeto();
   if (estado.abaAtiva !== "painel") ativarAba("painel", { carregar: false });
   const mesma = leitor.aberto && leitor.sid === sid && leitor.hubId === hubId && (leitor.ate ?? null) === (ateTurno ?? null) && !leitor.erro;
   const s = acharSessao(sid);
@@ -7074,11 +7253,19 @@ const reabrir = { itens: [], escolhendo: false };
 // destacadas. O servidor abre em levas pequenas (POST /api/restauracao/proximos) e a janela já está à vista.
 // Desligada (Preferências), volta a faixa "Reabrir conversas", agrupada por grupo.
 // -------------------------------------------------------------------------
-const retomada = { ligada: true, emCurso: false, segurarAba: !MODO_JANELA };
+const retomada = { ligada: true, titulo: true, emCurso: false, segurarAba: !MODO_JANELA };
 const PAUSA_LEVA_MS = 350;
 
 async function carregarRetomar() {
   try { retomada.ligada = !!(await api("GET", "/api/preferencias/retomar")).ligada; } catch { /* backend antigo */ }
+  try { retomada.titulo = !!(await api("GET", "/api/preferencias/titulo")).ligada; } catch { /* backend antigo */ }
+}
+
+/** Título automático: usa o `claude` do usuário (modelo leve), então gasta a cota dele. Desligado, vale o primeiro pedido. */
+async function definirTituloAuto(ligada) {
+  try { retomada.titulo = !!(await api("PUT", "/api/preferencias/titulo", { ligada })).ligada; }
+  catch (e) { return toast(e.message, "erro"); }
+  toast(tx(retomada.titulo ? "tituloAutoLigado" : "tituloAutoDesligado"), "ok", { duracao: 3200 });
 }
 
 async function definirRetomar(ligada) {
@@ -7499,7 +7686,7 @@ document.addEventListener("keydown", (ev) => {
   if (altDigito || ehCtrlAltDigito(ev)) {
     if (dialogo || (emCampo && !noTerminal)) return;
     const n = Number(ev.code.slice(5));
-    if (n === 0) { if (!MODO_JANELA) { ev.preventDefault(); ativarAba("painel"); } return; }
+    if (n === 0) { if (!MODO_JANELA) { ev.preventDefault(); irParaInicio(); } return; }
     const alvo = entradasFaixa()[n - 1];
     if (alvo) { ev.preventDefault(); fecharMenuContexto(false); irParaEntrada(alvo); }
     return;
@@ -7525,7 +7712,7 @@ document.addEventListener("keydown", (ev) => {
     return;
   }
   if (!noTerminal && !emCampo && !ev.shiftKey && tecla === "a" && !ev.defaultPrevented
-      && estado.abaAtiva === "painel" && estado.hubAtual
+      && estado.abaAtiva === "painel" && estado.vista === "projeto" && estado.hubAtual
       && (document.activeElement === document.body || $("#painel-hub").contains(document.activeElement))) {
     ev.preventDefault();
     return selecionarTodas();
@@ -7585,6 +7772,12 @@ document.addEventListener("keydown", (ev) => {
     ev.preventDefault();
     fecharMenuContexto(false);
     return window.OpenBot.alternar();
+  }
+  // Ctrl+Shift+L: Modo Torre (static/torre.js)
+  if (ev.shiftKey && tecla === "l" && window.Torre) {
+    ev.preventDefault();
+    fecharMenuContexto(false);
+    return window.Torre.alternar();
   }
   if (noTerminal && !ev.shiftKey) return; // Ctrl+T/W/K sem Shift ficam com o terminal
   if (ev.shiftKey && !noTerminal && !["t", "w", "k"].includes(tecla)) return;
@@ -8691,10 +8884,11 @@ function pintarPasse(t) {
   const semGpu = webglLigado() && !!t.webglFalhou;
   const podeChat = typeof Chat !== "undefined" && (Chat.pode(t) || Chat.ligado(t));
   const chatOn = podeChat && Chat.ligado(t);
+  const msgOn = !shell && typeof Compositor !== "undefined" && Compositor.visivel(t);
   const rotEst = rotuloEstado(t, k);
   const detN1 = ehN1(k) ? detalheCurto(t, 140) : "";
   const sp = i.segundo_plano || null;
-  const sig = JSON.stringify([k, rotEst, detN1, sp?.subagentes || 0, sp?.shells || 0, textoSegundoPlano(t), shell, i.cli, i.cli_nome, hub?.nome, hub?.pasta, branch, modelo, custo, duracao, nArq, ler, gaveta.aberta, g?.layout ?? "1", g?.id ?? null, semGpu, idiomaAtual(), sigSubagentes(t), sigTunel(t), abaLigavel(t), podeChat, chatOn]);
+  const sig = JSON.stringify([k, rotEst, detN1, sp?.subagentes || 0, sp?.shells || 0, textoSegundoPlano(t), shell, i.cli, i.cli_nome, hub?.nome, hub?.pasta, branch, modelo, custo, duracao, nArq, ler, gaveta.aberta, g?.layout ?? "1", g?.id ?? null, semGpu, idiomaAtual(), sigSubagentes(t), sigTunel(t), abaLigavel(t), podeChat, chatOn, window.BotsAba?.sig(t), msgOn]);
   if (p.dataset.sig === sig) return;
   p.dataset.sig = sig;
 
@@ -8725,6 +8919,7 @@ function pintarPasse(t) {
     seg(tx("rotAgente"), [shell ? icone("terminal") : glifoAgente({ cli: i.cli, nome: i.cli_nome }), el("span", { class: "ps-nome" }, shell ? tx("terminal") : nomeAgente(t))], { classe: "ps-agente" }),
     // logo depois do agente: o cartão corta pelo fim quando o painel estreita, e quem roda agora não pode sumir
     segSub,
+    window.BotsAba?.segmento(t) || null,
     segPlano,
     hub ? seg(tx("rotProjeto"), el("span", { class: "ps-trunc" }, hub.nome), { titulo: hub.pasta, classe: "ps-projeto" }) : null,
     // branch e arquivos levam ícone: no cartão compacto (grade) os rótulos somem e o valor precisa se explicar
@@ -8764,6 +8959,12 @@ function pintarPasse(t) {
     semGpu ? el("span", { class: "ps-dom", title: tx("gpuIndisponivelDom"), "aria-label": tx("gpuIndisponivelDom") }, "DOM") : null,
     hub ? botaoPasse("code", tx("abrirProjetoVsCode"), () => abrirExterno("vscode", hub.pasta), { class: "btn-icone btn-icone-xs ps-acao ps-sec" }) : null,
     hub ? botaoPasse("folder", tx("abrirPastaExplorer"), () => abrirExterno("pasta", hub.pasta), { class: "btn-icone btn-icone-xs ps-acao ps-sec" }) : null,
+    // caixa de mensagem: fila, snippets, @arquivo e envio a várias abas (antes só por Ctrl+Shift+M)
+    !shell && typeof Compositor !== "undefined" ? (() => {
+      const b = el("button", { class: "btn btn-sm ps-chat ps-msg", type: "button", "aria-pressed": msgOn ? "true" : "false", title: tx("msgBotaoDica") }, icone("send"), el("span", {}, tx("msgBotao")));
+      b.addEventListener("click", () => { if (estado.abaAtiva !== i.tid) ativarAba(i.tid); Compositor.alternar(b.getAttribute("aria-pressed") !== "true"); });
+      return b;
+    })() : null,
     // modo Chat: a conversa como chat por cima do terminal, com a caixa de mensagem (sem precisar do atalho)
     podeChat ? (() => {
       const b = el("button", {
@@ -8801,9 +9002,9 @@ setInterval(() => {
 //   Âmbar só na célula do Agora quando a aba está em AGUARDA ou ERRO (a do cabeçalho fica apagada).
 // =========================================================================
 const BORDO_LARG = { min: 280, max: 440, padrao: 320 };
-const BORDO_SOBREPOR_ABAIXO = 1100;
+const BORDO_SOBREPOR_ABAIXO = 900; // com o Bordo ao lado ainda sobram ~580 px (umas 70 colunas) de terminal
 const BORDO_CICLO_MS = 4000;
-const BORDO_SECOES = ["agora", "grupo", "tripulacao", "recap", "arquivos", "git", "anexos", "contexto", "tunel"];
+const BORDO_SECOES = ["agora", "openbot", "grupo", "tripulacao", "recap", "provas", "arquivos", "git", "anexos", "contexto", "tunel"];
 // estado por janela: a destacada guarda o seu (o localStorage é o mesmo da principal)
 const chaveBordo = (k) => (MODO_JANELA ? `${k}:janela` : k);
 const fmtHoraCurta = formatadorIntl((l) => new Intl.DateTimeFormat(l, { hour: "2-digit", minute: "2-digit" }));
@@ -8849,6 +9050,7 @@ function definirLarguraBordo(w, gravar = true) {
 
 /** Abre o contêiner na vista pedida ("bordo" | "tunel"). Trocar de vista com ele aberto não muda a largura. */
 function mostrarBordo(vista = "bordo") {
+  const abriu = $("#bordo").hidden;
   bordo.vista = vista;
   bordo.aberto = true;
   armazenamento.gravar(chaveBordo("co-bordo"), "1");
@@ -8857,6 +9059,8 @@ function mostrarBordo(vista = "bordo") {
   $("#bordo-vista").hidden = vista !== "bordo";
   $("#gaveta-tunel").hidden = vista !== "tunel";
   $("#bordo").hidden = false;
+  if (abriu) ajustarJa();
+  if (abriu) chegar($(vista === "bordo" ? "#bordo-vista" : "#gaveta-tunel"), { x: 16 }); // só o conteúdo: a largura do terminal muda uma vez
   bordo.sigs = {};
   bordo.sigCab = "";
   for (const t of estado.terminais.values()) pintarPasse(t); // botão do Bordo no canhoto (aria-pressed)
@@ -8872,6 +9076,7 @@ function fecharBordo({ focarTerminal = true } = {}) {
   tunel.gaveta.aberta = false;
   armazenamento.gravar(chaveBordo("co-bordo"), "0");
   $("#bordo").hidden = true;
+  ajustarJa();
   for (const t of estado.terminais.values()) pintarPasse(t);
   sincronizarBotaoBordo();
   const t = estado.terminais.get(estado.abaAtiva);
@@ -9003,7 +9208,10 @@ function pintarSecaoBordo(nome, res) {
   $(".bo-sec-sub", sec).textContent = res.sub || "";
   $(".bo-sec-n", sec).textContent = res.contador || "";
   $(".bo-sec-extra", sec).replaceChildren(...(res.extra ? [res.extra] : []));
-  $(".bo-sec-corpo", sec).replaceChildren(...res.nos.filter(Boolean));
+  const corpo = $(".bo-sec-corpo", sec);
+  const foco = corpo.contains(document.activeElement) ? document.activeElement : null; // o campo é o mesmo nó: não perde o foco
+  corpo.replaceChildren(...res.nos.filter(Boolean));
+  if (foco && corpo.contains(foco)) foco.focus({ preventScroll: true });
 }
 
 const vazioBordo = (msg) => el("p", { class: "bo-vazio" }, msg);
@@ -9024,7 +9232,9 @@ function secaoAgora({ t, r }) {
   const rot = rotuloEstado(t, k);
   const a = r?.agora || {};
   const det = ehN1(k) ? (detalheDe(t.info) || rot) : "";
-  const nos = [el("div", { class: "bo-estado" }, celulaCodigo(k, { attrs: { role: "img", "aria-label": rot } }), el("span", { class: "bo-estado-rot" }, rot))];
+  const nos = [el("div", { class: "bo-estado" }, celulaCodigo(k, { attrs: { role: "img", "aria-label": rot } }),
+    // "ATIVO trabalhando" e "LIVRE livre" dizem o mesmo duas vezes: a frase só entra quando acrescenta algo
+    (k === "ativo" || k === "livre") && rot === tx(ESTADOS[k].rotulo) ? null : el("span", { class: "bo-estado-rot" }, rot))];
   if (ehN1(k)) {
     // o único âmbar do Bordo: a mesma célula do estado, com o pedido inteiro ao lado
     nos.push(el("div", { class: "bo-pedido" },
@@ -9039,7 +9249,7 @@ function secaoAgora({ t, r }) {
   } else if ((k === "pronto" || k === "livre") && a.ultima_resposta) {
     nos.push(el("p", { class: "bo-resposta" }, resumoResposta(a.ultima_resposta, 280)));
   }
-  if (a.ultimo_prompt) nos.push(el("p", { class: "bo-voce", title: a.ultimo_prompt }, el("span", { class: "bo-rot" }, tx("bordoVoce")), ` “${a.ultimo_prompt}”`));
+  if (a.ultimo_prompt) nos.push(el("p", { class: "bo-voce", title: a.ultimo_prompt }, el("span", { class: "bo-rot" }, pedidoDe(a.ultimo_prompt).rot), ` “${pedidoDe(a.ultimo_prompt).texto}”`));
   const tempo = tempoCurto(desdeDaAba(t));
   return { titulo: tx("bordoAgora"), contador: tempo, nos, sig: [k, rot, det, a, tempo] };
 }
@@ -9124,7 +9334,7 @@ function secaoRecap({ t, r }) {
     nos.push(el("ol", { class: "bo-fio" }, ...rc.turnos.map((x) => {
       const pedido = x.compactacao ? tx("bordoTurnoCompactacao") : cortarTexto(x.prompt, 60);
       const resp = x.resposta ? resumoResposta(x.resposta, 90) : "…";
-      const meta = [x.arquivos ? txp("bordoNArquivos", x.arquivos) : null, x.comandos ? txp("bordoNComandos", x.comandos) : null].filter(Boolean).join(" · ");
+      const meta = [x.arquivos ? txp("bordoNArquivos", x.arquivos) : null, x.comandos ? txp("bordoNComandos", x.comandos) : null, x.interrompido ? tx("bordoInterrompido") : null].filter(Boolean).join(" · ");
       return el("li", { class: "bo-fio-l", title: [x.prompt, x.resposta].filter(Boolean).join("\n→ ") },
         el("span", { class: "bo-fio-n" }, String(x.n)),
         el("span", { class: "bo-fio-txt" }, el("span", { class: "bo-fio-p" }, pedido), el("span", { class: "bo-fio-seta", "aria-hidden": "true" }, " → "), resp),
@@ -9617,7 +9827,7 @@ function secaoTunel({ t }) {
   };
 }
 
-const SECOES_BORDO = { agora: secaoAgora, grupo: secaoGrupo, tripulacao: secaoTripulacao, recap: secaoRecap, arquivos: secaoArquivos, git: secaoGit, anexos: secaoAnexos, contexto: secaoContexto, tunel: secaoTunel };
+const SECOES_BORDO = { openbot: (c) => window.BotsAba?.secaoBots(c), provas: (c) => window.BotsAba?.secaoProvas(c), agora: secaoAgora, grupo: secaoGrupo, tripulacao: secaoTripulacao, recap: secaoRecap, arquivos: secaoArquivos, git: secaoGit, anexos: secaoAnexos, contexto: secaoContexto, tunel: secaoTunel };
 
 function pintarCabBordo(t) {
   const k = t ? codigoPartida(t) : null;
@@ -9899,6 +10109,7 @@ function seloCanal(t, c) {
   },
     el("span", { class: "tun-selo-marca", "aria-hidden": "true" }),
     c.pausado ? icone("pause", "ic tun-selo-ic") : icone("tunel", "ic tun-selo-ic"),
+    el("span", { class: "tun-selo-rot" }, tx("tunel")),
     el("span", { class: "tun-selo-n" }, String(c.n_membros)));
   pintarCorCanal(b, c);
   b.addEventListener("click", () => abrirGavetaTunel(c.id, { tid: t.info.tid }));
@@ -10829,6 +11040,7 @@ function acoesPaleta() {
   }
   itens.push(...acoesGrupoPaleta());
   itens.push(...acoesTunelPaleta());
+  if (window.Torre) itens.push(...window.Torre.acoesPaleta());
   if (window.OpenBot) itens.push(...window.OpenBot.acoesPaleta());
   itens.push(
     { rotulo: gaveta.aberta ? tx("bordoOcultar") : tx("bordoMostrar"), icone: "files", atalho: "Ctrl Shift E", busca: tx("bordoBusca"), acao: () => alternarGaveta() },
@@ -10857,6 +11069,7 @@ function acoesPaleta() {
       ? [{ rotulo: tx("dispensarErro"), icone: "check", busca: tx("dispensarErroDica"), acao: () => dispensarErro(estado.terminais.get(estado.abaAtiva)) }] : []),
     { rotulo: temaAtual() === "claro" ? tx("temaEscuro") : tx("temaClaro"), icone: temaAtual() === "claro" ? "moon" : "sun", busca: tx("alternarTemaAparencia"), acao: () => aplicarTema(temaAtual() === "claro" ? "escuro" : "claro", true) },
     { rotulo: tx("adicionarProjeto"), icone: "folder-plus", busca: tx("novoProjetoPasta"), acao: () => abrirDialogoHub(null) },
+    { rotulo: tx("preferencias"), icone: "gear", busca: tx("preferenciasBusca"), acao: () => { const recolhida = lateralRecolhida(); if (recolhida) recolherLateral(false, { focar: false }); setTimeout(() => $("#btn-preferencias").click(), recolhida ? 300 : 0); } },
     { rotulo: tx("atalhosTeclado"), icone: "keyboard", busca: tx("teclasAjuda"), acao: () => $("#dlg-atalhos").showModal() },
   );
   return itens;
@@ -11880,7 +12093,7 @@ $("#dlg-voz").addEventListener("close", () => {
 
 // ---- push (WebSocket): /ws/eventos → sincroniza na hora; o polling vira rede de segurança ----------------
 //   Qualquer mensagem (evento, subagente, aba aberta/fechada, visto, dispensado, túnel, ressincronizar, olá)
-//   → /api/terminais com debounce de 150 ms. Janela oculta: sincroniza direto (o WebView estrangula
+//   → /api/terminais na hora; o que chega nos 150 ms seguintes vira uma consulta só, no fim. Janela oculta: sincroniza direto (o WebView estrangula
 //   setTimeout em janela minimizada — exatamente o caso do N1 sem foco). Sem mensagem por 45 s (o ping vem
 //   a cada ~20 s), erro ou fechamento: o polling volta ao ritmo normal e o socket é refeito com espera crescente.
 //   WebSocket e não SSE: todas as janelas do app dividem o mesmo perfil do WebView2, e um EventSource aberto
@@ -11909,6 +12122,8 @@ function ligarPush() {
     if (!m || m.tipo === "ping") return;
     if (m.tipo === "openbot") { window.OpenBot?.aoPush(m); return; } // Equipe OpenBot: contador e aviso, sem sincronizar abas
     if (m.tipo === "ativar_aba") ativarAbaPeloProtocolo(m);
+    window.Torre?.aoPush(m);
+    if (m.tipo === "bots") window.BotsAba?.aoPush(m); // e segue: a sincronização das abas traz quem está em cada uma
     if (["aba_aberta", "aba_fechada", "ola", "ressincronizar"].includes(m.tipo)
       || (m.tipo === "evento" && ["SessionStart", "SessionEnd", "Stop", "UserPromptSubmit"].includes(m.evento))) push.sessoes = true;
     sincronizarPeloPush();
@@ -11951,6 +12166,7 @@ function vigiarPush() {
 function sincronizarPeloPush() {
   const rodar = () => {
     push.timer = 0;
+    push.ultima = performance.now();
     const sessoes = push.sessoes;
     push.sessoes = false;
     sincronizarTerminais().then(() => {
@@ -11958,7 +12174,11 @@ function sincronizarPeloPush() {
     }).catch(() => {});
   };
   if (document.visibilityState !== "visible") { clearTimeout(push.timer); rodar(); return; } // sincronizarTerminais já junta chamadas
-  if (!push.timer) push.timer = setTimeout(rodar, PUSH_DEBOUNCE_MS);
+  if (push.timer) return;
+  // o primeiro aviso depois de um silêncio não espera: só a rajada junta
+  const falta = PUSH_DEBOUNCE_MS - (performance.now() - (push.ultima ?? -Infinity));
+  if (falta <= 0) rodar();
+  else push.timer = setTimeout(rodar, falta);
 }
 
 /** "Marcar todas como vistas" (paleta): o servidor marca todas as abertas no estado atual. */
@@ -12070,8 +12290,8 @@ document.addEventListener("visibilitychange", () => {
   // selecionarHub ativa o Início de forma síncrona e só depois espera a lista de Conversas; as abas da última
   // execução entram em levas em paralelo, com a janela já à vista (a splash sai agora)
   let hubPronto = null;
-  if (salvo && estado.hubs.find((h) => h.id === salvo)) hubPronto = selecionarHub(salvo);
-  else if (estado.hubs.length) hubPronto = selecionarHub(estado.hubs[0].id);
+  if (salvo && estado.hubs.find((h) => h.id === salvo)) hubPronto = selecionarHub(salvo, { noInicio: true });
+  else if (estado.hubs.length) hubPronto = selecionarHub(estado.hubs[0].id, { noInicio: true });
   retomarOuOferecer();
   if (hubPronto) await hubPronto;
   agendarPolling();

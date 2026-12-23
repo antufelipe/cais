@@ -24,7 +24,7 @@ Technical reference (agents, data, variables, limitations): [Technical details](
 | **Topic** | a group of conversations in a Project ("New login", "Queue incident"). |
 | **Duplicate** | create a new conversation from another, from the end or from a turn; the original doesn't change. |
 | **backup** | automatic copy of each conversation, taken every turn; the app restores it if the agent deletes the original. |
-| **Timeline** | a conversation's checkpoints, one per turn. |
+| **Timeline** | a conversation's checkpoints, one per turn. Opens from **Go back to a point…**. |
 
 ## 2. Supported agents
 
@@ -88,8 +88,8 @@ Actions appear according to what the agent allows (all of them work for Claude C
 | **Read the conversation** without opening the agent | click or Enter on the row (eye icon). The reader shows prompts and replies by turn, with search (Ctrl+F), copy message and copy the conversation as Markdown |
 | **Resume** where it stopped | **Resume** button |
 | **Duplicate** (new conversation from this one) | **Duplicate** button/menu |
-| **Duplicate from a turn** | in the reader, on the turn header, or in **Timeline… → Duplicate up to here** |
-| **Read up to a turn** | **Timeline… → Read up to here** |
+| **Duplicate from a turn** | in the reader, on the turn header, or in **Go back to a point… → Duplicate up to here** |
+| **Read up to a turn** | **Go back to a point… → Read up to here** |
 | **Rename** | F2, double-click the title or menu → Rename (empty returns to the automatic title) |
 | **Archive** | menu → Archive; **Show archived** brings it back |
 | **Resume last** | button in the Project header |
@@ -149,9 +149,13 @@ Off by default; Portuguese only. Turn it on in **Preferences › Voice › Voice
 | Ctrl+W | close the current tab (outside the terminal) |
 | Ctrl+K | **Go to…** palette: Project, tab, conversation or action |
 | Ctrl+Tab / Ctrl+Shift+Tab | next / previous group (or loose tab) |
-| Ctrl+Shift+T / W / K | same as Ctrl+T/W/K, also from inside the terminal |
+| Ctrl+Shift+T | new conversation choosing the agent, also from inside the terminal |
+| Ctrl+Shift+W / K | same as Ctrl+W / Ctrl+K, also from inside the terminal |
 | Alt+Shift+← / → | move the tab |
 | Ctrl+Shift+F | search all conversations |
+| Ctrl+Shift+L | open/close **Tower** mode: every tab on one screen ([details](tower.md)) |
+| Ctrl+Shift+M | show/hide the message box of the tab ([details](composer.md)) |
+| Ctrl+Shift+O | open/close the **OpenBot team** ([details](openbot.md)) |
 | Ctrl+Shift+E | show/hide **Bordo** (the panel to the right of the tab) |
 | Ctrl+Shift+U | open Bordo in the **Tunnel** view |
 | Ctrl+Shift+A | next tab waiting on you |
@@ -190,4 +194,5 @@ To start from scratch, close the app and delete `%LOCALAPPDATA%\Cais`.
 | The attachment went to another folder | without permission to create `C:\Cais`, the app uses `%LOCALAPPDATA%\Cais\anexos`; to choose, set `CO_ANEXOS_DIR`. The attachment notice has "Show in folder" |
 | Paste does nothing | the clipboard has no text or image (the app tells you); if it's text from an app with its own format, copy it again as text |
 | Clicking the Windows toast doesn't open the tab | the `cais://` protocol isn't registered or points to another folder: run `.\Iniciar-Cais.ps1 -Atalho` again. With Cais closed, the click just opens the app |
+| A conversation runs in the background (`claude --bg`) | the tab opens it with `claude attach`, and its state comes from what Claude writes to disk. Closing the tab or Cais only detaches: the conversation keeps working. After Cais restarts, that conversation keeps the old address of the tunnel: `pares`, `enviar` and topic cards only work again in a new or resumed conversation |
 | A tab says the server disconnected | the app reconnects by itself; if the server restarted, it restores the tabs (or offers to reopen them, with "pick up where I left off" off) |

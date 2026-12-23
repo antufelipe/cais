@@ -1,4 +1,4 @@
-"""Nome do produto e onde o app guarda seus dados (fora do git por padrão).
+r"""Nome do produto e onde o app guarda seus dados (fora do git por padrão).
 
 Dados em `%LOCALAPPDATA%\Cais` por padrão (override: `CO_DATA_DIR`)."""
 

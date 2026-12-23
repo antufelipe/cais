@@ -137,8 +137,9 @@
   display: inline-flex; align-items: center; height: 20px; padding: 0 6px; flex: none; border-radius: var(--raio-xs);
   background: var(--alerta); color: var(--sobre-alerta); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap;
 }
-.ob-conversar { position: absolute; top: var(--e-2); right: var(--e-2); opacity: 0; transition: opacity var(--rapido); pointer-events: none; }
-.ob-cartao:hover .ob-conversar, .ob-cartao:focus-within .ob-conversar { opacity: 1; }
+/* sempre à vista: conversar é o que se faz com um bot (o clique é o do cartão inteiro) */
+.ob-conversar { position: absolute; top: var(--e-2); right: var(--e-2); pointer-events: none; }
+.ob-cartao:hover .ob-conversar { background: var(--sup-3); }
 
 /* carregando: esqueleto parado (nada se move fora do trabalho) */
 .ob-esqueleto { cursor: default; }

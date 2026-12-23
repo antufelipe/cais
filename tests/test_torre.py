@@ -1,0 +1,341 @@
+"""Limite de uso como estado próprio, linha do tempo e assuntos do Modo Torre (co/limite.py, co/torre.py)."""
+
+from __future__ import annotations
+
+import time
+from datetime import datetime
+from unittest import mock
+
+from tests.base import TesteIsolado
+from tests.fakes import TesteApi, a, escrever_jsonl, u
+
+from co import estado, limite, sessions, torre
+
+
+def em(ano, mes, dia, h, m=0) -> float:
+    return datetime(ano, mes, dia, h, m).timestamp()
+
+
+class LimiteTests(TesteIsolado):
+    def test_le_a_hora_da_volta(self):
+        q = em(2026, 10, 5, 14, 0)
+        casos = {
+            "You've hit your session limit · resets 6:10pm (America/Sao_Paulo)": em(2026, 10, 5, 18, 10),
+            "resets 1am": em(2026, 10, 6, 1),
+            "resets 12am": em(2026, 10, 6, 0),
+            "resets 12:30pm": em(2026, 10, 6, 12, 30),
+            "weekly limit · resets Oct 11, 10pm (X)": em(2026, 10, 11, 22),
+            "resets 18:10": em(2026, 10, 5, 18, 10),
+            "resets 1:58pm": em(2026, 10, 5, 13, 58),  # acabou de passar: não é amanhã
+        }
+        for frase, esperado in casos.items():
+            self.assertEqual(limite.volta_em(frase, q), esperado, frase)
+        self.assertEqual(limite.volta_em("resets Jan 2, 9am", em(2026, 12, 30, 9)), em(2027, 1, 2, 9))
+
+    def test_sem_hora_legivel(self):
+        for frase in (None, "", "limit reached", "resets soon", "resets 5", "resets 13pm", "resets Feb 31, 9am"):
+            self.assertIsNone(limite.volta_em(frase, em(2026, 10, 5, 14)), frase)
+
+
+def evs(*itens):
+    """[(tipo, ts, payload)] do mais velho ao mais novo → lista decrescente, como o store devolve."""
+    return [{"id": i, "tipo": t, "ts": estado.iso(ts), "payload": p} for i, (t, ts, p) in enumerate(itens, 1)][::-1]
+
+
+class EstadoLimiteTests(TesteIsolado):
+    Q = em(2026, 10, 5, 14, 0)
+    FALHA = {"error": "rate_limit", "last_assistant_message": "You've hit your session limit · resets 3pm"}
+
+    def est(self, eventos, agora):
+        return estado.calcular(eventos, vivo=True, criado_em=0.0, agora=agora)
+
+    def test_limite_nao_e_erro_nem_pede_voce(self):
+        r = self.est(evs(("UserPromptSubmit", self.Q - 60, {"prompt": "x"}), ("StopFailure", self.Q, self.FALHA)), self.Q + 5)
+        self.assertEqual((r["estado"], r["limite_volta_em"]), ("limite", estado.iso(em(2026, 10, 5, 15))))
+        self.assertNotIn("limite", estado.PRECISA_DE_VOCE)
+
+    def test_insistir_nao_recomeca(self):
+        r = self.est(evs(("StopFailure", self.Q, self.FALHA), ("UserPromptSubmit", self.Q + 60, {"prompt": "y"}),
+                         ("StopFailure", self.Q + 61, self.FALHA)), self.Q + 70)
+        self.assertEqual(r["estado_desde"], estado.iso(self.Q))
+
+    def test_voltou_e_nao_retomou_vira_erro_estavel(self):
+        e = evs(("StopFailure", self.Q, self.FALHA))
+        volta = em(2026, 10, 5, 15)
+        self.assertEqual(self.est(e, volta + 60)["estado"], "limite", "o Claude retoma sozinho em 1 a 2 min")
+        r1, r2 = self.est(e, volta + 400), self.est(e, volta + 9000)
+        self.assertEqual((r1["estado"], r1["detalhe_codigo"]), ("erro", "limite_voltou"))
+        self.assertEqual(r1["estado_desde"], r2["estado_desde"])
+
+    def test_retomou(self):
+        r = self.est(evs(("StopFailure", self.Q, self.FALHA), ("Stop", self.Q + 4000, {"last_assistant_message": "fim"})), self.Q + 5000)
+        self.assertEqual((r["estado"], r["limite_volta_em"]), ("concluido", None))
+
+
+class SegmentosTests(TesteIsolado):
+    def seg(self, itens, inicio, agora, **k):
+        return [(s["k"], s["de"], s["ate"]) for s in torre.segmentos(
+            [{"id": i, "ts": ts, "k": kk, "tipo": "x"} for i, (ts, kk) in enumerate(itens)], inicio, agora, **k)]
+
+    def test_turnos_viram_trechos_e_a_janela_corta(self):
+        self.assertEqual(self.seg([(0, "ativo"), (50, "livre"), (80, "ativo"), (90, "ativo")], 20, 100),
+                         [("ativo", 20, 50), ("livre", 50, 80), ("ativo", 80, 100)])
+
+    def test_resposta_a_permissao_fecha_a_espera(self):
+        self.assertEqual(self.seg([(0, "ativo"), (10, "aguarda"), (100, "livre")], 0, 120, respostas=[30]),
+                         [("ativo", 0, 10), ("aguarda", 10, 30), ("ativo", 30, 100), ("livre", 100, 120)])
+        s = torre.segmentos([{"ts": 10, "k": "aguarda"}, {"ts": 100, "k": "livre"}], 0, 120)
+        self.assertTrue(s[0]["incerto"], "sem saber quando respondeu, a tela não pode afirmar")
+
+    def test_estado_atual_vence(self):
+        self.assertEqual(self.seg([(0, "ativo")], 0, 100, atual=("livre", 40)), [("ativo", 0, 40), ("livre", 40, 100)])
+        self.assertEqual(self.seg([], 0, 100, atual=("livre", 90)), [("livre", 90, 100)])
+
+
+class BaseTorre(TesteApi):
+    def setUp(self) -> None:
+        super().setUp()
+        self.tid = self.abrir()["tid"]
+        self.sid = self.app.state.terminais.obter(self.tid).lancamento.session_id
+        self.hook(self.tid, "SessionStart", self.sid, source="startup")
+
+    def eu(self, metodo, rota, tid=None, **k):
+        return self.cli.request(metodo, f"/api/torre/eu/{rota}", headers={"X-CO-Tid": tid or self.tid}, **k)
+
+    def assunto(self, tid=None, **campos):
+        r = self.eu("POST", "assunto", tid, json=campos)
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def outro_projeto(self):
+        pasta = self.tmp / "outro"
+        pasta.mkdir()
+        hid = self.cli.post("/api/hubs", json={"nome": "B", "pasta": str(pasta)}).json()["id"]
+        r = self.cli.post(f"/api/hubs/{hid}/terminais", json={"modo": "novo"}).json()
+        return hid, pasta, r["tid"]
+
+
+class TorreApiTests(BaseTorre):
+    def test_visao_geral(self):
+        self.hook(self.tid, "UserPromptSubmit", self.sid, prompt="arruma o login")
+        self.hook(self.tid, "Stop", self.sid, last_assistant_message="login arrumado")
+        r = self.cli.get("/api/torre").json()
+        aba = r["abas"][self.tid]
+        self.assertEqual((aba["ultimo_prompt"], aba["ultima_resposta"]), ("arruma o login", "login arrumado"))
+        self.assertEqual(r["feed"][0]["k"], "pronto")
+        self.assertTrue(aba["segmentos"])
+
+    def test_feed_conta_o_limite_uma_vez(self):
+        volta = time.strftime("%I:%M%p", time.localtime(time.time() + 3600)).lower()
+        for _ in range(4):
+            self.hook(self.tid, "StopFailure", self.sid, error="rate_limit", last_assistant_message=f"limit · resets {volta}")
+        r = self.cli.get("/api/torre").json()
+        self.assertEqual([x["k"] for x in r["feed"]], ["limite"])
+        t = self.terminais()[self.tid]
+        self.assertEqual(t["estado"], "limite")
+        self.assertTrue(t["limite_volta_em"])
+
+    def test_vista_segura_a_permissao_e_fechar_solta(self):
+        self.assertLessEqual(self.app.state.torre_vista_ate, time.monotonic())
+        self.cli.get("/api/torre?vista=1")
+        self.assertGreater(self.app.state.torre_vista_ate, time.monotonic())
+        self.cli.delete("/api/torre/vista")
+        self.assertEqual(self.app.state.torre_vista_ate, 0.0)
+
+    def test_pedido_aberto_aparece(self):
+        self.app.state.pendentes.abrir(self.tid, {"tool_name": "Bash", "tool_input": {"command": "npm test"}}, segurar=True)
+        p = self.cli.get("/api/torre").json()["pedidos"][self.tid]
+        self.assertEqual(len(p), 1)
+
+
+class HistoriaTests(BaseTorre):
+    def test_segue_a_conversa_na_aba_nova(self):
+        self.hook(self.tid, "UserPromptSubmit", self.sid, prompt="ontem à noite")
+        self.app.state.terminais.remover(self.tid) if hasattr(self.app.state.terminais, "remover") else None
+        self.cli.delete(f"/api/terminais/{self.tid}")
+        novo = self.abrir(modo="resume", session_id=self.sid)["tid"]
+        self.hook(novo, "SessionStart", self.sid, source="resume")
+        a = self.cli.get("/api/torre").json()["abas"][novo]
+        self.assertEqual(a["ultimo_prompt"], "ontem à noite")
+
+    def test_app_fechado_no_meio_do_turno_nao_vira_trabalho(self):
+        from co import torre
+        agora = time.time()
+        self.store.conn.execute("DELETE FROM eventos")
+        for tid, tipo, h in (("velha", "UserPromptSubmit", 8), ("nova", "SessionStart", 1)):
+            self.store.conn.execute("INSERT INTO eventos (session_id, tipo, ts, payload_json, tid) VALUES (?, ?, ?, '{}', ?)",
+                                    (self.sid, tipo, estado.iso(agora - h * 3600), tid))
+        self.store.conn.commit()
+        itens = torre.Linha(lambda: self.store).da_aba("nova", self.sid)
+        segs = torre.segmentos(itens, agora - 24 * 3600, agora)
+        self.assertLess(sum(s["ate"] - s["de"] for s in segs if s["k"] == torre.ATIVO), 5)
+
+    def _horas_ativo(self, *eventos, arquivo=None):
+        from co import torre
+        agora = time.time()
+        self.store.conn.execute("DELETE FROM eventos")
+        for tid, tipo, h, carga in eventos:
+            self.store.conn.execute("INSERT INTO eventos (session_id, tipo, ts, payload_json, tid) VALUES (?, ?, ?, ?, ?)",
+                                    (self.sid, tipo, estado.iso(agora - h * 3600), carga, tid))
+        self.store.conn.commit()
+        segs = torre.segmentos(torre.Linha(lambda: self.store, lambda sid: arquivo).da_aba("nova", self.sid), agora - 24 * 3600, agora)
+        return round(sum(s["ate"] - s["de"] for s in segs if s["k"] == torre.ATIVO) / 3600, 1)
+
+    def test_aba_sem_evento_proprio_nao_repete_a_historia(self):
+        from co import torre
+        self.store.conn.execute("DELETE FROM eventos")
+        for tipo, h in (("UserPromptSubmit", 5), ("Stop", 4)):
+            self.store.conn.execute("INSERT INTO eventos (session_id, tipo, ts, payload_json, tid) VALUES (?, ?, ?, '{}', 'velha')",
+                                    (self.sid, tipo, estado.iso(time.time() - h * 3600)))
+        self.store.conn.commit()
+        linha = torre.Linha(lambda: self.store)
+        self.assertEqual(len(linha.da_aba("nova", self.sid)), 2)
+        self.hook("nova", "UserPromptSubmit", self.sid, prompt="x")  # o primeiro evento da aba nova não traz os velhos de volta
+        self.assertEqual(len(linha.da_aba("nova", self.sid)), 3)
+
+    def test_a_hora_do_fechamento_fica_na_linha_do_tempo(self):
+        self.assertEqual(self._horas_ativo(("velha", "UserPromptSubmit", 5, "{}"), ("velha", "TurnoCortado", 3, "{}"),
+                                           ("nova", "SessionStart", 1, "{}")), 2.0)
+
+    def test_em_segundo_plano_o_trabalho_seguiu_sem_a_aba(self):
+        eventos = (("velha", "UserPromptSubmit", 6, "{}"), ("nova", "UserPromptSubmit", 1, '{"segundo_plano": true}'))
+        self.assertEqual(self._horas_ativo(*eventos), 1.0, "sem a conversa, não se inventa trabalho")
+        arq = self.tmp / "fundo.jsonl"
+        agora = time.time()  # gravou da 6ª à 4ª hora, calou por uma, e gravou da 3ª à 1ª
+        escrever_jsonl(arq, [a("x", ts=estado.iso(agora - m * 60)) for m in [*range(355, 239, -5), *range(180, 60, -5)]])
+        self.assertEqual(self._horas_ativo(*eventos, arquivo=arq), 5.0)
+
+
+class AssuntosTests(BaseTorre):
+    def test_ciclo_do_cartao(self):
+        r = self.assunto(assunto="Migração Login", titulo="Migrar o login", proximo="rodar os testes", achado="usa JWT")
+        self.assertEqual((r["assunto"], r["situacao"]), ("migracao-login", "andando"))
+        r = self.assunto(assunto="migracao-login", pergunta="Mantém o endpoint antigo?", opcoes=["Sim", "Não"], achado="expira em 1h")
+        self.assertEqual((r["situacao"], r["achados"], r["proximo"]), ("voce", ["usa JWT", "expira em 1h"], "rodar os testes"))
+        r = self.assunto(assunto="migracao-login", pergunta="", espera="deploy da API")
+        self.assertEqual((r["situacao"], r.get("opcoes")), ("terceiros", None))
+        r = self.assunto(assunto="migracao-login", fechar=True, resumo="feito")
+        self.assertEqual((r["situacao"], r["resumo"]), ("encerrado", "feito"))
+        self.assertEqual(len(self.cli.get("/api/torre").json()["assuntos"]), 1)
+
+    def test_responder_vai_para_a_fila_da_aba(self):
+        self.hook(self.tid, "UserPromptSubmit", self.sid, prompt="x")
+        self.assunto(assunto="a", titulo="Tema", pergunta="Qual?", opcoes=["X"])
+        aid = self.cli.get("/api/torre").json()["assuntos"][0]["id"]
+        r = self.cli.post(f"/api/assuntos/{aid}/responder", json={"texto": "X"})
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.app.state.fila.da_aba(self.tid)[0]["texto"], "[Tema] X")
+        self.assertEqual(self.cli.get("/api/torre").json()["assuntos"][0]["coluna"], "andando")
+
+    def test_sem_aba_avisa(self):
+        self.assunto(assunto="a", titulo="Tema", pergunta="Qual?")
+        aid = self.cli.get("/api/torre").json()["assuntos"][0]["id"]
+        self.cli.delete(f"/api/terminais/{self.tid}")
+        self.assertEqual(self.cli.post(f"/api/assuntos/{aid}/responder", json={"texto": "X"}).status_code, 409)
+
+    def test_outra_conversa_do_projeto_continua_o_mesmo_cartao(self):
+        self.assunto(assunto="a", titulo="Tema", proximo="p1")
+        outra = self.abrir()["tid"]
+        self.assertFalse(self.eu("GET", "assuntos", outra).json()["assuntos"][0]["desta_conversa"])
+        self.assunto(outra, assunto="a", proximo="p2")
+        lista = self.cli.get("/api/torre").json()["assuntos"]
+        self.assertEqual([(x["proximo"], x["titulo"]) for x in lista], [("p2", "Tema")])
+
+    def test_outro_projeto_nao_ve_nem_mexe(self):
+        self.assunto(assunto="a", titulo="Tema", proximo="p1")
+        _, _, tid = self.outro_projeto()
+        self.assertEqual(self.eu("GET", "assuntos", tid).json()["assuntos"], [])
+        self.assunto(tid, assunto="a", titulo="Outro")
+        self.assertEqual({x["titulo"] for x in self.cli.get("/api/torre").json()["assuntos"]}, {"Tema", "Outro"})
+
+    def test_usuario_encerra_renomeia_e_apaga(self):
+        self.assunto(assunto="a", titulo="Tema")
+        aid = self.cli.get("/api/torre").json()["assuntos"][0]["id"]
+        self.assertEqual(self.cli.patch(f"/api/assuntos/{aid}", json={"titulo": "Novo", "fechado": True}).json()["coluna"], "encerrado")
+        self.assertEqual(self.cli.delete(f"/api/assuntos/{aid}").status_code, 200)
+        self.assertEqual(self.cli.patch(f"/api/assuntos/{aid}", json={"titulo": "z"}).status_code, 404)
+
+
+class MemoriaTests(BaseTorre):
+    def test_busca_e_leitura_so_no_projeto(self):
+        escrever_jsonl(sessions.transcript_esperado(str(self.pasta_hub), "velha"), [u("onde fica o farol verde?"), a("no cais sul")])
+        hid, pasta, tid_b = self.outro_projeto()
+        escrever_jsonl(sessions.transcript_esperado(str(pasta), "alheia"), [u("segredo do farol verde")])
+        self.store.registrar_sessao("velha", self.hid, transcript_path=str(sessions.transcript_esperado(str(self.pasta_hub), "velha")))
+        self.store.registrar_sessao("alheia", hid, transcript_path=str(sessions.transcript_esperado(str(pasta), "alheia")))
+        r = self.eu("GET", "buscar", params={"q": "farol verde"}).json()["resultados"]
+        self.assertEqual([x["conversa"] for x in r], ["velha"])
+        falas = self.eu("GET", "conversa", params={"conversa": "velha"}).json()["falas"]
+        self.assertEqual([x["texto"] for x in falas], ["onde fica o farol verde?", "no cais sul"])
+        self.assertEqual(self.eu("GET", "conversa", params={"conversa": "alheia"}).status_code, 404)
+        self.assertEqual(self.eu("GET", "conversa", tid_b, params={"conversa": "velha"}).status_code, 404)
+
+    def test_sem_aba_recusa(self):
+        self.assertGreaterEqual(self.cli.get("/api/torre/eu/assuntos").status_code, 400)
+
+
+class RetomadaTests(BaseTorre):
+    def prompt(self):
+        """O UserPromptSubmit como o Claude manda, pelo hook HTTP: devolve o contexto que o Cais acrescenta."""
+        r = self.cli.post("/api/hook", headers={"X-CO-Tid": self.tid, "X-CO-Hub": str(self.hid)},
+                          json={"session_id": self.sid, "hook_event_name": "UserPromptSubmit", "cwd": str(self.pasta_hub), "prompt": "segue"})
+        self.assertEqual(r.status_code, 200, r.text)
+        return (r.json().get("hookSpecificOutput") or {}).get("additionalContext") or ""
+
+    def test_cartao_volta_ao_agente_so_depois_de_compactar(self):
+        h = {"X-CO-Tid": self.tid}
+        self.cli.post("/api/torre/eu/assunto", headers=h, json={"assunto": "frete", "titulo": "Frete", "proximo": "cobrir retirada", "achado": "nulo na loja"})
+        self.cli.post("/api/torre/eu/assunto", headers=h, json={"assunto": "velho", "titulo": "Velho", "fechar": True, "resumo": "feito"})
+        self.assertEqual(self.prompt(), "")
+        self.hook(self.tid, "SessionStart", self.sid, source="compact")
+        ctx = self.prompt()
+        for trecho in ("frete: Frete", "próximo passo: cobrir retirada", "achado: nulo na loja"):
+            self.assertEqual(ctx.count(trecho), 1, "o cartão entra uma vez só no contexto")
+        self.assertNotIn("Velho", ctx)
+        self.assertEqual(self.prompt(), "", "uma vez por compactação")
+
+    def test_sem_cartao_ou_com_cartao_do_plugin_nao_acrescenta(self):
+        self.hook(self.tid, "SessionStart", self.sid, source="compact")
+        self.assertEqual(self.prompt(), "")
+        self.cli.post("/api/torre/ponte", headers={"X-CO-Tid": self.tid},
+                      json={"session_id": self.sid, "snapshot": {"assuntos": {"cartoes": [{"id": "x", "titulo": "X", "status": "aberto"}]}}})
+        self.hook(self.tid, "SessionStart", self.sid, source="compact")
+        self.assertEqual(self.prompt(), "")
+
+
+class PonteTests(BaseTorre):
+    def snap(self, cartoes, **k):
+        r = self.cli.post("/api/torre/ponte", headers={"X-CO-Tid": self.tid},
+                          json={"session_id": self.sid, "snapshot": {"assuntos": {"cartoes": cartoes}, **k}})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
+
+    def test_cartoes_do_plugin_e_a_volta(self):
+        c = {"id": "deploy", "titulo": "Deploy", "status": "aberto", "pergunta": "por que o deploy cai?", "achados": ["porta errada"],
+             "espera": "você: libera a porta?", "opcoes": ["Sim", "Não"], "proximo": "subir"}
+        self.snap([c], servicos=[{"id": "v", "descricao": "log", "estado": "rodando", "ultima_linha": "ok"}])
+        r = self.cli.get("/api/torre").json()
+        x = r["assuntos"][0]
+        self.assertEqual((x["coluna"], x["pergunta"], x["opcoes"], x["origem"]), ("voce", "libera a porta?", ["Sim", "Não"], "torre"))
+        self.assertEqual(r["abas"][self.tid]["servicos"][0]["nome"], "log")
+        self.cli.patch(f"/api/assuntos/{x['id']}", json={"fechado": True})
+        ops = self.snap([{**c, "espera": ""}])["ops"]
+        self.assertEqual((ops[0]["op"], ops[0]["slug"]), ("fechar", "deploy"))
+        self.assertTrue(ops[0]["resumo"])
+        self.assertEqual(self.snap([c])["ops"], [], "cada op sai uma vez")
+        self.cli.patch(f"/api/assuntos/{x['id']}", json={"respondida": True})
+        self.assertEqual([o["op"] for o in self.snap([c])["ops"]], ["respondida"])
+        self.assertEqual(self.cli.post(f"/api/assuntos/{x['id']}/responder", json={"texto": "Sim"}).status_code, 200)
+        self.assertEqual([o["op"] for o in self.snap([c])["ops"]], ["respondida"])
+
+    def test_sumiu_da_sessao_some_daqui_menos_no_cortado(self):
+        self.snap([{"id": "a", "titulo": "A"}, {"id": "b", "titulo": "B"}])
+        self.snap([{"id": "a", "titulo": "A"}], truncado=True)
+        self.assertEqual(len(self.cli.get("/api/torre").json()["assuntos"]), 2)
+        self.snap([{"id": "a", "titulo": "A"}])
+        self.assertEqual(len(self.cli.get("/api/torre").json()["assuntos"]), 1)
+
+    def test_lixo_no_snapshot_nao_derruba(self):
+        self.snap(["x", {"id": None}, {"id": "ok", "titulo": 5, "achados": "não é lista"}], servicos=["x", {"ultimas": 3}])
+        with mock.patch.object(torre, "CARTOES_PONTE", 1):
+            self.snap([{"id": "a"}, {"id": "b"}])

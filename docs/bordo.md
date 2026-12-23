@@ -19,9 +19,11 @@ Sections, top to bottom:
 | Section | What it shows |
 |---|---|
 | **Now** | the state and for how long; the full request when the tab is waiting on you (with **Go to the terminal**); the last action while the agent works; the start of the last reply; your last prompt |
+| **OpenBot** | with the [OpenBot integration](openbot.md) on: which bot is acting on this tab right now and what it is doing, a box to **call** a bot about this tab, the calls in both directions with their answers, and what bots did here before |
 | **Group** | when the tab is in a group, one line per tab with its state; a click goes to that tab |
 | **Crew** | running subagents, background commands and the invocation history |
 | **Recap** | the last turns ("prompt → reply · files · commands") and, when Claude Code wrote them, its own recap and the compaction summary |
+| **Evidence** | the tests, checks and builds the agent ran, with pass/fail read from the output, and a warning when files changed after the last one that passed |
 | **Files** | what the agent edited or created, **this turn** or **in the conversation**, with +/−. A click shows the diff against the last commit; the button next to it opens VS Code. **also in:** marks a file that another open tab of the same Project also edited |
 | **Check against git** | see [Check against git](git-check.md) |
 | **Attachments** | images and files you sent to the conversation, with thumbnails: **paste again**, **open with the default app**, show in folder |
@@ -31,6 +33,8 @@ Sections, top to bottom:
 ## Details and limits
 
 - Everything comes from the conversation file Claude Code writes (`co/bordo.py`, one incremental pass). **No model is called** to build the Recap or any other section.
+- Commands Cais couldn't classify (your own script, something in the background) are listed under the evidence: there may be a test there, with a result nobody checked.
+- Evidence never guesses: when the output was cut by a pipe or has no clear result, it says so. A pass that happened before the last edit is marked as such.
 - Files changed by commands (Bash) don't show in Files. They show in [Check against git](git-check.md).
 - "~" on +/− means an estimate: a Write that may have rewritten an existing file, or an Edit that replaced every occurrence.
 - Cost is the CLI's estimate, not billing.

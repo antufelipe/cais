@@ -13,7 +13,7 @@ from fastapi.testclient import TestClient
 from tests.base import TesteIsolado
 from tests.fakes import TesteApi, a, escrever_jsonl, u
 
-from co import anexos, area_transferencia, bordo, config, sessions
+from co import anexos, area_transferencia, bordo, chat, config, sessions
 
 
 def uso_ferramenta(tid, nome, ts="2026-09-29T10:01:00Z", cwd=None, **entrada) -> dict:
@@ -44,6 +44,28 @@ class PasseTests(TesteIsolado):
         bordo.esquecer_memoria()
         self.t = self.tmp / "conversa.jsonl"
         self.base = str(self.pasta_hub)
+
+    def test_interrupcao_marca_o_turno_e_nao_vira_pedido(self):
+        escrever_jsonl(self.t, [u("migra o banco"), uso_ferramenta("b1", "Bash", command="pytest -q"), resultado("b1"),
+                                u("[Request interrupted by user]")])
+        acc = bordo.ler(self.t)
+        self.assertEqual(acc["turno"], 2, "a numeração segue a do leitor e a dos checkpoints")
+        (t,) = bordo.recap(acc)["turnos"]
+        self.assertEqual((t["prompt"], t["interrompido"]), ("migra o banco", True))
+        self.assertEqual(bordo.provas(acc)["comandos_no_turno"], 1)
+        self.assertEqual(sessions.ler_metadados(self.t)["ultimo_prompt"], "migra o banco")
+        escrever_jsonl(self.t, [u("Resumo da conversa até aqui", isCompactSummary=True)], anexar=True)
+        self.assertEqual(sessions.ler_metadados(self.t)["ultimo_prompt"], "migra o banco", "nem o resumo da compactação")
+        self.assertEqual([x["k"] for x in chat.janela(self.t, chat.fim_seguro(self.t), 5)["itens"] if x["k"] in ("user", "sistema")][:2], ["user", "sistema"])
+        def comando(nome, args):
+            return u(f"<command-name>{nome}</command-name>\n<command-message>x</command-message>\n<command-args>{args}</command-args>")
+        escrever_jsonl(self.t, [comando("/goal", "arrume a fila de mensagens"), comando("/model", "opus")], anexar=True)
+        self.assertEqual(sessions.ler_metadados(self.t)["ultimo_prompt"], "/goal arrume a fila de mensagens")
+        self.assertEqual(bordo.ler(self.t)["comando"]["prompt"], "/goal arrume a fila de mensagens")
+        escrever_jsonl(self.t, [u("continua")], anexar=True)
+        acc = bordo.ler(self.t)
+        self.assertEqual([(t["n"], t["interrompido"]) for t in bordo.recap(acc)["turnos"]], [(4, False), (3, False), (1, True)])
+        self.assertEqual(bordo.provas(acc)["comandos_no_turno"], 1, "pedido recém-chegado: valem os comandos do turno anterior")
 
     def test_turnos_arquivos_comandos_uso_e_ultima_acao(self):
         arq = os.path.join(self.base, "co", "store.py")
