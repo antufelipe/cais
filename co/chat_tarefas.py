@@ -374,15 +374,20 @@ class Tarefas:
             if s is None:
                 if len(self.subs) >= 500:
                     continue
-                s = self.subs[aid] = {"agente": _Agente(), "meta": None, "meta_mtime": 0.0, "frio_mt": None}
+                s = self.subs[aid] = {"agente": _Agente(), "meta": None, "meta_mtime": 0.0, "meta_tam": -1, "frio_mt": None}
             if s["frio_mt"] == mt:
                 continue  # acabou faz tempo e não mudou
             mp = base / f"agent-{aid}.meta.json"
-            mmt = _mtime(mp)
-            if mmt and mmt != s["meta_mtime"]:
+            try:
+                mst = mp.stat()
+                mmt, mtam = mst.st_mtime, mst.st_size
+            except OSError:
+                mmt, mtam = 0.0, -1
+            # hora e tamanho: duas gravações no mesmo tique do relógio ficam com a mesma hora, e o "terminou" se perdia
+            if mmt and (mmt, mtam) != (s["meta_mtime"], s["meta_tam"]):
                 meta = _json(mp)
                 s["meta"] = meta if isinstance(meta, dict) else {}
-                s["meta_mtime"] = mmt
+                s["meta_mtime"], s["meta_tam"] = mmt, mtam
             if agora - mt > RECENTE_S and (s["meta"] or {}).get("finished"):
                 s["frio_mt"] = mt
                 continue

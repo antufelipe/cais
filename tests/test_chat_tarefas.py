@@ -214,6 +214,19 @@ class TestTarefas(TesteIsolado):
         t.proxima = 0
         self.assertEqual(t.quadro()["itens"][0]["estado"], "parado")
 
+    def test_fim_gravado_no_mesmo_instante_do_relogio(self):
+        """O relógio de arquivos do Windows anda em saltos: duas gravações seguidas podem ficar com a mesma hora."""
+        escrever_jsonl(self.subs / "agent-a1.jsonl", [uso_sub("t1", "WebSearch", {"query": "x"}, "q")])
+        meta, hora = self.subs / "agent-a1.meta.json", time.time()
+        meta.write_text(json.dumps({"description": "X"}), encoding="utf-8")
+        os.utime(meta, (hora, hora))
+        t = chat_tarefas.Tarefas(self.arq)
+        self.assertEqual(t.quadro(inicial=True)["itens"][0]["estado"], "rodando")
+        meta.write_text(json.dumps({"description": "X", "finished": True}), encoding="utf-8")
+        os.utime(meta, (hora, hora))
+        t.proxima = 0
+        self.assertEqual(((t.quadro() or {}).get("itens") or [{}])[0].get("estado"), "concluido")
+
     def test_subagente_antigo_some_e_teto(self):
         for i in range(chat_tarefas.MAX_SUBS + 3):
             arq = self.subs / f"agent-c{i}.jsonl"
