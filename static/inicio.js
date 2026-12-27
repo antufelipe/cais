@@ -74,15 +74,15 @@ window.Inicio = (() => {
     return li;
   }
 
-  const deAba = (t, k, linhas, acao) => linha({
+  const deAba = (t, k, linhas, acao, desde) => linha({
     inicio: celulaCodigo(k), titulo: tituloPartida(t), proj: projeto(t.info.hub_id, t.info.hub_nome), linhas,
-    tempo: tempoCurto(desdeDaAba(t)), acoes: [acao || verAba(t.info.tid)], extra: window.BotsAba?.rostos(t) || null });
+    tempo: tempoCurto(desde || desdeDaAba(t)), acoes: [acao || verAba(t.info.tid)], extra: window.BotsAba?.rostos(t) || null });
 
   const ESPERANDO = {
     pedido: ({ t, p }) => deAba(t, "aguarda", [{ texto: p.resumo || p.ferramenta || detalheDe(t.info), classe: "in-mono" }], naTorre()),
     espera: ({ t, k }) => deAba(t, k, [{ texto: detalheDe(t.info) || rotuloEstado(t, k) }]),
     cortado: ({ t, k }) => deAba(t, k, [{ texto: tx("detalheCortado") }, { texto: t.info.cortado.prompt, rot: tx("bordoVoce"), classe: "in-sub" }]),
-    resposta: ({ t, k }) => deAba(t, k, [{ texto: t.info.pergunta.texto }], naTorre()),
+    resposta: ({ t, k }) => deAba(t, k, [{ texto: t.info.pergunta.texto }], naTorre(), t.info.pergunta.em), // um bot escrever depois não a deixa mais nova
     erro: ({ t, k }) => deAba(t, k, [{ texto: detalheDe(t.info) || rotuloEstado(t, k) }]),
     pergunta: ({ a }) => linha({
       inicio: celulaCodigo("aguarda"), titulo: a.titulo, proj: projeto(a.hub_id, [a.bot?.nome, a.projeto].filter(Boolean).join(" · ")),
@@ -184,7 +184,7 @@ window.Inicio = (() => {
     const voce = window.Torre?.itensVoce(lista, ini.dados) || [];
     secao("voce", tx("twEsperandoVoce"), voce.map((x) => ({
       chave: `${x.tipo}|${x.p?.id ?? x.a?.id ?? x.b?.id ?? x.t.info.tid}`,
-      sig: x.t ? [base(x.t, x.k), x.p?.resumo, x.t.info.cortado, x.t.info.pergunta?.texto] : [x.a?.titulo, x.a?.pergunta, x.a && tempoCurto(x.a.atualizado_em), x.b?.nome, x.b?.pendencias],
+      sig: x.t ? [base(x.t, x.k), x.p?.resumo, x.t.info.cortado, x.t.info.pergunta?.texto, tempoCurto(x.t.info.pergunta?.em)] : [x.a?.titulo, x.a?.pergunta, x.a && tempoCurto(x.a.atualizado_em), x.b?.nome, x.b?.pendencias],
       criar: () => ESPERANDO[x.tipo](x) })));
     const de = (ks) => lista.filter(({ k }) => ks.includes(k));
     secao("terminou", tx("twTerminou"), de(["pronto"]).filter(({ t }) => !faltaResposta(t)).map(({ t, k }) => {

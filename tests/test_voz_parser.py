@@ -111,6 +111,8 @@ class RegrasSeguranca(unittest.TestCase):
         for fala, intencao, alvo in (("Cais, abre o projeto Atlas.", "ir_projeto", "Atlas"),
                                      ("Cais, vai para a aba Relatório mensal.", "ir_aba", "Relatório mensal"),
                                      ("Cais, abre o bordo.", "bordo", "abrir"),
+                                     ("Cais, abre o painel.", "bordo", "abrir"),
+                                     ("Cais, esconde o painel.", "bordo", "fechar"),
                                      ("Cais, quem precisa de mim?", "proxima_atencao", None)):
             with self.subTest(fala=fala):
                 r = interpretar(fala, ESTADO)

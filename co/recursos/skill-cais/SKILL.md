@@ -46,6 +46,8 @@ de agente (`~/OpenBot/Agents/<seu id>/.cais/`); de outra pasta, use o caminho in
 - **Bordo**: o painel de cada aba. Quando você lê ou mexe numa aba, o usuário vê seu nome e seu rosto nela.
 - **`parou_no_meio`** numa aba (em `torre()` e `aba()`): o último pedido foi cortado quando a conversa fechou e ninguém
   retomou. Ela parece livre, mas deve trabalho. Conte ao usuário qual era o pedido.
+- **`sem_sinal`** numa aba (em `torre()` e `aba()`): o agente acabou de abrir e ainda não deu nenhum sinal. `escrever()`
+  recusa até lá. Espere alguns segundos e leia de novo, ou use o túnel.
 - **`arquivos_em_comum`**: quantos arquivos a aba divide com outra aberta. Acima de zero, há risco de uma desfazer a outra.
 - **Fila**: pedidos que esperam a aba terminar. **Túnel**: recados entre abas, e entre você e elas.
 

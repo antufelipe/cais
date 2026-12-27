@@ -211,8 +211,8 @@
       <button class="btn-bordo btn-torre" id="btn-torre" type="button" aria-pressed="false" aria-controls="torre-sala" title="Modo Torre: todas as abas numa tela só (Ctrl+Shift+L)" data-i18n-title="twBotaoTitulo">
         <svg class="ic"><use href="#i-torre"/></svg> <span data-i18n="twTorre">Torre</span> <span class="tw-selo" id="btn-torre-n" hidden></span>
       </button>
-      <button class="btn-bordo" id="btn-bordo" type="button" hidden aria-pressed="false" aria-controls="bordo" title="Bordo: o que acontece na aba (Ctrl+Shift+E)" data-i18n-title="bordoBotaoTitulo">
-        <svg class="ic"><use href="#i-sidebar"/></svg> <span data-i18n="bordo">Bordo</span>
+      <button class="btn-bordo" id="btn-bordo" type="button" hidden aria-pressed="false" aria-controls="bordo" title="Painel da conversa: Bordo, Torre e Túnel (Ctrl+Shift+E)" data-i18n-title="bordoBotaoTitulo">
+        <svg class="ic"><use href="#i-sidebar"/></svg> <span data-i18n="painelBotao">Painel</span>
       </button>
     </nav>
 
@@ -422,30 +422,35 @@
       </aside>
     </section>
 
-    <!-- Bordo: o painel à direita do terminal (Ctrl+Shift+E), da aba ativa ou do painel em foco da grade.
-         A vista Túnel (Ctrl+Shift+U) mora no mesmo contêiner: trocar de vista não muda a largura do terminal. -->
+    <!-- O painel à direita do terminal (Ctrl+Shift+E), da aba ativa ou do painel em foco da grade. Três vistas no mesmo
+         contêiner, com o nome à vista: Bordo, Torre (desta conversa) e Túnel (Ctrl+Shift+U). Trocar não muda a largura. -->
     <div class="bordo" id="bordo" hidden>
       <div class="bordo-alca" id="bordo-alca" role="separator" aria-orientation="vertical" tabindex="0"
-           aria-label="Largura do Bordo (setas)" data-i18n-aria-label="bordoLarguraAria" aria-valuemin="280" aria-valuemax="440"></div>
-      <aside class="bordo-vista" id="bordo-vista" aria-labelledby="bo-titulo">
-        <header class="bo-cab">
-          <span class="bo-cel" id="bo-cel"></span>
-          <span class="bo-ag" id="bo-ag" aria-hidden="true"></span>
-          <h2 class="bo-titulo" id="bo-titulo"><span class="bo-nome" data-i18n="bordo">Bordo</span><span class="bo-de" id="bo-de"></span></h2>
-          <span class="bo-desat" id="bo-desat" hidden data-i18n="bordoDesatualizado">desatualizado</span>
-          <span class="bo-perf" aria-hidden="true"></span>
-          <button class="btn-icone btn-icone-sm" type="button" id="bo-fechar" aria-label="Fechar o Bordo (Ctrl+Shift+E)" data-i18n-aria-label="bordoFecharAria" title="Fechar (Ctrl+Shift+E)" data-i18n-title="fecharCtrlShift">
-            <svg class="ic"><use href="#i-x"/></svg>
-          </button>
-        </header>
+           aria-label="Largura do painel (setas)" data-i18n-aria-label="bordoLarguraAria" aria-valuemin="280" aria-valuemax="440"></div>
+      <div class="bo-abas">
+        <div class="bo-abas-lista" id="bo-abas" role="tablist" aria-label="Vistas do painel" data-i18n-aria-label="painelVistas">
+          <button class="bo-aba" type="button" role="tab" id="bo-aba-bordo" data-vista="bordo" aria-controls="bordo-vista"><svg class="ic" aria-hidden="true"><use href="#i-sidebar"/></svg> <span data-i18n="bordo">Bordo</span></button>
+          <button class="bo-aba" type="button" role="tab" id="bo-aba-torre" data-vista="torre" aria-controls="torre-vista" title="Assuntos, respostas e controles desta conversa" data-i18n-title="tpAbaDica"><svg class="ic" aria-hidden="true"><use href="#i-torre"/></svg> <span data-i18n="twTorre">Torre</span> <span class="tw-selo" id="bo-aba-torre-n" hidden></span></button>
+          <button class="bo-aba" type="button" role="tab" id="bo-aba-tunel" data-vista="tunel" aria-controls="gaveta-tunel" title="A conversa entre as abas (Ctrl+Shift+U)" data-i18n-title="tunelAbaDica"><svg class="ic" aria-hidden="true"><use href="#i-tunel"/></svg> <span data-i18n="tunel">Túnel</span></button>
+        </div>
+        <button class="btn-icone btn-icone-sm" type="button" id="bo-fechar" aria-label="Fechar o painel (Ctrl+Shift+E)" data-i18n-aria-label="bordoFecharAria" title="Fechar (Ctrl+Shift+E)" data-i18n-title="fecharCtrlShift">
+          <svg class="ic"><use href="#i-x"/></svg>
+        </button>
+      </div>
+      <header class="bo-cab" id="bo-cab">
+        <span class="bo-cel" id="bo-cel"></span>
+        <span class="bo-ag" id="bo-ag" aria-hidden="true"></span>
+        <h2 class="bo-titulo" id="bo-titulo"><span class="bo-de" id="bo-de"></span></h2>
+        <span class="bo-desat" id="bo-desat" hidden data-i18n="bordoDesatualizado">desatualizado</span>
+      </header>
+      <aside class="bordo-vista" id="bordo-vista" role="tabpanel" aria-labelledby="bo-aba-bordo bo-titulo">
         <div class="bo-corpo" id="bo-corpo"></div>
       </aside>
+      <!-- vista Torre: só o que é desta conversa (static/torre-painel.js); a sala cheia continua no botão Torre do topo -->
+      <aside class="bordo-vista tl-vista" id="torre-vista" role="tabpanel" aria-labelledby="bo-aba-torre bo-titulo" hidden></aside>
       <!-- vista Túnel: a conversa de um canal entre abas (Ctrl+Shift+U) -->
       <aside class="gaveta gaveta-tunel" id="gaveta-tunel" aria-labelledby="tu-titulo" hidden>
         <header class="ga-cab tu-cab">
-          <button class="btn-icone btn-icone-sm" type="button" id="tu-voltar" aria-label="Voltar ao Bordo (Ctrl+Shift+E)" data-i18n-aria-label="bordoVoltarAria" title="Voltar ao Bordo (Ctrl+Shift+E)" data-i18n-title="bordoVoltarAria">
-            <svg class="ic ic-voltar"><use href="#i-arrow-right"/></svg>
-          </button>
           <span class="tu-marca" id="tu-marca" aria-hidden="true"></span>
           <div class="ga-id">
             <h2 id="tu-titulo" data-i18n="tunel">Túnel</h2>
@@ -454,9 +459,6 @@
           <button class="btn-icone btn-icone-sm" type="button" id="tu-pausar" aria-pressed="false"></button>
           <button class="btn-icone btn-icone-sm" type="button" id="tu-mais" aria-label="Mais ações do canal" data-i18n-aria-label="tunelMaisAcoesCanal" title="Mais ações do canal" data-i18n-title="tunelMaisAcoesCanal">
             <svg class="ic"><use href="#i-more"/></svg>
-          </button>
-          <button class="btn-icone btn-icone-sm" type="button" id="tu-fechar" aria-label="Fechar o Túnel (Ctrl+Shift+U)" data-i18n-aria-label="tunelFecharGaveta" title="Fechar (Ctrl+Shift+U)" data-i18n-title="tunelFecharGavetaCurto">
-            <svg class="ic"><use href="#i-x"/></svg>
           </button>
         </header>
         <div class="tu-canais" id="tu-canais" role="tablist" aria-label="Canais do túnel" data-i18n-aria-label="tunelCanais" hidden></div>
@@ -786,7 +788,7 @@
         <dt><kbd>Ctrl K</kbd> <span class="at-alt"><span data-i18n="noTerminal">no terminal:</span> <kbd>Ctrl Shift K</kbd></span></dt><dd data-i18n="paletaProjetoAbaConversaOu">Paleta: Projeto, aba, conversa ou ação</dd>
         <dt><kbd>Ctrl Shift F</kbd></dt><dd data-i18n="buscarNasConversasTambemDentro">Buscar nas conversas, também de dentro do terminal</dd>
         <dt><kbd>Ctrl Shift A</kbd></dt><dd data-i18n="vaiProximaAbaAguardandoVoce">Vai para a próxima aba aguardando você</dd>
-        <dt><kbd>Ctrl Shift M</kbd></dt><dd data-i18n="cmpAtalhoDlg">Mostra ou esconde a caixa de mensagem embaixo do terminal</dd>
+        <dt><kbd>Ctrl Shift M</kbd></dt><dd data-i18n="cmpAtalhoDlg">Liga ou desliga o modo Chat da aba, com a caixa de mensagem</dd>
         <dt><kbd>Shift F10</kbd></dt><dd data-i18n="menuItemFoco">Menu do item em foco</dd>
         <dt><kbd>Esc</kbd></dt><dd data-i18n="fechaDialogoOuMenu">Fecha diálogo ou menu</dd>
       </dl>
@@ -807,7 +809,7 @@
         <dt><kbd>Ctrl Shift \</kbd></dt><dd data-i18n="grade22CriaGrupo">Grupo em grade 2×2 (de novo: desagrupa)</dd>
         <dt><kbd>Ctrl 1</kbd> … <kbd>Ctrl 6</kbd></dt><dd data-i18n="focaPainelNGrade">Foca o painel N da grade</dd>
         <dt><kbd>Ctrl Shift D</kbd></dt><dd data-i18n="destacaGrupoJanela">Destaca o grupo (ou a aba) em nova janela; na janela destacada, traz de volta</dd>
-        <dt><kbd>Ctrl Shift E</kbd></dt><dd data-i18n="mostraOuEscondeArquivosAgente">Mostra ou esconde o Bordo (o painel à direita da aba)</dd>
+        <dt><kbd>Ctrl Shift E</kbd></dt><dd data-i18n="mostraOuEscondeArquivosAgente">Mostra ou esconde o painel à direita da aba (Bordo, Torre e Túnel)</dd>
         <dt><kbd>Ctrl Shift U</kbd></dt><dd data-i18n="tunelAtalhoGaveta">Mostra ou esconde o Túnel: a conversa entre as abas do canal</dd>
         <dt><kbd>Ctrl Shift L</kbd></dt><dd data-i18n="twAtalho">Mostra ou esconde o Modo Torre: todas as abas, o que espera você e os assuntos</dd>
         <dt><kbd>Ctrl Shift O</kbd></dt><dd data-i18n="obAtalho">Mostra ou esconde a Equipe OpenBot: os agentes do OpenBot e as conversas com eles</dd>
@@ -889,6 +891,7 @@
   <script src="/static/chat-tarefas.js?v=5.2.0-bots"></script>
   <script src="/static/compositor.js?v=5.2.0-bots"></script>
   <script src="/static/torre.js?v=5.2.0-bots"></script>
+  <script src="/static/torre-painel.js?v=5.2.0-bots"></script>
   <script src="/static/openbot-avatar.js?v=5.2.0-bots"></script>
   <script src="/static/bots.js?v=5.2.0-bots"></script>
 <script src="/static/openbot.js?v=5.2.0-bots"></script>

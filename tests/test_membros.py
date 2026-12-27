@@ -401,6 +401,9 @@ class ControleTests(BaseMembros):
         r = self.botc.post(f"/api/membro/abas/{nova}/escrever", json={"texto": "x"})
         self.assertEqual(r.status_code, 409, r.text)
         self.assertEqual(self.app.state.terminais.obter(nova).proc.escrito, [])
+        livres = {x["tid"]: x.get("sem_sinal") for x in self.botc.get("/api/membro/torre").json()["livres"]}
+        self.assertTrue(livres[nova], "a torre avisa que ela ainda não aceita texto")
+        self.assertIsNone(livres.get(self.a))
         cx = self.cli.post(f"/api/hubs/{self.hid}/terminais", json={"modo": "novo", "cli": "codex"}).json()["tid"]
         self.app.state.terminais.obter(cx).ultima_digitacao = 0
         self.assertEqual(self.botc.post(f"/api/membro/abas/{cx}/escrever", json={"texto": "x"}).status_code, 409)

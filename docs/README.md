@@ -12,7 +12,7 @@ One page per feature: what it is, why it exists, how to use it and its limits. I
 | [Tab states](tab-states.md) | `WAIT`, `ACTIVE`, `AGENTS`, `READY`…: whoever needs you shows up first |
 | [Tower mode](tower.md) | every tab on one screen: what waits for you, a timeline, topic cards, and answering without switching tabs |
 | [Tabs, groups and grid](tabs-and-groups.md) | up to six terminals side by side, in groups with their own layout |
-| [Message box](composer.md) | a text box under the terminal: history, @file, snippets, queue, send to several tabs |
+| [Message box](composer.md) | the text box of Chat mode: history, @file, snippets, queue, send to several tabs |
 | [Command palette](command-palette.md) | Ctrl+K: any Project, tab, conversation or action by name |
 | [Bordo](bordo.md) | the side panel: now, subagents, recap, files, attachments, context and cost |
 | [Check against git](git-check.md) | read-only git, on demand: what the agent changed and what changed outside it |

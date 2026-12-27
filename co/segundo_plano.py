@@ -24,6 +24,7 @@ from typing import Any, Callable
 from . import config, estado, protocolo, sessions
 
 INTERVALO_S = 0.7
+PRONTA_S = 6.0  # do `attach` até a tela da conversa aceitar texto, com folga
 MARCA = "segundo_plano"  # em payload e em lancamento.extra
 RE_JOB = re.compile(r"[A-Za-z0-9_-]{4,64}")
 
@@ -66,12 +67,17 @@ def da_sessao(session_id: str | None, arquivo: Path | None = None) -> dict[str, 
     return None
 
 
+# "shell": o turno acabou, mas um comando dele segue rodando ao fundo. Para quem escreve na aba é o mesmo que parada.
+PARADA = ("idle", "shell")
+
+
 class Vigia:
     """Uma thread só, viva enquanto alguma aba mostra uma conversa em segundo plano."""
 
     def __init__(self, app: Any, st: Callable[[], Any], cutucar: Callable[[], None]) -> None:
         self.app, self.st, self.cutucar = app, st, cutucar
         self.vistos: dict[str, tuple[Any, Any]] = {}  # tid → (status, desde) já registrado
+        self.sem_sinal: set[str] = set()  # reabertas já paradas: falta dizer que a conversa está de pé
         self._trava = threading.Lock()
         self._parar = threading.Event()
         self._thread: threading.Thread | None = None
@@ -87,7 +93,7 @@ class Vigia:
             return "UserPromptSubmit", {**base, "prompt": meta.get("ultimo_prompt")}
         if s["status"] == "waiting":
             return "Notification", {**base, "notification_type": "permission_prompt", "message": s["espera"]}
-        if s["status"] == "idle" and not primeira:  # parada desde antes de a aba abrir: segue "livre"
+        if s["status"] in PARADA and not primeira:  # parada desde antes de a aba abrir: segue "livre"
             return "Stop", base
         return None
 
@@ -96,6 +102,7 @@ class Vigia:
         abas, novos = self.abas(), 0
         for tid in set(self.vistos) - {t.tid for t in abas}:
             self.vistos.pop(tid, None)
+            self.sem_sinal.discard(tid)
         for term in abas:
             marca = term.lancamento.extra[MARCA]
             s = da_sessao(term.lancamento.session_id, marca.get("arquivo"))
@@ -103,8 +110,14 @@ class Vigia:
                 continue  # terminou (o attach sai e a aba conta que o Claude saiu) ou o arquivo estava no meio da gravação
             antes, chave = self.vistos.get(term.tid), (s["status"], s["desde"])
             if antes == chave:
+                novos += self._de_pe(term)
                 continue
             self.vistos[term.tid] = chave
+            if antes is None and s["status"] in PARADA:
+                self.sem_sinal.add(term.tid)
+            if antes is not None and antes[0] in PARADA and s["status"] in PARADA:
+                novos += 1  # só o comando ao fundo começou ou acabou: a tela muda, mas não é um "terminou" novo
+                continue
             ev = self._evento(term, s, antes is None)
             if ev is None or self._hook_contou(term.tid, ev[0], s["desde"]):
                 continue
@@ -119,6 +132,24 @@ class Vigia:
         if novos:
             self.cutucar()
         return len(abas)
+
+    def com_comando(self, tid: str) -> bool:
+        """O turno acabou e um comando dele segue rodando ao fundo (o arquivo não diz qual)."""
+        visto = self.vistos.get(tid)
+        return bool(visto and visto[0] == "shell")
+
+    def _de_pe(self, term: Any) -> int:
+        """O `attach` não dispara SessionStart. Sem nenhum evento, a fila e os bots tratam a aba como recém-aberta (a pergunta
+        de confiança pode estar na tela) e não escrevem nela até o próximo turno. Aqui o arquivo já provou que a conversa roda
+        e está parada: quando a tela dela aparece, a aba ganha o mesmo evento que uma reabertura comum."""
+        if term.tid not in self.sem_sinal or not term.tamanho_buffer or time.time() - term.partida_em < PRONTA_S:
+            return 0
+        self.sem_sinal.discard(term.tid)
+        if self.st().ultimo_evento_id(term.tid) > term.partida_evento_id:
+            return 0
+        sid = term.lancamento.session_id
+        self.st().registrar_evento(sid, "SessionStart", {"session_id": sid, "source": "resume", MARCA: True}, term.tid)
+        return 1
 
     def _hook_contou(self, tid: str, tipo: str, desde: float | None) -> bool:
         """O hook de verdade já registrou esta mudança (a sessão foi para o fundo nesta mesma execução do Cais)."""

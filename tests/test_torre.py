@@ -142,6 +142,25 @@ class TorreApiTests(BaseTorre):
         self.cli.delete("/api/torre/vista")
         self.assertEqual(self.app.state.torre_vista_ate, 0.0)
 
+    def test_so_uma_aba_para_o_painel(self):
+        """A Torre do painel direito: só o que é da aba, sem segurar permissão e sem mexer no histórico das outras."""
+        _hid, _pasta, outra = self.outro_projeto()
+        sid2 = self.terminais()[outra]["session_id"]
+        self.hook(self.tid, "UserPromptSubmit", self.sid, prompt="arruma o login")
+        self.hook(outra, "UserPromptSubmit", sid2, prompt="troca o tema")
+        self.hook(outra, "Stop", sid2, last_assistant_message="tema trocado")
+        self.assunto(assunto="login", titulo="Login")
+        self.assunto(outra, assunto="tema", titulo="Tema")
+        cheia = self.cli.get("/api/torre").json()
+        r = self.cli.get(f"/api/torre?tid={self.tid}").json()
+        self.assertEqual((list(r["abas"]), [x["slug"] for x in r["assuntos"]], r["feed"]), ([self.tid], ["login"], []))
+        self.assertEqual(r["assuntos"][0]["tid"], self.tid)
+        self.assertEqual(self.app.state.torre_vista_ate, 0.0)
+        depois = self.cli.get("/api/torre").json()
+        self.assertEqual(depois["abas"][outra]["ultima_resposta"], "tema trocado")
+        self.assertEqual(depois["feed"], cheia["feed"])
+        self.assertEqual(self.cli.get("/api/torre?tid=nao-existe").json()["assuntos"], [])
+
     def test_pedido_aberto_aparece(self):
         self.app.state.pendentes.abrir(self.tid, {"tool_name": "Bash", "tool_input": {"command": "npm test"}}, segurar=True)
         p = self.cli.get("/api/torre").json()["pedidos"][self.tid]
@@ -226,6 +245,15 @@ class AssuntosTests(BaseTorre):
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(self.app.state.fila.da_aba(self.tid)[0]["texto"], "[Tema] X")
         self.assertEqual(self.cli.get("/api/torre").json()["assuntos"][0]["coluna"], "andando")
+
+    def test_bot_escrever_nao_parece_resposta_sua(self):
+        self.assunto(assunto="a", titulo="Tema", pergunta="Qual?")
+        depois = estado.iso(time.time() + 5)
+        gravar = lambda texto: self.app.state.store.registrar_evento(self.sid, "UserPromptSubmit", {"prompt": texto}, self.tid, ts=depois)  # noqa: E731
+        gravar("[OpenBot · Hal] chegou?")
+        self.assertFalse(self.cli.get("/api/torre").json()["assuntos"][0]["talvez_respondida"])
+        gravar("o X")
+        self.assertTrue(self.cli.get("/api/torre").json()["assuntos"][0]["talvez_respondida"])
 
     def test_sem_aba_avisa(self):
         self.assunto(assunto="a", titulo="Tema", pergunta="Qual?")

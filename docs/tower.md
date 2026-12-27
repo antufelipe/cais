@@ -6,7 +6,7 @@
 
 One screen with every tab: what is waiting for you, what each agent did in the last hours, the topic cards the agents keep, and what happened while you were away. You answer from there, without switching tabs.
 
-Open it with the **Tower** button at the top right, **Ctrl+Shift+L**, or the palette (Ctrl+K). Esc closes it. The badge on the button counts questions in topic cards.
+Open it with the **Tower** button at the top right, **Ctrl+Shift+L**, or the palette (Ctrl+K). Esc closes it. For one conversation only, without leaving it, use the [Tower view of the right panel](#next-to-the-conversation). The badge on the button counts questions in topic cards.
 
 ## Why
 
@@ -23,6 +23,27 @@ Departures tells you *who* needs you. With several agents in parallel, the next 
 | **What happened** | finished, asked for you, failed, hit the limit, newest first, with a line at your last visit | click to go to the tab |
 
 A band at the top appears while the usage limit has conversations stopped, with the time it comes back.
+
+## Next to the conversation
+
+![The Tower view of the right panel, next to the terminal](img/torre-painel.png)
+
+The panel to the right of the terminal has three labeled views: [Bordo](bordo.md), **Tower** and [Tunnel](tunnel.md). The Tower view is the same Tower, cut down to the conversation you are in, and it works beside the terminal and beside [Chat](composer.md). The number on its tab counts what is waiting for you in that conversation.
+
+| Part | What you can do there |
+|---|---|
+| **Waiting for you** | the same cards as the full screen: allow, deny, answer, ask to continue, dismiss |
+| **Topics** | answer the question (or pick an option), **Send a message** about a topic, **Rename**, **Close**, reopen, delete; **Ask for a card** |
+| **Queued** | send now or remove |
+| **In the background** | subagents, commands and watchers running now (read only) |
+| **Last 6 h** | the bar of this tab and what happened in it |
+| Footer | **Interrupt** (while it works), **Close the tab** (asks first), **Full Tower** |
+
+- Closing a *topic* closes its card and nothing else. Closing the *tab* ends the agent.
+- This view never holds permission requests: the terminal menu is right there and keeps working. The buttons answer it.
+- There is no general message box. You are next to the terminal, or to the Chat box, so a second one would only be in the way. The box appears inside a topic, and its message goes to the queue with the topic's name in front.
+- With Chat on, permission requests and the queue are already in the conversation, so the panel doesn't repeat them.
+- In the Terminal tab there is nothing to show. Agents Cais can't write to show their state without the message actions.
 
 ## Topic cards
 

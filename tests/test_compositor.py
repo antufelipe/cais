@@ -45,11 +45,10 @@ class TestListarArquivos(TesteIsolado):
 class TestPrefs(unittest.TestCase):
     def test_normaliza_limites_e_tipos(self):
         d = compositor.normalizar_prefs({
-            "visivel": 1, "envio": "outro", "altura": "9999", "fila": 0,
+            "envio": "outro", "altura": "9999", "fila": 0,
             "snippets": [{"nome": "a", "texto": "x"}, {"nome": "", "texto": "y"}, "lixo", {"nome": "b", "texto": "  "}],
             "historico": ["um", "", 3, "dois"] + [f"h{i}" for i in range(300)],
         })
-        self.assertIs(d["visivel"], True)
         self.assertIs(d["fila"], False)
         self.assertEqual(d["envio"], "enter")
         self.assertEqual(d["altura"], 600)
@@ -62,11 +61,11 @@ class TestPrefs(unittest.TestCase):
 class TestRotas(TesteApi):
     def test_preferencias_get_put_mescla(self):
         self.assertEqual(self.cli.get("/api/preferencias/compositor").json(), compositor.PADRAO)
-        r = self.cli.put("/api/preferencias/compositor", json={"valores": {"visivel": True, "envio": "ctrl_enter"}})
+        r = self.cli.put("/api/preferencias/compositor", json={"valores": {"altura": 90, "envio": "ctrl_enter"}})
         self.assertEqual(r.status_code, 200)
         r = self.cli.put("/api/preferencias/compositor", json={"valores": {"snippets": [{"nome": "rev", "texto": "revise {{pasta}}"}]}})
         d = r.json()
-        self.assertEqual((d["visivel"], d["envio"]), (True, "ctrl_enter"), "PUT mescla com o salvo")
+        self.assertEqual((d["altura"], d["envio"]), (90, "ctrl_enter"), "PUT mescla com o salvo")
         self.assertEqual(self.cli.get("/api/preferencias/compositor").json()["snippets"][0]["nome"], "rev")
         self.assertEqual(TestClient(self.app).get("/api/preferencias/compositor").status_code, 401)
 

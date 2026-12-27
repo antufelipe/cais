@@ -1,5 +1,5 @@
 /*
- * Compositor — a caixa de mensagem embaixo do terminal.
+ * Compositor — a caixa de mensagem do modo Chat (static/chat.js). No terminal ela não aparece.
  *
  * O CLI continua sendo o de verdade: o compositor só escreve no PTY (bracketed paste do texto + Enter),
  * igual a quem digita. O que ele acrescenta:
@@ -12,7 +12,7 @@
  *   - destino: esta aba, todas as abas do grupo, ou uma lista escolhida
  *   - fila: com o agente ocupado, em limite de uso ou com um menu aberto, a mensagem espera no servidor (co/fila.py),
  *     que a entrega e confirma pelo hook; aqui só se desenha t.info.fila e o motivo da espera
- * Preferências (visível, envio, fila, altura, snippets, histórico) ficam no servidor
+ * Preferências (envio, fila, altura, snippets, histórico) ficam no servidor
  * (/api/preferencias/compositor): a janela nativa roda em modo privado.
  *
  * Depende das globais do app.js (classic script): tx, el, icone, $, $$, api, toast, estado, grupoDaAba,
@@ -21,7 +21,7 @@
 "use strict";
 
 const Compositor = (() => {
-  const prefs = { visivel: false, envio: "enter", fila: true, altura: 0, snippets: [], historico: [], chat_padrao: false, chat_sessoes: {} };
+  const prefs = { envio: "enter", fila: true, altura: 0, snippets: [], historico: [], chat_padrao: false, chat_sessoes: {} };
   let carregado = false;
   let timerSalvar = 0;
   const OCUPADO = new Set(["trabalhando", "aguardando_permissao", "limite"]);
@@ -103,25 +103,18 @@ const Compositor = (() => {
     return t.cmp;
   }
 
-  function visivel(t) { return !!(t?.cmp && !t.cmp.raiz.hidden); }
+  /** A caixa só existe no modo Chat: no terminal, o campo de escrever é o do próprio CLI (dois campos à vista confundem). */
+  function visivel(t) { return !!t?.cmp && !t.cmp.raiz.hidden && !t.cmp.raiz.classList.contains("so-fila"); }
 
   function aplicarVisivel(t) {
     if (!t?.cmp) return;
-    const ver = prefs.visivel || Chat.ligado(t) || (t.info.fila || []).some((m) => m.situacao === "retida"); // o chat escreve pela caixa: com ele ligado, ela fica à vista
-    if (t.cmp.raiz.hidden === !ver) return;
-    t.cmp.raiz.hidden = !ver;
-    t.host.classList.toggle("com-compositor", ver);
-    t.passe?.querySelector(".ps-msg")?.setAttribute("aria-pressed", ver ? "true" : "false");
-    if (ver) autoAltura(t);
-  }
-
-  function alternar(forcar) {
-    const ver = typeof forcar === "boolean" ? forcar : !prefs.visivel;
-    salvar({ visivel: ver });
-    for (const t of estado.terminais.values()) { montar(t); aplicarVisivel(t); }
-    const t = estado.terminais.get(estado.abaAtiva);
-    if (t) requestAnimationFrame(() => (ver ? t.cmp.texto.focus() : t.term.focus()));
-    toast(ver ? tx("cmpLigado") : tx("cmpDesligado"), "info", { duracao: 1800 });
+    const chat = Chat.ligado(t);
+    // mensagem retida precisa de você (não confirmada, ou de uma conversa reaberta): no terminal aparece só a lista dela
+    const ver = chat || (t.info.fila || []).some((m) => m.situacao === "retida");
+    t.cmp.raiz.classList.toggle("so-fila", !chat);
+    if (!chat) fecharPop(t);
+    if (t.cmp.raiz.hidden === ver) t.cmp.raiz.hidden = !ver;
+    if (chat) autoAltura(t);
   }
 
   function focar(t) {
@@ -365,14 +358,14 @@ const Compositor = (() => {
     const sig = JSON.stringify([t.info.fila || [], t.info.limite_volta_em, idiomaAtual()]);
     if (sig === c.sigFila) return;
     c.sigFila = sig;
-    c.fila.replaceChildren(...linhasDaFila(t, (texto) => {
+    c.fila.replaceChildren(...linhasDaFila(t, !Chat.pode(t) && !Chat.ligado(t) ? null : (texto) => {
+      if (!Chat.ligado(t)) Chat.alternar(t, true); // editar é na caixa, e ela mora no Chat
       c.texto.value = c.texto.value.trim() ? `${texto}\n${c.texto.value}` : texto;
       autoAltura(t);
       c.texto.focus();
     }));
     c.fila.hidden = !(t.info.fila || []).length;
-    // mensagem que precisa de você (não confirmada, ou de uma conversa reaberta): a caixa aparece mesmo escondida
-    if (!c.fila.hidden && c.raiz.hidden && (t.info.fila || []).some((m) => m.situacao === "retida")) aplicarVisivel(t);
+    aplicarVisivel(t);
     requestAnimationFrame(() => { if (t.cmp === c) autoAltura(t); });
   }
 
@@ -723,7 +716,6 @@ const Compositor = (() => {
       linha(tx("cmpOpFila"), prefs.fila, () => { salvar({ fila: !prefs.fila }); repintarTodos(); }),
       linha(tx("chatOpPadrao"), prefs.chat_padrao, () => { salvar({ chat_padrao: !prefs.chat_padrao }); }),
       linha(tx("cmpOpLimparHistorico", { n: prefs.historico.length }), false, () => { salvar({ historico: [] }); toast(tx("cmpHistoricoLimpo"), "ok", { duracao: 1800 }); }),
-      linha(tx("cmpOpEsconder"), false, () => { fecharPop(t); alternar(false); }),
     ], {
       cab: el("div", { class: "cmp-pop-cab" }, icone("sliders"), tx("cmpOpcoes")),
       rodape: el("div", { class: "cmp-pop-ajuda" }, tx("cmpAtalhos")),
@@ -739,7 +731,7 @@ const Compositor = (() => {
     if (t?.cmp) { clearTimeout(t.cmp.timerArq); t.cmp = null; }
   }
 
-  return { carregar, montar, aplicarVisivel, alternar, focar, visivel, aoAtualizar, receberAnexo, aoFechar, salvar, tecla,
+  return { carregar, montar, aplicarVisivel, focar, visivel, aoAtualizar, receberAnexo, aoFechar, salvar, tecla,
     dialogoAberto, linhasDaFila, pintar: pintarDica, retraduzir: (t) => { if (t.cmp) pintarDestino(t); }, alternarChat: (t, forcar) => Chat.alternar(t, forcar),
     get prefs() { return prefs; }, get carregado() { return carregado; } };
 })();

@@ -2283,13 +2283,11 @@ def criar_app(
             )
         )
         r["cortado"] = r["parado_desde"] = r["pergunta"] = None
-        if r.get("estado") in ("concluido", "ocioso") and caminho and perfil.caps.ler_conversa and not r["fila"]:
+        if r.get("estado") in ("concluido", "ocioso") and caminho and perfil.caps.ler_conversa and all(m.get("de") for m in r["fila"]):
             # a resposta acabou numa pergunta: a aba parece livre, mas é você que falta. Só as do último dia
-            fala = estado.resposta_final(caminho)
-            quando = estado._ts((fala or {}).get("ts")) or 0
-            if fala and time.time() - quando < PERGUNTA_VALE_S and (texto := estado.pergunta_final(fala["texto"])):
-                if _perguntas_dispensadas().get(r.get("session_id")) != fala["ts"]:
-                    r["pergunta"] = {"texto": texto, "em": fala["ts"]}
+            p = estado.pergunta_aberta(caminho)
+            if p and time.time() - (estado._ts(p["em"]) or 0) < PERGUNTA_VALE_S and _perguntas_dispensadas().get(r.get("session_id")) != p["em"]:
+                r["pergunta"] = p
         if r.get("estado") == "ocioso" and sid and term.lancamento.modo == "resume":
             # reabrir o Cais não é trabalho: "parada há" conta da última fala da conversa (ela pode ter terminado com o Cais
             # fechado, sem evento nenhum), não da abertura da aba
@@ -2299,6 +2297,8 @@ def criar_app(
                 fim = sessions.ler_metadados(caminho).get("fim") if caminho else None
                 memo = term.parado_memo = (marca, max((x for x in (st().ultimo_sinal(sid), fim) if x), key=lambda x: estado._ts(x) or 0, default=None))
             r["parado_desde"] = memo[1]
+        if r.get("estado") in ("ocioso", "concluido") and not r.get("segundo_plano") and app.state.segundo_plano.com_comando(term.tid):
+            r["segundo_plano"] = {"subagentes": 0, "shells": 1, "itens": []}
         if r.get("estado") == "ocioso" and caminho and term.lancamento.modo == "resume" and not term.lancamento.extra.get(segundo_plano.MARCA):
             memo = getattr(term, "cortado_memo", None)
             if memo is None or memo[0] != (sid, term.partida_em):  # uma vez por abertura: o próximo evento já tira a aba de "ocioso"
@@ -3290,7 +3290,7 @@ def criar_app(
 
     @app.get("/api/preferencias/compositor")
     def obter_compositor() -> dict[str, Any]:
-        """Compositor (caixa de mensagem): visivel, tecla de envio, fila, altura, snippets e historico."""
+        """Compositor (caixa de mensagem do modo Chat): tecla de envio, fila, altura, snippets e historico."""
         return _compositor_prefs()
 
     @app.put("/api/preferencias/compositor")

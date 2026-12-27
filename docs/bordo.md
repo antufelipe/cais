@@ -12,7 +12,7 @@ To answer at a glance "what is this agent doing, what has it changed and how muc
 
 ## How to use it
 
-Open it with the **Bordo** button next to **Go to…**, with **Ctrl+Shift+E**, with the files button on the tab card or from the palette ("Bordo: show" / "Bordo: hide"). Drag its left edge to resize it (280 to 440 px). **Esc** returns focus to the terminal.
+Open it with the **Panel** button next to **Go to…**, with **Ctrl+Shift+E**, with the files button on the tab card or from the palette ("Panel: show" / "Panel: hide"). The tabs at the top of the panel switch between **Bordo**, [**Tower**](tower.md#next-to-the-conversation) (topics, replies and controls of this conversation) and [**Tunnel**](tunnel.md). The panel reopens on the view you left. Drag its left edge to resize it (280 to 440 px). **Esc** returns focus to the terminal.
 
 Sections, top to bottom:
 

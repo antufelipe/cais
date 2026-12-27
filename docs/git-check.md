@@ -12,7 +12,7 @@ Bordo's Files section knows what the agent edited with its own tools, but not wh
 
 ## How to use it
 
-1. Open Bordo (**Ctrl+Shift+E** or the **Bordo** button).
+1. Open the panel (**Ctrl+Shift+E** or the **Panel** button) on its **Bordo** tab.
 2. Click **Check against git** (or, in the palette, "Bordo: check against git").
 3. Read the groups:
    - **Touched by the agent and changed**: files the agent edited that git sees as modified (in the GIF, `carrinho.ts` and the new `cupom.ts`).

@@ -24,7 +24,7 @@ Attention is the scarce resource. A tab stuck on a permission prompt shows up at
 | `OPEN` | `ABERTA` | basic agent: Cais only knows it is open |
 | `ENDED` | `FIM` | the agent exited or the terminal closed |
 
-A `READY` or `IDLE` tab whose last answer ended with a question also says **asked you** in the sidebar, and the question shows up under "Waiting for you" in Home and in the [Tower](tower.md). It goes away when you reply or dismiss it, or after a day.
+A `READY` or `IDLE` tab whose last answer ended with a question also says **asked you** in the sidebar, and the question shows up under "Waiting for you" in Home and in the [Tower](tower.md). It goes away when you reply or dismiss it, or after a day. A message from an [OpenBot](openbot.md) agent, from another tab or from a finished background task does not count as your reply.
 
 Departures sorts by urgency: `WAIT` and `ERROR` first, then `READY`, `ACTIVE`/`AGENTS`, `LIMIT`, `IDLE`, `OPEN` and `ENDED`. Each state also has a shape (diamond, triangle, check, spinning arc…): color is never the only signal.
 

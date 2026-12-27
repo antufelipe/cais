@@ -180,3 +180,58 @@
   .tw-seg, .tw-legenda i, .tw-pedido-em, .tw-fato-g { forced-color-adjust: none; }
 }
 @media (prefers-reduced-motion: reduce) { .tw-nome .ic { transition: none; } }
+
+/* =========================================================================
+   Torre no painel direito (static/torre-painel.js): os mesmos cartões, uma coluna de 280 a 440 px.
+   ========================================================================= */
+.tl-vista :is(h3, p, ul) { margin: 0; padding: 0; }
+.tl-vista ul { list-style: none; }
+.tl-corpo { padding: 0; }
+.tl-corpo[hidden], .tl-pe[hidden], .tl-sec[hidden], .tl-escrever[hidden], .tl-fatos[hidden] { display: none; }
+.tl-sec { display: flex; flex-direction: column; gap: var(--e-2); padding: 10px 12px 12px; border-bottom: 1px solid var(--borda); }
+.tl-sec:last-child { border-bottom: 0; }
+.tl-cab { display: flex; align-items: center; justify-content: space-between; gap: var(--e-2); min-height: 24px; }
+.tl-cab h3 { font-size: var(--fs-sm); font-weight: 600; color: var(--texto); }
+.tl-cab .btn { height: 24px; padding: 0 6px; }
+.tl-pilha { display: flex; flex-direction: column; gap: var(--e-2); }
+/* dentro do painel (já é --sup-1) o cartão sobe um degrau */
+.tl-vista :is(.tw-acao, .tw-assunto) { background: var(--sup-2); padding: 10px; }
+.tl-vista .tw-campo { background: var(--bg); }
+.tl-vista .tw-escrever { width: 100%; }
+.tl-vista .tw-acao-cab strong { white-space: normal; }
+.tl-as-cab { display: flex; align-items: center; gap: var(--e-2); min-width: 0; outline: none; }
+.tl-as-cab strong { font-size: var(--fs-md); font-weight: 600; min-width: 0; }
+.tl-as-cab .editor-inline { flex: 1; min-width: 0; }
+.tl-assunto[data-c="voce"] { border-color: var(--borda-forte); }
+.tl-assunto > .tw-botoes:last-child { gap: 2px; margin: 0 -5px -4px; }
+.tl-assunto > .tw-botoes:last-child .btn { padding: 0 5px; }
+.tl-as-cab .tw-as-quando { flex: none; align-self: flex-start; line-height: 18px; }
+.tl-vista summary { cursor: pointer; color: var(--texto-3); font-size: var(--fs-sm); }
+.tl-vista summary:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px; }
+.tl-fim:empty { display: none; }
+.tl-encerrados ul { display: flex; flex-direction: column; margin-top: 4px; }
+.tl-encerrado { display: flex; align-items: center; justify-content: space-between; gap: var(--e-2); padding: 4px 0; }
+.tl-encerrado > div:first-child { display: flex; flex-direction: column; min-width: 0; }
+.tl-encerrado > .tw-botoes { flex: none; flex-wrap: nowrap; gap: 0; }
+.tl-encerrado .btn { padding: 0 6px; }
+.tl-enc-t { font-size: var(--fs-sm); color: var(--texto-2); overflow-wrap: anywhere; }
+.tl-encerrado .tw-sub { font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-fila { gap: 4px; }
+/* na coluna estreita a mensagem ganha a linha dela; o motivo e os botões vão embaixo */
+.tl-fila .cmp-fila-item { flex-wrap: wrap; height: auto; padding: 4px 2px 2px 8px; }
+.tl-fila .cmp-fila-txt { flex: 1 1 calc(100% - 40px); white-space: normal; font: var(--fs-sm)/1.4 var(--fonte); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.tl-fila .cmp-fila-mot { flex: 1 1 120px; max-width: none; padding-left: 14px; }
+.tl-fila .cmp-fila-item > .cmp-fila-ac:first-of-type { margin-left: auto; }
+.tl-fila .cmp-fila-cab { color: var(--texto); font-size: var(--fs-sm); letter-spacing: 0; padding: 0; min-height: 24px; }
+.tl-vigias { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-sm); }
+.tl-vigias strong { font-weight: 600; margin-right: 6px; }
+.tl-vigias p { color: var(--texto-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-eixo { display: flex; justify-content: space-between; margin-top: -4px; color: var(--texto-3); font: var(--fs-xs)/1 var(--mono); font-variant-numeric: tabular-nums; }
+.tl-vista .tw-frase { white-space: normal; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
+.tl-fatos { display: flex; flex-direction: column; font-size: var(--fs-sm); line-height: 1.4; }
+.tl-fato { display: grid; grid-template-columns: 36px 8px minmax(0, 1fr); gap: 6px; padding: 3px 0; }
+.tl-fato-t { color: var(--texto-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tl-fato-t strong { font-weight: 600; color: var(--texto); }
+.tl-pe .btn { padding: 0 var(--e-2); }
+.tl-pe { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: var(--e-2) 10px; border-top: 1px solid var(--borda); background: var(--sup-1); }
+.tl-vista .bo-plano .bo-tempo { display: none; } /* a seção já se chama "Em segundo plano" */

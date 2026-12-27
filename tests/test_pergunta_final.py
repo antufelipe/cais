@@ -49,6 +49,26 @@ class PerguntaTests(unittest.TestCase):
         self.assertIsNone(estado.resposta_final(arq.with_name("nao-existe.jsonl")))
 
 
+    def test_so_a_pessoa_da_baixa_na_pergunta(self):
+        arq = Path(tempfile.mkdtemp()) / "c.jsonl"
+        uso = {"type": "assistant", "message": {"role": "assistant", "stop_reason": "tool_use", "content": [{"type": "tool_use", "id": "t", "name": "Bash", "input": {}}]}}
+        volta = {"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "t", "content": "ok"}]}}
+        escrever_jsonl(arq, [u("melhora o nome"), a("Isto é rascunho, serve?"), uso, volta, a("Pronto.\n\nTroco para Painel?")])
+        aberta = lambda: (estado.pergunta_aberta(arq) or {}).get("texto")  # noqa: E731
+        self.assertEqual(aberta(), "Troco para Painel?")
+        for outro in ("[OpenBot · Hal] chegou?", "[Cais · túnel] Mensagem de API (a1b2c3) para você: oi", "[Túnel] Mensagem de x: oi",
+                      '<pasted_content id="d5">\n[OpenBot · Hal] longa', "<task-notification>\n<summary>fim</summary>"):
+            escrever_jsonl(arq, [u(outro)], anexar=True)
+            self.assertIsNone(aberta(), "o turno ainda não acabou")
+            escrever_jsonl(arq, [a("Vejo isso?"), uso, volta, a("Chegou.")], anexar=True)
+            self.assertEqual(aberta(), "Troco para Painel?", outro)
+        escrever_jsonl(arq, [u("[OpenBot · Hal] e agora"), a("Publico hoje?")], anexar=True)
+        self.assertEqual(aberta(), "Publico hoje?", "a mais nova vence")
+        self.assertFalse(estado.de_outro('<pasted_content id="d5">\n[OpenBot · Hal] x\n</pasted_content>\npode seguir'), "colou e respondeu")
+        escrever_jsonl(arq, [u("[Nome do botão] sim, troca"), a("Troquei.")], anexar=True)
+        self.assertIsNone(aberta(), "a resposta da pessoa, mesmo a que sai da Torre com o nome do assunto, dá baixa")
+
+
 class AtalhoTests(unittest.TestCase):
     """O cais.cmd de verdade: o cmd do Windows entrega só a primeira linha de um argumento."""
 

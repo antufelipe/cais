@@ -1,8 +1,10 @@
 # Message box (composer)
 
-A text box docked under the terminal for writing to the agent. The agent is still the real CLI in the terminal. The box only types into it for you: it pastes your text (bracketed paste, so line breaks don't send) and then presses Enter.
+The text box of [Chat mode](#chat-mode), for writing to the agent. In the terminal there is only the agent's own prompt. The agent is still the real CLI in the terminal. The box only types into it for you: it pastes your text (bracketed paste, so line breaks don't send) and then presses Enter.
 
-Turn it on or off with **Ctrl+Shift+M**, or open the palette (Ctrl+K) and pick "Show message box". The setting applies to every tab and is remembered.
+It comes and goes with Chat mode: the **Chat** button on the tab's card, **Ctrl+Shift+M**, or "Show this tab as chat" in the palette (Ctrl+K). The choice is remembered per conversation, and an option opens every Claude tab in Chat mode. Tabs of agents without Chat mode use the terminal's prompt.
+
+One exception: a **held** queued message needs you, so its line (Send now, Edit, Remove) also shows under the terminal, without the box. **Edit** opens Chat mode.
 
 ## What it adds
 
@@ -42,7 +44,7 @@ Closing the tab keeps your queued messages with the conversation. Resume it and 
 
 ## Chat mode
 
-In a Claude Code tab, the **Chat** button on the tab's card (top right, next to the reader icon), the **Chat** button in the box's bar (or "Show this tab as chat" in the palette, Ctrl+K) covers the terminal with the conversation as chat. The terminal keeps running underneath at the same size and stays the source of truth. **Show terminal** brings it back instantly. While chat mode is on, the message box stays visible in that tab even if you hid it for the others, because you write to the agent through it.
+In a Claude Code tab, the **Chat** button on the tab's card (top right, next to the reader icon), the **Chat** button in the box's bar (or "Show this tab as chat" in the palette, Ctrl+K) covers the terminal with the conversation as chat. The terminal keeps running underneath at the same size and stays the source of truth. **Show terminal** brings it back instantly. You write to the agent through the message box, which only shows in Chat mode.
 
 - **Live updates:** the server follows the conversation file and pushes only what is new over a WebSocket. A reply appears when each block finishes (Claude Code writes the file per block, not token by token). When you open the chat you see the last 12 turns. **Load earlier messages** pages back, and **Reader** opens the whole conversation.
 - **Tools:** each tool call is one compact row with its name, a summary and a ✓ / ✗ / spinner. Click the row for the details:

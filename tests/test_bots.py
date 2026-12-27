@@ -193,6 +193,15 @@ class LeituraNovaTests(ComOpenBot):
         extra.pop("projetos_controle", None)
         return super().kit(nivel=nivel, **extra)
 
+    def test_pergunta_aberta_mostra_a_hora_dela(self):
+        """A aba mexeu depois (outro bot escreveu): a pergunta não fica mais nova por isso."""
+        cedo = estado.iso(time.time() - 3000)
+        escrever_jsonl(sessions.transcript_esperado(str(self.pasta_hub), self.sid),
+                       [u("oi"), fala("Publico hoje?", ts=cedo), u("[OpenBot · Hal] chegou?"), fala("Chegou.", ts=estado.iso(time.time()))])
+        self.hook(self.a, "Stop", self.sid)
+        x = self.botc.get("/api/membro/torre").json()["esperando_usuario"][0]
+        self.assertEqual((x["pergunta"], x["desde"]), ("Publico hoje?", cedo))
+
     def test_torre_agrupa_e_traz_cartoes_visiveis(self):
         t = self.botc.get("/api/membro/torre").json()
         self.assertEqual([x["tid"] for x in t["livres"]], [self.a])

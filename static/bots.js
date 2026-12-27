@@ -3,7 +3,7 @@
  *
  * A mesma informação em quatro lugares, com o rosto do bot:
  *   - Bordo, seção OpenBot: ao vivo, "Chamar um bot", chamados com a resposta, o que os bots fizeram aqui;
- *   - cartão da aba: "Hepha está lendo a conversa", clique abre a seção;
+ *   - cartão da aba: "Hal está lendo a conversa", clique abre a seção;
  *   - lista de abas (Partidas) e Modo Torre: o rosto ao lado do título.
  *
  * Os dois sentidos: `sentido: "bot"` (o bot usa uma ferramenta nesta aba), "voce" (você chamou) e "aba" (o agente da aba
@@ -36,7 +36,7 @@
     const r = tx(c);
     return r === c ? tx("botFaz_outro") : r;
   };
-  /** "Hepha está lendo a conversa" · "Hepha está pensando (você chamou)". */
+  /** "Hal está lendo a conversa" · "Hal está pensando (você chamou)". */
   function frase(b) {
     if (b.o_que === "pensando") return tx(b.sentido === "aba" ? "botPensandoAba" : "botPensandoVoce", { nome: b.nome });
     return tx("botEstaFazendo", { nome: b.nome, o_que: chaveFaz(b.o_que) });
@@ -142,9 +142,10 @@
     const inteiro = abertas.has(c.id);
     const longa = (c.resposta || "").length > 280 || (c.resposta || "").split("\n").length > 5;
     const usar = () => {
-      Compositor.montar(t);
-      if (!Compositor.visivel(t)) Compositor.alternar(true);
-      Compositor.receberAnexo(t, c.resposta);
+      if (Compositor.receberAnexo(t, c.resposta)) return; // no modo Chat: a caixa de mensagem
+      if (Compositor.dialogoAberto(t)) { toast(tx("cmpDialogoAberto", { aba: t.info.titulo_sessao || t.info.titulo }), "aviso"); return; }
+      t.term.paste(c.resposta); // no terminal: o campo do próprio CLI, sem Enter
+      t.term.focus();
     };
     return el("li", { class: "bots-chamado", "data-situacao": c.situacao },
       el("div", { class: "bots-chamado-cab" }, rosto(c.agente_id, 20, vivo ? "trabalhando" : c.situacao === "respondeu" ? "respondeu" : "erro"),

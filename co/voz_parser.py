@@ -291,7 +291,10 @@ def _comando(texto: str, r: list[Tok], estado: dict):
         return _res("enviar_aba", None, _texto_original(texto, resto, k), 0.4, confirmar=True)
 
     # 2. bordo
-    if _tem(limpo, PALAVRA_BORDO):
+    # "painel" só no comando curto ("abre o painel"): numa frase maior pode ser o nome de uma aba ou de um projeto
+    nucleo = [t for t in limpo if t.n not in ("o", "a", "meu")]
+    if _tem(limpo, PALAVRA_BORDO) or (len(nucleo) == 2 and nucleo[1].n in ("painel", "paineis")
+                                      and (_e_verbo(nucleo[0], V_ESCONDER) or _tem(nucleo[:1], V_MOSTRAR))):
         if any(_e_verbo(t, V_ESCONDER) for t in limpo):
             return _res("bordo", "fechar", conf=0.95)
         if _tem(limpo, V_MOSTRAR):

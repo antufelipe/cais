@@ -1722,7 +1722,7 @@ body.arrastando-aba-grade .terminal-host.ativo, body.arrastando-aba-grade .grade
    Uma largura só para as duas vistas (Bordo e Túnel): trocar de vista não redimensiona o terminal.
    Panel (sup-1) com filete à esquerda e sem sombra em repouso; sobreposição (área < 1100 px) ganha a sombra de modal. */
 .area { position: relative; }
-.bordo { --bordo-w: 320px; position: relative; flex: none; display: flex; width: var(--bordo-w); min-height: 0; background: var(--sup-1); border-left: 1px solid var(--borda); }
+.bordo { --bordo-w: 320px; position: relative; flex: none; display: flex; flex-direction: column; width: var(--bordo-w); min-height: 0; background: var(--sup-1); border-left: 1px solid var(--borda); }
 .bordo[hidden] { display: none; }
 .bordo.sobreposto { position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; box-shadow: var(--sombra-3); }
 .bordo > .gaveta, .bordo > .bordo-vista { flex: 1; width: auto; min-width: 0; border-left: 0; }
@@ -1730,9 +1730,22 @@ body.arrastando-aba-grade .terminal-host.ativo, body.arrastando-aba-grade .grade
 .bordo-alca { position: absolute; top: 0; bottom: 0; left: -3px; width: 6px; z-index: 2; cursor: col-resize; touch-action: none; }
 .bordo-alca:hover, .bordo-alca:focus-visible { background: color-mix(in srgb, var(--foco) 35%, transparent); outline: none; }
 .bordo-vista { display: flex; flex-direction: column; min-height: 0; }
-.tu-cab .ic-voltar { transform: scaleX(-1); }
+/* as vistas do painel, com o nome à vista: Bordo, Torre, Túnel */
+.bo-abas { flex: none; display: flex; align-items: stretch; height: 32px; padding: 0 6px 0 4px; background: var(--bg); border-bottom: 1px solid var(--borda); }
+.bo-abas-lista { flex: 1; display: flex; min-width: 0; }
+.bo-aba {
+  position: relative; display: inline-flex; align-items: center; gap: 6px; padding: 0 var(--e-2); background: none; border: 0; border-radius: var(--raio-xs) var(--raio-xs) 0 0;
+  color: var(--texto-3); font: 500 var(--fs-sm)/1 var(--fonte); cursor: pointer; transition: color var(--rapido) var(--curva);
+}
+.bo-aba .ic { width: 13px; height: 13px; }
+.bo-aba:hover { color: var(--texto); background: var(--sup-2); }
+.bo-aba[aria-selected="true"] { color: var(--texto); font-weight: 600; }
+.bo-aba[aria-selected="true"]::after { content: ""; position: absolute; left: 6px; right: 6px; bottom: -1px; height: 2px; background: var(--texto); }
+.bo-aba:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+.bo-abas > .btn-icone { align-self: center; }
 
-/* cabeçalho = canhoto do cartão: 40 px, célula de status (apagada), glifo, título; picote antes das ações */
+/* cabeçalho = canhoto do cartão: 40 px, célula de status (apagada), glifo, título */
+.bo-cab[hidden] { display: none; }
 .bo-cab { flex: none; display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 6px 0 12px; border-bottom: 1px solid var(--borda); }
 .bo-cel { flex: none; display: inline-flex; }
 .bo-cel .cod-cel { width: auto; min-width: 64px; }
@@ -1740,11 +1753,9 @@ body.arrastando-aba-grade .terminal-host.ativo, body.arrastando-aba-grade .grade
 .bo-ag { flex: none; display: inline-flex; color: var(--texto-3); }
 .bo-ag .ic { width: 15px; height: 15px; }
 .bo-titulo { flex: 1; min-width: 0; margin: 0; font-size: var(--fs-md); font-weight: 600; letter-spacing: 0; color: var(--texto); }
-.bo-nome { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bo-de { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bo-desat { flex: none; font: var(--fs-xs)/1 var(--mono); color: var(--texto-3); }
 .bo-desat[hidden] { display: none; }
-.bo-perf { flex: none; align-self: stretch; width: 0; margin: 8px 2px; border-left: 1px dashed var(--borda-forte); }
 .bo-corpo { flex: 1; min-height: 0; overflow: auto; padding-bottom: 12px; font-size: var(--fs-md); }
 .bo-nota { margin: 0; padding: 12px 14px; border-bottom: 1px solid var(--borda); color: var(--texto-2); font-size: var(--fs-sm); line-height: 1.5; }
 .bo-nota[hidden], .bo-dica[hidden] { display: none; }
@@ -2661,6 +2672,7 @@ body.tun-ligando, body.tun-ligando * { cursor: crosshair !important; user-select
 /* N1 no cartão: o que pedem, ao lado do código (cortado); ERRO ganha "Dispensar" */
 .ps-pedido { flex: 0 1 auto; flex-direction: row; align-items: center; justify-content: flex-start; min-width: 0; max-width: 360px; gap: 8px; color: var(--texto); }
 .ps-pedido-txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-sm); }
+.ps-pedido:has(.ps-dispensar) { min-width: 100px; } /* sem isto o pedido encolhia a zero e o botão caía em cima do agente */
 .ps-dispensar { flex: none; height: 22px; padding: 0 8px; font-size: var(--fs-xs); }
 @container painel (max-width: 600px) { .ps-pedido-txt { display: none; } }
 
@@ -2748,6 +2760,7 @@ body.tun-ligando, body.tun-ligando * { cursor: crosshair !important; user-select
   background: var(--term-bg); border-top: 1px solid var(--borda);
 }
 .compositor[hidden] { display: none; }
+.compositor.so-fila > :not(.cmp-fila) { display: none; }
 .cmp-alca { position: absolute; left: 0; right: 0; top: -4px; height: 8px; cursor: ns-resize; z-index: 2; }
 .cmp-alca:hover { background: linear-gradient(transparent 3px, var(--acento-borda) 3px, var(--acento-borda) 5px, transparent 5px); }
 .cmp-caixa {

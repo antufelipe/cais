@@ -48,9 +48,9 @@ class SegundoPlanoTests(TesteApi):
         self.situacao("busy")
         self.passo()
         arq = sessions.transcript_esperado(str(self.pasta_hub), SID)
-        escrever_jsonl(arq, [{**u("[OpenBot · Hepha] nova rodada"), "timestamp": estado.iso(time.time())}], anexar=True)
-        self.assertEqual(self.cli.get("/api/torre").json()["abas"][tid]["ultimo_prompt"], "[OpenBot · Hepha] nova rodada")
-        self.assertEqual(self.cli.get(f"/api/terminais/{tid}/bordo").json()["agora"]["ultimo_prompt"], "[OpenBot · Hepha] nova rodada")
+        escrever_jsonl(arq, [{**u("[OpenBot · Hal] nova rodada"), "timestamp": estado.iso(time.time())}], anexar=True)
+        self.assertEqual(self.cli.get("/api/torre").json()["abas"][tid]["ultimo_prompt"], "[OpenBot · Hal] nova rodada")
+        self.assertEqual(self.cli.get(f"/api/terminais/{tid}/bordo").json()["agora"]["ultimo_prompt"], "[OpenBot · Hal] nova rodada")
         escrever_jsonl(arq, [{**a("Feito. Publico?"), "timestamp": estado.iso(time.time())}], anexar=True)
         self.situacao("idle", desde=time.time() + 1)
         self.passo()
@@ -89,6 +89,55 @@ class SegundoPlanoTests(TesteApi):
         self.situacao("idle", desde=time.time() + 1)
         self.passo()
         self.assertEqual(self.estado(tid), "concluido")
+
+    def test_reaberta_parada_aceita_texto_quando_a_tela_aparece(self):
+        """O attach não dispara SessionStart: sem este sinal, a fila e os bots recusavam a aba até o próximo turno."""
+        self.situacao("idle", desde=time.time() - 60)
+        tid = self.abrir("resume", SID)["tid"]
+        term, fila = self.app.state.terminais.obter(tid), self.app.state.fila
+        term.ultima_digitacao = 0
+        self.passo()
+        self.passo()
+        self.assertEqual(fila.bloqueio(term), "abrindo", "a tela ainda não apareceu")
+        term.buffer.append("> ")
+        term.tamanho_buffer = 2
+        self.passo()
+        self.assertEqual(fila.bloqueio(term), "abrindo", "apareceu agora: ainda pode engolir o texto")
+        term.partida_em -= segundo_plano.PRONTA_S
+        self.passo()
+        self.assertIsNone(fila.bloqueio(term))
+        self.assertEqual(self.estado(tid), "ocioso")
+        antes = self.app.state.store.ultimo_evento_id(tid)
+        self.passo()
+        self.assertEqual(self.app.state.store.ultimo_evento_id(tid), antes, "um sinal só")
+
+    def test_parada_com_comando_ao_fundo_e_parada(self):
+        """`status: "shell"`: o turno acabou e um comando dele segue rodando. Sem isto a aba ficava "trabalhando" para sempre."""
+        self.situacao("busy")
+        tid = self.abrir("resume", SID)["tid"]
+        self.passo()
+        self.situacao("shell", desde=time.time() + 1)
+        self.passo()
+        t = self.terminais()[tid]
+        self.assertEqual((t["estado"], t["segundo_plano"]["shells"]), ("concluido", 1))
+        fim = self.app.state.store.ultimo_evento_id(tid)
+        self.situacao("idle", desde=time.time() + 2)
+        self.passo()
+        self.assertEqual(self.app.state.store.ultimo_evento_id(tid), fim, "o comando acabou: não é outro 'terminou'")
+        self.assertIsNone(self.terminais()[tid]["segundo_plano"])
+
+    def test_reaberta_com_comando_ao_fundo_aceita_texto(self):
+        self.situacao("shell", desde=time.time() - 60)
+        tid = self.abrir("resume", SID)["tid"]
+        term, fila = self.app.state.terminais.obter(tid), self.app.state.fila
+        term.ultima_digitacao = 0
+        term.buffer.append("> ")
+        term.tamanho_buffer = 2
+        term.partida_em -= segundo_plano.PRONTA_S
+        self.passo()
+        self.passo()
+        self.assertIsNone(fila.bloqueio(term))
+        self.assertEqual((self.estado(tid), self.terminais()[tid]["segundo_plano"]["shells"]), ("ocioso", 1))
 
     def test_reaberta_no_meio_do_turno_conta_desde_o_comeco(self):
         inicio = time.time() - 720

@@ -455,7 +455,7 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
             "limite_volta_em": r.get("limite_volta_em"), "revisao": revisao_de(term, r.get("estado")),
             "arquivos_em_comum": r.get("choques") or 0, "parou_no_meio": r.get("cortado"),
             "pergunta": r["pergunta"]["texto"] if r.get("pergunta") and not r.get("dispensado") else None,
-            "vivo": r.get("vivo"), "subagentes_ativos": len(r.get("subagentes_ativos") or []),
+            "sem_sinal": sem_sinal(term), "vivo": r.get("vivo"), "subagentes_ativos": len(r.get("subagentes_ativos") or []),
             "tunel_pendentes": r.get("tunel_pendentes"),
         }
 
@@ -659,8 +659,11 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
                     d["parou_no_meio"] = r["cortado"]
                 falta_resposta = bool(r.get("pergunta")) and not r.get("dispensado")
                 if falta_resposta:
-                    d["pergunta"] = r["pergunta"]["texto"]
-                grupos["esperando_usuario" if falta_resposta else onde.get(r.get("estado") or "", "livres")].append(d)
+                    d["pergunta"], d["desde"] = r["pergunta"]["texto"], r["pergunta"]["em"]
+                grupo = "esperando_usuario" if falta_resposta else onde.get(r.get("estado") or "", "livres")
+                if grupo == "livres" and sem_sinal(x):
+                    d["sem_sinal"] = True  # parada, mas escrever() ainda recusa
+                grupos[grupo].append(d)
             return {"agora": agora_iso(), "cursor": cursor_atual(), **grupos, "cartoes": cartoes_de(m)}
         return acao(m, "torre", None, fazer)
 
@@ -906,6 +909,10 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
         return acao(m, "enviar", body.para, fazer, escrita=True)
 
     # ---- controle -------------------------------------------------------------------------------------
+    def sem_sinal(term: Any) -> bool:
+        """Nenhum evento do agente neste ciclo (hook ou sinal do PTY): aba recém-aberta."""
+        return st().ultimo_evento_id(term.tid) <= int(getattr(term, "partida_evento_id", 0) or 0)
+
     def bloqueio(term: Any) -> str | None:
         """Por que não dá para digitar na aba agora (None = pode). Mesmas guardas do compositor, da voz e da
         entrega automática do túnel, mais o diálogo de confiança lido da tela."""
@@ -923,9 +930,7 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
             return "limite"
         if est not in ESTADOS_LIVRES:
             return "estado"
-        if st().ultimo_evento_id(term.tid) <= int(getattr(term, "partida_evento_id", 0) or 0):
-            # nenhum evento do agente neste ciclo (hook ou sinal do PTY): aba recém-aberta, e o diálogo de confiança
-            # na pasta aparece antes de qualquer hook. Sem sinal, não escreve.
+        if sem_sinal(term):  # o diálogo de confiança na pasta aparece antes de qualquer hook: sem sinal, não escreve
             return "estado"
         if (getattr(term, "rascunho", None) or (0, False))[0] != 0:
             return "rascunho"

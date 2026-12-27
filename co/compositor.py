@@ -110,14 +110,13 @@ MAX_HISTORICO = 200
 MAX_HISTORICO_TEXTO = 8000
 ENVIO = ("enter", "ctrl_enter")
 MAX_CHAT_SESSOES = 300
-PADRAO: dict[str, Any] = {"visivel": False, "envio": "enter", "fila": True, "altura": 0, "snippets": [], "historico": [],
+PADRAO: dict[str, Any] = {"envio": "enter", "fila": True, "altura": 0, "snippets": [], "historico": [],
                           "chat_padrao": False, "chat_sessoes": {}}
 
 
 def normalizar_prefs(bruto: Any) -> dict[str, Any]:
     d = bruto if isinstance(bruto, dict) else {}
     out = dict(PADRAO)
-    out["visivel"] = bool(d.get("visivel", PADRAO["visivel"]))
     out["fila"] = bool(d.get("fila", PADRAO["fila"]))
     out["envio"] = d.get("envio") if d.get("envio") in ENVIO else PADRAO["envio"]
     try:

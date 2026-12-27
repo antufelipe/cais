@@ -548,9 +548,10 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
 
     # ---- a tela ------------------------------------------------------------------------------------
     @app.get("/api/torre")
-    def ver_torre(horas: float = 6, vista: int = 0) -> dict[str, Any]:
+    def ver_torre(horas: float = 6, vista: int = 0, tid: str | None = None) -> dict[str, Any]:
         """Tudo que o Modo Torre mostra além de GET /api/terminais. `vista=1`: a Torre está na tela, então o hook de
-        permissão segura o pedido para o clique daqui (a Torre some, ele volta ao terminal em VISTA_S)."""
+        permissão segura o pedido para o clique daqui (a Torre some, ele volta ao terminal em VISTA_S).
+        `tid`: só esta aba (a Torre do painel direito, ao lado do terminal: ela não segura permissão)."""
         if vista:
             app.state.torre_vista_ate = time.monotonic() + VISTA_S
         agora = time.time()
@@ -561,6 +562,10 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
         ultimo_prompt: dict[str, float] = {}
         terms = _abas()
         for term in terms:
+            if tid and term.tid != tid:  # de outra aba só interessa de quem é o cartão
+                if term.lancamento.session_id:
+                    por_sessao[term.lancamento.session_id] = term.tid
+                continue
             r = g.resumo_terminal(term)
             itens = linha.da_aba(term.tid, r.get("session_id"))
             compactos[term.tid] = itens
@@ -569,8 +574,8 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
             k = _K_DO_ESTADO.get(r.get("estado") or "", LIVRE)
             segs = segmentos(itens, inicio, agora, _respostas(term, r), (k, estado._ts(r.get("estado_desde")) or agora))
             prompts = [x for x in itens if x["tipo"] == "UserPromptSubmit" and not x.get("fundo")]
-            if prompts:
-                ultimo_prompt[term.tid] = prompts[-1]["ts"]
+            if meus := [x for x in prompts if not estado.de_outro(x["texto"])]:  # bot ou outra aba escrever não responde por você
+                ultimo_prompt[term.tid] = meus[-1]["ts"]
             stop = next((x for x in reversed(itens) if x["tipo"] == "Stop" and x.get("texto")), None)
             pedido, resposta, acao = prompts[-1]["texto"] if prompts else None, stop["texto"] if stop else None, None
             if term.lancamento.extra.get(segundo_plano.MARCA) and r.get("session_id"):
@@ -598,21 +603,23 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
                 "trabalhou_s": round(sum(s["ate"] - s["de"] for s in segs if s["k"] in (ATIVO, SUBAG))),
                 "servicos": app.state.torre_servicos.get(term.tid) or [],
             }
-        linha.podar(set(compactos))
+        linha.podar({x.tid for x in terms})
         hubs = {h["id"]: h["nome"] for h in st().listar_hubs()}
         vivos = {x.tid for x in terms if not x.encerrado}
         lista = []
         nomes_bots = {SID_BOT + m["agente_id"]: m["nome"] for m in st()._all("SELECT agente_id, nome FROM membros_externos")}
         for a in assuntos.listar():
-            tid = por_sessao.get(a["session_id"]) or (a["tid"] if a["tid"] in vivos else None)
+            dona = por_sessao.get(a["session_id"]) or (a["tid"] if a["tid"] in vivos else None)
+            if tid and dona != tid:
+                continue
             upd = estado._ts(a["atualizado_em"]) or 0
-            lista.append({**a, "tid": tid, "projeto": hubs.get(a["hub_id"]),
+            lista.append({**a, "tid": dona, "projeto": hubs.get(a["hub_id"]),
                           "bot": {"agente_id": a["session_id"][len(SID_BOT):], "nome": nomes_bots.get(a["session_id"]) or "OpenBot"}
                           if a["origem"] == "openbot" else None,
-                          "talvez_respondida": bool(a["pergunta"] and tid and a["origem"] != "openbot" and ultimo_prompt.get(tid, 0) > upd + 2)})
+                          "talvez_respondida": bool(a["pergunta"] and dona and a["origem"] != "openbot" and ultimo_prompt.get(dona, 0) > upd + 2)})
         return {
             "agora": round(agora), "inicio": round(inicio), "abas": abas, "assuntos": lista,
-            "pedidos": {tid: p for tid in abas if (p := app.state.pendentes.abertos(tid))},
+            "pedidos": {x: p for x in abas if (p := app.state.pendentes.abertos(x))},
             "feed": [{**x, "ts": round(x["ts"])} for x in feed(compactos, inicio)],
         }
 

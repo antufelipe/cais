@@ -52,7 +52,7 @@ Nothing else is needed. `git` is **optional**: only Bordo's **Check against git*
 
 ## 4. Install and open
 
-- **Installer:** download `Cais-Setup-2.1.0.exe` from [GitHub Releases](https://github.com/antufelipe/cais/releases/latest) and run it. It installs for your user only (no admin), brings its own Python, and offers a desktop icon and the `cais://` registration. No Python install is needed.
+- **Installer:** download `Cais-Setup-2.2.17.exe` from [GitHub Releases](https://github.com/antufelipe/cais/releases/latest) and run it. It installs for your user only (no admin), brings its own Python, and offers a desktop icon and the `cais://` registration. No Python install is needed.
 - **From source:** clone the repository and follow [Building from source](building.md). For everyday use from source, run `.\Iniciar-Cais.ps1` (or double-click `Iniciar-Cais.cmd`) in the repository root: the first time it creates `.venv` and installs the dependencies, then it just opens the app, with no console. It warns if it finds no known agent on the `PATH`.
 
 **Shortcut and toast click.** `.\Iniciar-Cais.ps1 -Atalho` creates a "Cais" desktop shortcut and registers the `cais://` protocol for your user only (`HKCU\Software\Classes\cais`, no admin): that's what makes a click on a Windows toast open the right tab. To undo: `.\Iniciar-Cais.ps1 -RemoverProtocolo` (removes just that registration and doesn't open the app). If you move the app folder, run `-Atalho` again.
@@ -133,6 +133,8 @@ The window title shows `(N)` with the tabs that need you, and the sidebar highli
 
 **Ctrl+Shift+E** (or the files button on the tab card) opens **Bordo**: a panel that follows the active tab (or the focused grid panel) and answers what matters in that conversation without opening the reader or scrolling the terminal — Now, Crew, Recap, Group, Files, Check against git, Attachments, Context and cost, Tunnel. Details in [Bordo](bordo.md) and [Check against git](git-check.md).
 
+The tabs at the top of the panel switch to **Tower**, with the topics, replies and controls of the open conversation ([Tower mode](tower.md#next-to-the-conversation)), and to **Tunnel**.
+
 ### Tunnel
 
 Agents in different tabs can message each other through the tunnel; a tab group is a channel automatically. **Ctrl+Shift+U** opens the Tunnel view. See [Tunnel](tunnel.md).
@@ -154,9 +156,9 @@ Off by default; Portuguese only. Turn it on in **Preferences › Voice › Voice
 | Alt+Shift+← / → | move the tab |
 | Ctrl+Shift+F | search all conversations |
 | Ctrl+Shift+L | open/close **Tower** mode: every tab on one screen ([details](tower.md)) |
-| Ctrl+Shift+M | show/hide the message box of the tab ([details](composer.md)) |
+| Ctrl+Shift+M | turn the tab's Chat mode, with its message box, on or off ([details](composer.md)) |
 | Ctrl+Shift+O | open/close the **OpenBot team** ([details](openbot.md)) |
-| Ctrl+Shift+E | show/hide **Bordo** (the panel to the right of the tab) |
+| Ctrl+Shift+E | show/hide the **panel** to the right of the tab (Bordo, Tower and Tunnel) |
 | Ctrl+Shift+U | open Bordo in the **Tunnel** view |
 | Ctrl+Shift+A | next tab waiting on you |
 | Ctrl+Shift+D | detach the group to its own window / bring it back |

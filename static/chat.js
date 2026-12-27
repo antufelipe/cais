@@ -541,6 +541,8 @@ const Chat = (() => {
       toast(tx("chatDecisaoTarde"), "aviso");
       for (const b of cartao.querySelectorAll("button")) b.disabled = false;
     }
+    window.Torre?.atualizar(); // o cartão respondido sai já da sala e do painel, sem esperar o ciclo
+    window.TorrePainel?.atualizar();
   }
 
   /** "Negar e dizer o que fazer": nega com a sua frase; o agente segue por ela, sem esperar outro pedido seu. */

@@ -16,7 +16,7 @@ When two agents work on parts that touch (the store front end and the payments A
    - Put the tabs in a group ([Tabs and groups](tabs-and-groups.md)): the group's channel is born automatically, and its members follow the group.
    - Or hold the **connector** (the ring to the left of the tab card) and drag the line over other terminals; release over one. **Esc** cancels; **Enter** on the connector opens **Connect to…**, a list to check tabs.
 2. **Ask the agent.** Say something like "ask the API tab through the tunnel whether…". The agent uses the tunnel tools of the MCP server `cais`: `pares()` (who is on my channels), `enviar(para, texto)` (to a peer or to "todos", everyone), `mensagens()` (read what arrived) and `aguardar()` (wait up to 120 s). The same server carries the [Tower](tower.md#topic-cards) tools.
-3. **Follow along.** **Ctrl+Shift+U** opens the **Tunnel** view in place of [Bordo](bordo.md): the channel conversation, with each message's status (pending, delivered, **read**). In the same view you can write to the tabs yourself (Enter sends, Shift+Enter adds a line).
+3. **Follow along.** **Ctrl+Shift+U** (or the **Tunnel** tab at the top of the right panel) opens the **Tunnel** view, next to [Bordo](bordo.md): the channel conversation, with each message's status (pending, delivered, **read**). In the same view you can write to the tabs yourself (Enter sends, Shift+Enter adds a line).
 4. **Queue.** A counter on the tab shows unread messages. A click opens the **Tunnel queue**, with **Deliver now** (types the message into the tab's terminal) and **Wait for the agent**.
 
 ## How a message arrives

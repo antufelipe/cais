@@ -363,6 +363,80 @@ def pergunta_final(texto: str | None, maximo: int = 400) -> str | None:
     return alvo if len(alvo) <= maximo else "…" + alvo[-(maximo - 1):].lstrip()
 
 
+# Quem escreveu não foi a pessoa: bot do OpenBot, outra aba pelo túnel (as duas marcas são do Cais, às vezes dentro da
+# moldura de texto colado) ou o aviso de tarefa ao fundo do Claude Code. O front separa os mesmos em pedidoDe (app.js).
+_RE_DE_OUTRO = re.compile(r"\s*(?:<pasted_content[^>]*>\s*)?(?:\[OpenBot · |\[(?:Cais · )?(?:túnel|tunnel)\] |<task-notification>)", re.I)
+_PERGUNTAS: dict[str, tuple[tuple[int, int], dict[str, Any] | None]] = {}
+PERGUNTA_BYTES = 2 * 1024 * 1024  # até onde procurar atrás dos turnos de bots
+
+
+def de_outro(texto: str | None) -> bool:
+    """O pedido veio de um bot, de outra aba ou do próprio Claude Code: não é resposta da pessoa."""
+    t = texto or ""
+    # colou a mensagem do bot e escreveu embaixo: aí é a pessoa
+    return bool(_RE_DE_OUTRO.match(t)) and not t.partition("</pasted_content>")[2].strip()
+
+
+def _pergunta_atras(linhas: list[str]) -> dict[str, Any] | None:
+    """A pergunta mais nova feita depois do último pedido da pessoa. Só conta o fim de cada turno."""
+    fim = True  # a próxima fala do agente, andando para trás, é a que fechou um turno
+    for linha in reversed(linhas):
+        try:
+            obj = json.loads(linha)
+        except ValueError:
+            continue
+        if not isinstance(obj, dict) or obj.get("type") not in ("user", "assistant") or obj.get("isSidechain") or obj.get("isMeta"):
+            continue
+        if obj.get("isCompactSummary"):
+            continue
+        msg = obj.get("message") if isinstance(obj.get("message"), dict) else {}
+        blocos = [b for b in msg.get("content") if isinstance(b, dict)] if isinstance(msg.get("content"), list) else []
+        texto = "\n".join(_textos_mensagem(msg.get("content"))).strip()
+        if obj["type"] == "user":
+            if any(b.get("type") == "tool_result" for b in blocos):
+                fim = False
+            elif texto.startswith(("<local-command", "<bash-", "<command-name>")) and not sessions.pedido_por_comando(obj):
+                continue
+            elif not de_outro(texto):
+                return None
+            else:
+                fim = True
+        elif msg.get("stop_reason") == "tool_use" or any(b.get("type") == "tool_use" for b in blocos):
+            fim = False
+        elif texto and fim:
+            if pergunta := pergunta_final(texto):
+                return {"texto": pergunta, "em": obj.get("timestamp")}
+            fim = False
+    return None
+
+
+def pergunta_aberta(caminho: str | os.PathLike | None) -> dict[str, Any] | None:
+    """{texto, em} da pergunta que espera a pessoa. Mensagem de bot, do túnel ou aviso de tarefa no meio não dá baixa: só
+    um pedido da pessoa dá. None também enquanto o último turno não acabou."""
+    fala = resposta_final(caminho)
+    if not fala:
+        return None
+    if texto := pergunta_final(fala["texto"]):
+        return {"texto": texto, "em": fala["ts"]}
+    try:
+        i = os.stat(caminho)
+        marca = (i.st_mtime_ns, i.st_size)
+        achado = _PERGUNTAS.get(str(caminho))
+        if achado is not None and achado[0] == marca:
+            return achado[1]
+        with open(caminho, "rb") as fh:
+            inicio = max(0, i.st_size - PERGUNTA_BYTES)
+            fh.seek(inicio)
+            linhas = fh.read().decode("utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    r = _pergunta_atras(linhas[1:] if inicio else linhas)
+    if len(_PERGUNTAS) > 400:
+        _PERGUNTAS.clear()
+    _PERGUNTAS[str(caminho)] = (marca, r)
+    return r
+
+
 def turno_aberto(caminho: str | os.PathLike | None, nbytes: int = CAUDA_BYTES) -> bool:
     """A conversa parou no meio de um turno? True se a última fala é um pedido, um resultado de ferramenta ou uma resposta
     que ainda chamava ferramenta. Esc, resposta completa, resumo de compactação e comando local (/model…): False."""
