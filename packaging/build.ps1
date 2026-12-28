@@ -77,7 +77,19 @@ Set-Content -Path $pth -Encoding ascii -Value @("python$tag.zip", ".", "Lib\site
 # 4. Dependencies (runtime only: httpx is for the test suite) + pip (the voice feature installs on demand)
 Step "Installing dependencies into the runtime"
 $site = Join-Path $runtime "Lib\site-packages"
-HostPy -m pip install --disable-pip-version-check --no-warn-script-location --require-hashes --no-deps --target $site -r (Join-Path $PSScriptRoot "requirements.lock")
+# proxy-tools only exists as source. Left alone, pip would fetch the newest setuptools to build it, with no version or hash:
+# here it is the one in montagem.lock, kept outside the stage
+$montagem = Join-Path $work "montagem"
+if (Test-Path $montagem) { Remove-Item -Recurse -Force $montagem }
+HostPy -m pip install --disable-pip-version-check --require-hashes --no-deps --only-binary ":all:" --target $montagem -r (Join-Path $PSScriptRoot "montagem.lock")
+$env:PYTHONPATH = $montagem
+try {
+    HostPy -m pip install --disable-pip-version-check --no-warn-script-location --require-hashes --no-deps --no-build-isolation --only-binary ":all:" --no-binary proxy-tools --target $site -r (Join-Path $PSScriptRoot "requirements.lock")
+} finally { Remove-Item Env:PYTHONPATH }
+# Cais starts everything as `python -m`/`app.py`: the unsigned command launchers pip leaves here (uvicorn.exe, fastapi.exe...) and its
+# templates for other architectures would only be extra executables on the machine. pip itself keeps working with the x64 ones.
+Remove-Item -Recurse -Force (Join-Path $site "bin")
+Get-ChildItem (Join-Path $site "pip\_vendor\distlib") -Filter *.exe | Where-Object Name -NotIn "t64.exe", "w64.exe" | Remove-Item -Force
 
 # 5. App files
 Step "Copying the app"
@@ -90,9 +102,10 @@ Get-ChildItem $stage -Recurse -Directory -Filter "__pycache__" | Remove-Item -Re
 # 6. Smoke test with the bundled runtime only
 Step "Smoke test"
 $py = Join-Path $runtime "python.exe"
-& $py -c "import fastapi, uvicorn, winpty, webview, co.server; import co; print('ok', co.__version__)"
+& $py (Join-Path $PSScriptRoot "smoke.py") $stage
 if ($LASTEXITCODE -ne 0) { throw "smoke test failed" }
 if (-not (Test-Path (Join-Path $runtime "pythonw.exe"))) { throw "pythonw.exe missing from runtime" }
+Get-ChildItem $stage -Recurse -Directory -Filter "__pycache__" | Remove-Item -Recurse -Force
 
 # 7. Installer
 if ($SkipInstaller) { Step "Stage ready at $stage (installer skipped)"; exit 0 }

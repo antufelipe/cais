@@ -58,7 +58,7 @@ window (pywebview) ── HTTP/WS 127.0.0.1 + token ──> FastAPI (co/server.p
 - OpenBot team (`co/openbot.py`): the backend is a loopback-only proxy to OpenBot's local scripts API (`http://127.0.0.1:<port>`, no system proxy, never an `Origin` header; a `url` file pointing elsewhere is refused). OpenBot's token never reaches the front end, the log, WebSocket frames or error messages; in "auto" mode it isn't stored at all. See [OpenBot team](openbot.md).
 - Cais tools for external agents (`co/membros.py`, `co/ferramental.py`, `co/cais_mcp.py`): `/api/membro/*` is the only prefix the startup-token middleware skips. Each of those routes requires a **member** token (`X-Cais-Membro` or `Authorization: Bearer`, never `?token=`), stored as a SHA-256 hash, scoped by level (leitura < conversa < controle) and projects, revocable, with an hourly cap and an activity log.
   - The main token gets 401 there, and a member token gets 401 everywhere else, including `/api/membros/*` management.
-  - Writing into a tab refuses on any dialog, menu, user draft or busy tab. The folder trust dialog is read from the PTY tail and never answered.
+  - Writing into a tab refuses on any dialog, menu, user draft or busy tab. The folder trust dialog is read from the PTY tail and never answered. Before the agent's first hook, that dialog (or a startup menu) also puts the tab in the waiting-for-you state, since no event reports it.
   - The welcome kit writes only to `<OpenBot agents>/<id>/.agents/skills/cais`, `.claude/skills/cais` and `.cais/membro.json`, and never to OpenBot's own configuration. See [OpenBot team › Cais tools](openbot.md#cais-tools-for-openbot-agents-ferramental-do-cais).
 - `abrir-externo` accepts only `http(s)`, folders of registered Projects and the attachments written in this run (as `arquivo`, only PDF, images and common documents), and refuses paths with `cmd.exe` metacharacters for VS Code.
 - **Read-only git (`co/git_leitura.py`)**: each command is an argument list (never a shell) with `--no-pager --no-optional-locks --literal-pathspecs -c core.fsmonitor=false`; diffs use `--no-ext-diff --no-textconv` and the plumbing `diff-index`, because porcelain `git diff` rewrites `.git/index` even with `--no-optional-locks`. Variables that would redirect git (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_EXTERNAL_DIFF`…) are removed; `GIT_TERMINAL_PROMPT=0`. The folder comes from the tab launch (never from the front end); the diff path goes through `caminho_seguro` (relative, inside the root, outside `.git`) and after `--`. Output is capped (2 MB, 500 entries; 256 KB per diff) with a 5 s timeout per command. `clean`/`smudge` filters defined in the repository's own config still apply, as in any `git status`.
@@ -74,7 +74,7 @@ The UI says Project, Topic and conversation; the code and the API keep the origi
 | Topic | `grupo`, `grupo_id`, `/api/grupos`, table `grupos` |
 | conversation | `sessao`, `session_id`, `/api/sessoes`, table `sessoes` |
 | Duplicate | `fork`, `bifurcar`, `/bifurcar-em`, `origem: "fork"` |
-| backup | `espelho`, `espelho_path` |
+| backup (preference `copia_conversas`, off by default) | `espelho`, `espelho_path` |
 | Timeline | `checkpoints` |
 | agent | `cli`, profile in `co/clis/`, `cli_nome`, `caps` |
 | tab | `terminal`, `tid` |
@@ -251,4 +251,4 @@ Where each number comes from: **[measured]** on the development machine or **[es
 - Resize with `fit` batched in `requestAnimationFrame` and sent to the PTY with a 100 ms debounce (only the last size, never repeated): dragging the window doesn't make the agent redraw every frame.
 - Initial size measured from the real xterm cell, so there's no resize right after opening.
 - xterm with `windowsPty: {backend: "conpty"}`, `scrollback: 5000`, `minimumContrastRatio: 4.5` and a blinking cursor only on the active tab.
-- Chained polling with one request in flight; with the window hidden, conversations stop and terminals poll every 15 s; on return, it refreshes at once. The conversation list isn't redrawn when nothing changed.
+- Chained polling with one request in flight; with the window hidden, conversations stop and terminals poll every 15 s; a tab that has just opened and sent no hook yet is checked every 2 s, for up to 3 minutes; on return, it refreshes at once. The conversation list isn't redrawn when nothing changed.

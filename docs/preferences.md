@@ -15,7 +15,7 @@ Fit Cais to your setup: a light theme by day, the UI in English or Portuguese, s
 | Group | Options |
 |---|---|
 | **Appearance** | Dark, Light or Follow the system |
-| **Terminal** | Light terminal in the light theme (by default the terminal stays dark in any theme, as agents expect); GPU acceleration (WebGL), which falls back to DOM mode by itself if the GPU fails; On launch, pick up where I left off ([details](restore-session.md)); Name conversations (on by default: your Claude CLI, on its light model, names each conversation by its subject, which spends a little of your quota; off, the name is the first request) |
+| **Terminal** | Light terminal in the light theme (by default the terminal stays dark in any theme, as agents expect); GPU acceleration (WebGL), which falls back to DOM mode by itself if the GPU fails; On launch, pick up where I left off ([details](restore-session.md)); Name conversations (on by default: your Claude CLI, on its light model, names each conversation by its subject, which spends a little of your quota; off, the name is the first request); Keep a copy of conversations (off by default: a copy of each Claude Code conversation, to bring back the ones Claude Code deletes by itself) |
 | **Idioma / Language** | Português (Brasil) or English. The UI switches live, and titles built by the app ("Resume: …", "Continued: …") follow |
 | **Sound and alerts** | "Needs you" and "finished" sounds: Off, Only when the app is out of focus or Always, with a **Play** button; volume Low, Medium or High. In browser mode, browser notifications ([details](notifications.md)) |
 | **Voice** | Voice commands and the push-to-talk key ([details](voice.md)) |

@@ -61,6 +61,7 @@ class ProcessarCtxTests(TesteIsolado):
     def setUp(self) -> None:
         super().setUp()
         self.store = Store()
+        self.store.definir_preferencia(hook.PREF_COPIA, True)
         self.hub = self.store.adicionar_hub("Hub", str(self.pasta_hub))
         self.transcript = self.tmp / "projects" / "x" / "sid.jsonl"
         escrever_transcript(self.transcript, ["primeiro"])
@@ -169,6 +170,7 @@ class EntradaCliTests(TesteIsolado):
     def setUp(self) -> None:
         super().setUp()
         self.store = Store()
+        self.store.definir_preferencia(hook.PREF_COPIA, True)
         self.hub = self.store.adicionar_hub("Hub", str(self.pasta_hub))
 
     def tearDown(self) -> None:

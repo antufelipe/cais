@@ -26,6 +26,7 @@ import re
 import shutil
 import subprocess
 import sys
+import sysconfig
 import tempfile
 import threading
 import time
@@ -38,6 +39,8 @@ from . import config
 # Dependências opcionais (as versões medidas juntas no Python 3.14 do protótipo).
 PACOTES = ("faster-whisper==1.2.1", "sounddevice==0.5.6", "rapidfuzz==3.14.6")
 MODULOS = ("faster_whisper", "sounddevice", "rapidfuzz")
+# As mesmas três e tudo o que elas puxam, com versão e sha256 (packaging/travar.py --voz): o pip não escolhe nada
+LOCK = Path(__file__).with_name("voz.lock")
 PACOTES_MB = 310  # peso real em disco medido (site-packages); os downloads são ~70 MB de wheels
 # Modelo base do CTranslate2, numa revisão fixa (tamanhos conferidos contra a cópia medida).
 MODELO_NOME = "base"
@@ -188,10 +191,18 @@ def _resumo_pip(linha: str) -> str | None:
     return None
 
 
-class InstaladorPip:
-    """`pip install --target <pasta>.tmp PACOTES`; ao terminar bem, troca a pasta (nada fica pela metade)."""
+def o_que_instalar() -> list[str]:
+    """Os argumentos do pip. O lock vale para o Python do instalador (3.14, x64); rodando do código em outro Python,
+    ficam as três versões fixas e o pip escolhe as dependências delas."""
+    if sys.version_info[:2] == (3, 14) and sysconfig.get_platform() == "win-amd64":
+        return ["--require-hashes", "--no-deps", "-r", str(LOCK)]
+    return list(PACOTES)
 
-    PACOTES_ESPERADOS = 22  # quantos pacotes a instalação puxa (para a barra; é estimativa)
+
+class InstaladorPip:
+    """`pip install --target <pasta>.tmp` com o que diz `o_que_instalar`; ao terminar bem, troca a pasta (nada fica pela metade)."""
+
+    PACOTES_ESPERADOS = 28  # quantos pacotes a instalação puxa (para a barra; é estimativa)
 
     def __init__(self, comando: list[str] | None = None) -> None:
         self.comando = comando  # None = [python do app, -m, pip] (os testes trocam por um pip falso)
@@ -216,7 +227,7 @@ class InstaladorPip:
         tmp = Path(tempfile.mkdtemp(prefix=destino.name + ".tmp-", dir=destino.parent))
         cmd = [*(self.comando or [python_do_app(), "-m", "pip"]), "install", "--target", str(tmp),
                "--disable-pip-version-check", "--no-input", "--progress-bar", "off",
-               "--only-binary", ":all:", *PACOTES]  # só pacote pronto: nenhum código de instalação de terceiros roda aqui
+               "--only-binary", ":all:", *o_que_instalar()]  # só pacote pronto: nenhum código de instalação de terceiros roda aqui
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PIP_NO_INPUT="1", PYTHONUTF8="1")
         criacao = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         cauda: list[str] = []
@@ -247,6 +258,7 @@ class InstaladorPip:
             if rc != 0:
                 detalhe = next((x for x in reversed(cauda) if x.strip().startswith("ERROR")), "") or (cauda[-1] if cauda else "")
                 raise ErroVoz("voz.pip_falhou", detalhe.strip()[:300])
+            shutil.rmtree(tmp / "bin", ignore_errors=True)  # programas de linha de comando dos pacotes: a voz não usa nenhum
             (tmp / MARCA_PACOTES).write_text("\n".join(PACOTES), encoding="utf-8")
             shutil.rmtree(destino, ignore_errors=True)
             os.replace(tmp, destino)

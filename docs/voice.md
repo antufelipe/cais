@@ -28,7 +28,7 @@ Send a note to another tab or switch Projects without leaving what you are doing
 - Voice understands the names on screen right now: Projects, tab titles, groups and agents. A name that doesn't exist only produces a "Couldn't find…" notice; it never falls back to the current Project or tab.
 - With a permission prompt open in the target tab, nothing is sent (Enter would approve the highlighted option). In a PowerShell terminal, or with text already typed in the target tab, the text is pasted without Enter.
 - With no microphone, the app tells you when you hold the key.
-- The packages (faster-whisper, sounddevice, rapidfuzz) are not in `requirements.txt`: they are installed on demand.
+- The packages (faster-whisper, sounddevice, rapidfuzz) are not in `requirements.txt`: they are installed on demand, with every version and hash fixed in `co/voz.lock`.
 
 ## Privacy
 

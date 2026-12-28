@@ -119,6 +119,12 @@ class Terminal:
     criado_em: float = field(default_factory=time.time)
     buffer: deque = field(default_factory=deque)
     tamanho_buffer: int = 0
+    total_saida: int = 0  # tudo que já saiu, mesmo o que o buffer descartou: dá para marcar um ponto da saída
+    corte_resposta: int = 0  # total_saida na última tecla que responde a um diálogo: o que veio antes já foi respondido
+    corte_navega: int = 0  # idem, na última seta com uma pergunta aberta (ela repinta só as opções)
+    corte_confianca: int = 0  # idem, na tecla que respondeu à pergunta de confiança
+    pergunta_navega: str | None = None  # a pergunta por onde a seta passou
+    pergunta_antes: str | None = None  # a pergunta que estava aberta quando veio a última tecla de resposta
     assinantes: set[Callable[[str | None], None]] = field(default_factory=set)
     lock: threading.Lock = field(default_factory=threading.Lock)
     encerrado: bool = False
@@ -167,6 +173,7 @@ class Terminal:
         self.claude_novo_em = self.claude_ausente_desde = self.claude_sumiu_em = None
         self.claude_codigo = None
         self.otimista = None
+        self.corte_resposta, self.pergunta_antes = self.total_saida, None
         self.reiniciar_sinais(self.partida_em)
 
     def reiniciar_sinais(self, agora: float | None = None, prompt: bool = False) -> None:
@@ -251,6 +258,7 @@ class Terminal:
         with self.lock:
             if dado:
                 self.buffer.append(dado)
+                self.total_saida += len(dado)
                 self.tamanho_buffer = aparar(self.buffer, self.tamanho_buffer + len(dado))
             assinantes = list(self.assinantes)
         for cb in assinantes:

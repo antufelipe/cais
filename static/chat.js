@@ -625,6 +625,10 @@ const Chat = (() => {
   /** Cartão genérico quando não veio pedido pelo hook (hook exec, CLI antigo): as teclas do menu. */
   function cartaoGenerico(t) {
     const cartao = el("div", { class: "cmp-perm" });
+    if (perguntaAoAbrir(t)) { // confiança na pasta ou menu de abertura: a escolha é no terminal, sem tecla nossa
+      cartao.append(el("div", { class: "cmp-perm-tit" }, icone("alert"), detalheDe(t.info)), el("div", { class: "cmp-perm-acoes" }, verTerminalBtn(t)));
+      return cartao;
+    }
     cartao.append(
       el("div", { class: "cmp-perm-tit" }, icone("alert"), tx("cmpChatPermissao")),
       t.info.detalhe ? el("div", { class: "cmp-perm-det" }, String(t.info.detalhe)) : null,

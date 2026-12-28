@@ -23,7 +23,7 @@ Technical reference (agents, data, variables, limitations): [Technical details](
 | **agent** | the AI program running in the tab (Claude Code, Codex CLI…). |
 | **Topic** | a group of conversations in a Project ("New login", "Queue incident"). |
 | **Duplicate** | create a new conversation from another, from the end or from a turn; the original doesn't change. |
-| **backup** | automatic copy of each conversation, taken every turn; the app restores it if the agent deletes the original. |
+| **backup** | optional copy of each Claude Code conversation, taken every turn (**Preferences → Terminal → Keep a copy of conversations**, off by default); the app restores it if the agent deletes the original. |
 | **Timeline** | a conversation's checkpoints, one per turn. Opens from **Go back to a point…**. |
 
 ## 2. Supported agents
@@ -36,7 +36,7 @@ Technical reference (agents, data, variables, limitations): [Technical details](
 | Gemini CLI | basic |
 | Custom command (any CLI: `aider`, a script of yours…) | basic |
 
-**Full** means the app knows what the agent is doing: the tab shows working, finished, needs you or error; the conversation goes into history, with reader, Resume, Duplicate, Timeline, search, title by subject, backup and reopen after restarting the app.
+**Full** means the app knows what the agent is doing: the tab shows working, finished, needs you or error; the conversation goes into history, with reader, Resume, Duplicate, Timeline, search, title by subject, optional backup and reopen after restarting the app.
 
 **Basic** means the app opens the agent in the Project folder, in a tab, and knows when it exited — that's it. The tab shows "open (basic state)" and, at the end, "{agent} exited — the terminal stays open". The conversation doesn't go into the app's history (the agent may keep its own). Codex also shows working / done / approval, read from its terminal.
 
@@ -52,7 +52,7 @@ Nothing else is needed. `git` is **optional**: only Bordo's **Check against git*
 
 ## 4. Install and open
 
-- **Installer:** download `Cais-Setup-2.2.18.exe` from [GitHub Releases](https://github.com/antufelipe/cais/releases/latest) and run it. It installs for your user only (no admin), brings its own Python, and offers a desktop icon and the `cais://` registration. No Python install is needed.
+- **Installer:** download `Cais-Setup-2.2.19.exe` from [GitHub Releases](https://github.com/antufelipe/cais/releases/latest) and run it. It installs for your user only (no admin), brings its own Python, and offers a desktop icon and the `cais://` registration. No Python install is needed.
 - **From source:** clone the repository and follow [Building from source](building.md). For everyday use from source, double-click `Iniciar-Cais.cmd` in the repository root: the first time it creates `.venv` and installs the dependencies, then it just opens the app, with no console. It warns if it finds no known agent on the `PATH`.
 
 **Shortcut and toast click.** `.\Iniciar-Cais.cmd --atalho` creates a "Cais" desktop shortcut and registers the `cais://` protocol for your user only (`HKCU\Software\Classes\cais`, no admin): that's what makes a click on a Windows toast open the right tab. To undo: `.\Iniciar-Cais.cmd --remover-protocolo` (removes just that registration and doesn't open the app). If you move the app folder, run `--atalho` again.
@@ -92,7 +92,7 @@ Actions appear according to what the agent allows (all of them work for Claude C
 | **Archive** | menu → Archive; **Show archived** brings it back |
 | **Resume last** | button in the Project header |
 
-Every Claude Code conversation opened by the app gets a Timeline checkpoint per turn and a backup. If Claude Code deletes the old conversation (its own automatic cleanup), the app restores the backup before resuming.
+Every Claude Code conversation opened by the app gets a Timeline checkpoint per turn. Claude Code deletes old conversations by itself: to keep them, turn on **Preferences → Terminal → Keep a copy of conversations** (off by default). Then each conversation is also copied every turn, and the app restores the copy before resuming if the original is gone. The copy made at the end of a turn may still miss the last answer; it catches up on the next turn or when you close the tab. Turning it off stops the copies and keeps the ones already made.
 
 ## 7. Topics
 
@@ -171,7 +171,7 @@ Inside the terminal, Ctrl+C, Ctrl+R, Ctrl+T, Ctrl+K and Esc belong to the agent 
 
 ## 11. Where data lives
 
-Everything stays **outside your repositories**, in `%LOCALAPPDATA%\Cais` (to change it, set `CO_DATA_DIR`): the database (`centro.db`), backups, "Continue topic" summaries and, if you turned voice on, its packages and model (`voz\`; delete the folder to free the space). Attachments go to `C:\Cais\anexos` (on your system drive) by default. Conversations contain your prompts — don't commit or copy that folder into a repository.
+Everything stays **outside your repositories**, in `%LOCALAPPDATA%\Cais` (to change it, set `CO_DATA_DIR`): the database (`centro.db`), the conversation copies if you turned them on (`sessoes\`), "Continue topic" summaries and, if you turned voice on, its packages and model (`voz\`; delete the folder to free the space). Attachments go to `C:\Cais\anexos` (on your system drive) by default. Conversations contain your prompts — don't commit or copy that folder into a repository.
 
 The app doesn't change any `settings.json` of yours or of your Projects: the hooks that follow Claude Code conversations go only into the conversations it opens (`claude --settings`). By default they reach the app over local HTTP, without starting a process per event (`CO_HOOK_MODO=exec` or `powershell` change that; see [Technical details](technical-details.md#claude-code-hooks)).
 

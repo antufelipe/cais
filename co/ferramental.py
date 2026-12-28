@@ -85,11 +85,86 @@ def dialogo_na_tela(term: Any) -> str | None:
         cauda = texto_da_tela(term.cauda_buffer(12000))[-JANELA_DIALOGO:]
     except Exception:  # noqa: BLE001
         return "menu"  # sem ler a tela, não escreve
-    if _RE_CONFIANCA.search(cauda):
+    if confianca_na_cauda(term, cauda):
         return "confianca"
     if _RE_LOGIN.search(cauda[-700:]) or (_RE_OPCAO.search(cauda) and _RE_RODAPE.search(cauda)):
         return "menu"
-    return None
+    return pergunta_aberta(term)
+
+
+# pergunta aberta agora: opção marcada, rodapé logo abaixo e quase nada depois dele (também o formato do Codex)
+_RE_PERGUNTA = re.compile(
+    r"[❯›]\s*(?:\d+\.\s*\S|Yes\b|No\b)(?:(?![❯›]).){0,700}?"
+    r"(?:Enter\s*(?:to\s*)?(?:confirm|continue)|Esc\s*(?:to\s*)?(?:cancel|exit|skip|quit))", re.I | re.S)
+ANTES_DA_OPCAO = 900         # a frase de confiança vem no título, logo acima das opções (ou é uma delas)
+DEPOIS_DO_RODAPE = 120       # sem contar espaços: mais que isto e a tela já é outra
+RESPOSTA_S = 1.5             # a tecla que responde troca a tela; se depois disto quase nada mudou, a pergunta continua lá
+TELA_NOVA = 300              # sem contar espaços: saída depois da resposta que já é a tela seguinte
+
+
+def _visivel(t: str) -> int:
+    return len(re.sub(r"\s+", "", t))
+
+
+def _saida(term: Any, de: int, ate: int) -> str:
+    """O texto emitido entre dois pontos de total_saida (no máximo os últimos 12000 caracteres antes de `ate`)."""
+    total = int(getattr(term, "total_saida", 0))
+    de = max(de, ate - 12000)
+    bruto = term.cauda_buffer(total - de) if total > de else ""
+    return texto_da_tela(bruto[: len(bruto) - (total - ate)] if total > ate else bruto)
+
+
+def _pergunta_no_fim(tela: str) -> str | None:
+    achada = None
+    for achada in _RE_PERGUNTA.finditer(tela):
+        pass
+    if achada is None or _visivel(tela[achada.end():]) > DEPOIS_DO_RODAPE:
+        return None
+    return "confianca" if _RE_CONFIANCA.search(tela[max(0, achada.start() - ANTES_DA_OPCAO):achada.end()]) else "menu"
+
+
+def pergunta_aberta(term: Any, ja: bool = False) -> str | None:
+    """"confianca" | "menu" | None: a pergunta que está na tela agora, para dizer "espera você". Não basta a frase na cauda,
+    como na trava de dialogo_na_tela(): exige o desenho inteiro no fim da saída e ignora o que já foi respondido.
+    `ja`: não espera RESPOSTA_S para concluir que a última tecla não respondeu."""
+    try:
+        total, corte, seta = (int(getattr(term, k, 0) or 0) for k in ("total_saida", "corte_resposta", "corte_navega"))
+        if not total:  # terminal sem contador
+            return _pergunta_no_fim(texto_da_tela(term.cauda_buffer(12000)))
+        # a seta repinta só as opções, sem o rodapé: a pergunta aberta segue aberta até a resposta ou outra tela
+        if seta > corte and _visivel(_saida(term, seta, total)) <= TELA_NOVA:
+            return term.pergunta_navega
+        depois = _saida(term, corte, total)
+        if achada := _pergunta_no_fim(depois):
+            return achada
+        parada = ja or time.time() - float(getattr(term, "ultima_tecla_fecha", 0) or 0) >= RESPOSTA_S
+        return getattr(term, "pergunta_antes", None) if parada and _visivel(depois) <= DEPOIS_DO_RODAPE else None
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def notar_tecla(term: Any, responde: bool) -> None:
+    """Uma tecla de resposta ou de navegação foi para o terminal: marca o ponto da saída (chamar antes de escrever)."""
+    total = int(getattr(term, "total_saida", 0) or 0)
+    aberta = pergunta_aberta(term, ja=True)
+    if responde:
+        term.pergunta_antes, term.corte_resposta = aberta, total
+        if aberta == "confianca":
+            term.corte_confianca = total
+    elif aberta:
+        term.pergunta_navega, term.corte_navega = aberta, max(total, term.corte_resposta + 1)
+
+
+def confianca_na_cauda(term: Any, cauda: str) -> bool:
+    """A frase de confiança está na cauda e ainda pode estar aberta. Já respondida e com outra tela desenhada, não conta: no
+    Codex nenhum evento vem até o primeiro pedido, e a frase antiga travaria justamente ele."""
+    if not _RE_CONFIANCA.search(cauda):
+        return False
+    corte = int(getattr(term, "corte_confianca", 0) or 0)
+    if not corte:
+        return True
+    depois = _saida(term, corte, int(term.total_saida))
+    return _visivel(depois) <= TELA_NOVA or bool(_RE_CONFIANCA.search(depois))
 
 
 def sem_sinal(store: Any, term: Any) -> bool:

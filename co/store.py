@@ -1644,13 +1644,13 @@ class Store:
         self.conn.commit()
 
     def sessao_teve_conversa(self, session_id: str) -> bool:
-        """A conversa recebeu algum prompt (UserPromptSubmit) ou tem espelho do transcript."""
+        """A conversa recebeu algum prompt (UserPromptSubmit) ou tem ponto na Linha do tempo ou cópia do transcript."""
         if self.conn.execute(
             "SELECT 1 FROM eventos WHERE session_id = ? AND tipo = 'UserPromptSubmit' LIMIT 1", (session_id,)
         ).fetchone():
             return True
         s = self.sessao(session_id)
-        return bool(s and s.get("espelho_path"))
+        return bool(s and s.get("espelho_path")) or self.ultimo_checkpoint(session_id) is not None
 
     def ultimo_checkpoint(self, session_id: str) -> dict[str, Any] | None:
         return self._one(

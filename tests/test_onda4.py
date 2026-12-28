@@ -234,6 +234,7 @@ class ClaudeSaiuApiTests(TesteApi):
         self.assertEqual(self.terminais()[tid]["estado"], "trabalhando")
 
     def test_retomar_aqui_restaura_do_espelho(self):
+        self.store.definir_preferencia("copia_conversas", True)
         t = self.abrir()
         tid, sid = t["tid"], t["session_id"]
         transcript = self._conversa(sid)

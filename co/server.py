@@ -86,6 +86,8 @@ SSE_TICK_S = 1.0
 # Janela destacada: carência entre o pagehide (beacon "fechada") e devolver o grupo; o F5 se reapresenta antes.
 JANELA_GRACA_S = 4.0
 JANELA_PRESENCA_FOLGA_S = 1.5  # "fechada" até este tempo depois de um "presente" é o beacon atrasado do F5
+ABRINDO_S = 180.0  # aba nova sem hook: a tela confere mais vezes (a pergunta de confiança não gera evento)
+ABRINDO_SEM_HOOK_S = 8.0
 CUTUCAR = "_cutucar"  # item interno do barramento: "confira o banco já" (não vai para o front)
 
 
@@ -112,6 +114,8 @@ def rascunho_da_tecla(term: Any, d: str) -> tuple[int, bool]:
         # o _resumo_terminal pode gravar o diálogo só depois desta tecla (push fora, polling lento): ele compara
         # este instante com o estado_desde para saber que o diálogo já foi respondido
         term.ultima_tecla_fecha = time.time()
+    if fecha or tecla_de_resposta(d) == "navega":
+        ferramental.notar_tecla(term, responde=fecha)
     if em_permissao and fecha:
         term.permissao_respondida = aberta
     return rascunho_apos(atual, d, em_permissao)
@@ -954,6 +958,16 @@ def criar_app(
         agente = _pode_digitar(body.tid)
         if agente and _resumo_terminal(term).get("estado") == "aguardando_permissao":
             return {"ok": False, "enter": False, "motivo": "permissao"}
+        if term.lancamento.modo != "shell":
+            # nem só o texto: um "1" já escolhe a opção de um menu
+            novo = ferramental.sem_sinal(st(), term)
+            if ferramental.pergunta_aberta(term) or (novo and ferramental.dialogo_na_tela(term)):
+                return {"ok": False, "enter": False, "motivo": "permissao"}
+            # abrindo: a pergunta de confiança pode surgir a qualquer momento. Sem hook de abertura (Codex, Cursor), só os
+            # primeiros segundos: o sinal deles vem depois do primeiro pedido, ou nunca
+            prazo = ABRINDO_S if _perfil_do_terminal(term).caps.hooks == "completo" else ABRINDO_SEM_HOOK_S
+            if agente and novo and time.time() - term.partida_em < prazo:
+                return {"ok": False, "enter": False, "motivo": "abrindo"}
         prev = getattr(term, "rascunho", None) or (0, False)
         motivo = None
         enter = bool(body.enter) and agente
@@ -1145,6 +1159,7 @@ def criar_app(
         if saida:
             # sem tecla, o diálogo fechou: o AGUARDA da Notification não pode segurar a caixa (como a tecla faz)
             term.ultima_tecla_fecha = time.time()
+            ferramental.notar_tecla(term, responde=True)
             aberta = getattr(term, "permissao_aberta", None)
             if aberta:
                 term.permissao_respondida = aberta
@@ -2413,6 +2428,11 @@ def criar_app(
                 permissao_respondida=getattr(term, "permissao_respondida", None),
             )
         )
+        # antes do primeiro hook o agente pode estar perguntando algo (confiança na pasta, menu): nenhum evento conta isso
+        r["abrindo"] = r.get("estado") == "ocioso" and perfil.caps.hooks != "basico" and ferramental.sem_sinal(st(), term)
+        if r["abrindo"]:
+            _pergunta_ao_abrir(term, r)
+        r["abrindo"] = r["abrindo"] and time.time() - term.partida_em < ABRINDO_S
         r["cortado"] = r["parado_desde"] = r["pergunta"] = None
         if r.get("estado") in ("concluido", "ocioso") and caminho and perfil.caps.ler_conversa and all(m.get("de") for m in r["fila"]):
             # a resposta acabou numa pergunta: a aba parece livre, mas é você que falta. Só as do último dia
@@ -2473,6 +2493,17 @@ def criar_app(
         mapa = _mapa_pastas(hub) if linhas else {}
         r["subagentes_ativos"] = [_subagente_dto(x, mapa) for x in linhas]
         return _com_marcas(term.tid, r)
+
+    def _pergunta_ao_abrir(term, r: dict[str, Any]) -> None:
+        """A pergunta que o agente faz ao abrir vira "espera você", até a tecla que a responde ou o primeiro hook."""
+        dlg = ferramental.pergunta_aberta(term)
+        if dlg is None:
+            return
+        memo, chave = getattr(term, "abertura_memo", None), (term.partida_em, dlg, term.corte_resposta)
+        if memo is None or memo[0] != chave:
+            memo = term.abertura_memo = (chave, time.time())
+        codigo = estado.DET_CONFIANCA if dlg == "confianca" else estado.DET_MENU_ABERTURA
+        r.update(estado="aguardando_permissao", estado_desde=estado.iso(memo[1]), precisa_de_voce=True, detalhe=codigo, detalhe_codigo=codigo)
 
     def _cauda_interrompida(caminho: Path) -> float | bool:
         """estado.marca_interrupcao (False | True | instante da marca) com cache por (tamanho, mtime_ns): aba
@@ -3404,6 +3435,16 @@ def criar_app(
         """Título automático das conversas: chama o `claude` do usuário (modelo leve), então gasta a cota dele."""
         st().definir_preferencia(titulo.PREF_AUTO, "1" if body.ligada else "0")
         return {"ligada": titulo.automatico(st())}
+
+    @app.get("/api/preferencias/copia")
+    def obter_copia() -> dict[str, bool]:
+        return {"ligada": hook.copia_ligada(st())}
+
+    @app.put("/api/preferencias/copia")
+    def definir_copia(body: RetomarIn) -> dict[str, bool]:
+        """Segunda cópia das conversas do Claude na pasta de dados. Desligar não apaga as que já existem."""
+        st().definir_preferencia(hook.PREF_COPIA, bool(body.ligada))
+        return {"ligada": hook.copia_ligada(st())}
 
     def _estado_ui() -> dict[str, str]:
         try:

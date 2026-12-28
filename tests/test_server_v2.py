@@ -10,13 +10,14 @@ from fastapi.testclient import TestClient
 from tests.base import TesteIsolado
 from tests.fakes import TOKEN, TesteApi, a, escrever_jsonl, u
 
-from co import chaves, config, launcher, sessions
+from co import chaves, config, hook, launcher, sessions
 from co.server import TOKEN_HEADER, contexto_dos_headers, criar_app, valor_header
 
 
 class HookHttpTests(TesteApi):
     def setUp(self) -> None:
         super().setUp()
+        self.store.definir_preferencia(hook.PREF_COPIA, True)
         self.sid = "s-http"
         self.transcript = sessions.transcript_esperado(str(self.pasta_hub), self.sid)
         escrever_jsonl(self.transcript, [u("primeiro pedido"), a("feito")])

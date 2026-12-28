@@ -404,6 +404,9 @@ PIP_FALSO = textwrap.dedent('''
         sys.exit(1)
     alvo.mkdir(parents=True, exist_ok=True)
     (alvo / "faster_whisper").mkdir()
+    (alvo / "bin").mkdir()
+    (alvo / "bin" / "hf.exe").write_bytes(b"MZ")
+    pathlib.Path(__file__).with_name("args.txt").write_text("\\n".join(args), encoding="utf-8")
     print("Installing collected packages: ctranslate2, faster-whisper", flush=True)
     print("Successfully installed", flush=True)
 ''')
@@ -437,9 +440,24 @@ class InstaladorPipTests(TesteIsolado):
         self._inst("ok")(self.destino, lambda f, item: prog.append((f, item)))
         self.assertTrue(voz.pacotes_na_pasta(self.destino))
         self.assertTrue((self.destino / "faster_whisper").is_dir())
+        self.assertFalse((self.destino / "bin").exists(), "nenhum programa de terceiros fica na pasta de dados")
         self.assertFalse(list(self.destino.parent.glob("pacotes.tmp*")))
         self.assertIn("ctranslate2 (67.0 MB)", [i for _, i in prog])
         self.assertEqual(prog[-1][0], 1.0)
+
+    def test_so_instala_o_que_esta_no_lock(self):
+        with mock.patch.object(voz.sys, "version_info", (3, 14, 0)), mock.patch.object(voz.sysconfig, "get_platform", return_value="win-amd64"):
+            self._inst("ok")(self.destino, lambda f, i: None)
+        args = (self.pip.parent / "args.txt").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(args[-4:], ["--require-hashes", "--no-deps", "-r", str(voz.LOCK)])
+        linhas = [x for x in voz.LOCK.read_text(encoding="utf-8").splitlines() if not x.startswith("#")]
+        for linha in linhas:
+            self.assertRegex(linha, r"^[a-z0-9-]+==\S+( --hash=sha256:[0-9a-f]{64})+$")
+        self.assertLessEqual(set(voz.PACOTES), {x.split()[0] for x in linhas})
+
+    def test_em_outro_python_ficam_as_versoes_fixas(self):
+        with mock.patch.object(voz.sys, "version_info", (3, 12, 0)):
+            self.assertEqual(voz.o_que_instalar(), list(voz.PACOTES))
 
     def test_falha_traz_a_linha_de_erro_e_nao_deixa_resto(self):
         with self.assertRaises(voz.ErroVoz) as cm:
@@ -802,10 +820,12 @@ class RotasVozTests(TesteApi):
         r = self.cli.post("/api/voz/interpretar", json={**VIVOS, "texto": "Cais, fecha esta aba", "aba_ativa": "t1"}).json()
         self.assertEqual((r["intencao"], r["alvo_id"], r["precisa_confirmar"]), ("fechar_aba", "t1", True))
 
-    def _term(self, tid: str, modo: str = "novo") -> ProcFalso:
+    def _term(self, tid: str, modo: str = "novo", aberta: bool = True) -> ProcFalso:
         lanc = Lancamento(argv=[], cwd=str(self.pasta_hub), env={}, session_id=None, tid=tid, modo=modo)
         term = Terminal(tid=tid, hub_id=self.hid, titulo="x", lancamento=lanc, proc=ProcFalso())
         self.app.state.terminais.terminais[tid] = term
+        if modo != "shell" and aberta:
+            self.store.registrar_evento(f"s-{tid}", "SessionStart", {"source": "startup"}, tid)  # já abriu: antes disto a voz espera
         return term.proc
 
     def test_enviar_cola_sem_enter_e_com_enter_atrasado(self):
@@ -827,7 +847,7 @@ class RotasVozTests(TesteApi):
 
     def test_enviar_sem_agente_vivo_so_cola(self):
         """O agente encerrou e a aba voltou ao PowerShell: texto + Enter viraria comando."""
-        proc = self._term("tX")
+        proc = self._term("tX", aberta=False)
         self.app.state.terminais.obter("tX").estado_claude = lambda: {"sumiu_em": time.time() - 5, "codigo": 0}
         r = self.cli.post("/api/voz/enviar", json={"tid": "tX", "texto": "del *", "enter": True}).json()
         self.assertEqual(r["enter"], False)

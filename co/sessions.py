@@ -558,6 +558,16 @@ def _contar_linhas(fh, inicio: int, fim: int) -> int:
     return linhas
 
 
+def linhas_ate(fh, tamanho: int, base: tuple[int, int] | None = None) -> int:
+    """Nº de \\n nos primeiros `tamanho` bytes. `base=(bytes, linhas)` do último ponto evita recontar o começo, se ele
+    ainda termina numa linha inteira (o arquivo só cresceu)."""
+    if base and 0 < base[0] <= tamanho:
+        fh.seek(base[0] - 1)
+        if fh.read(1) == b"\n":
+            return base[1] + _contar_linhas(fh, base[0], tamanho)
+    return _contar_linhas(fh, 0, tamanho)
+
+
 def _prefixo_bate(origem, espelho_fh, tamanho_espelho: int) -> bool:
     """O espelho é prefixo do transcript? Compara o começo e o fim do espelho (âncoras).
 

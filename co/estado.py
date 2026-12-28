@@ -96,6 +96,10 @@ DET_INTERROMPIDO = "interrompido"
 DET_SUBAG_SEM_ATIVIDADE = "subagentes_sem_atividade"
 DET_LIMITE_VOLTOU = "limite_voltou"
 DET_TURNO_CORTADO = "turno_cortado"  # posto pelo servidor na aba reaberta (co/server.py)
+# pergunta do agente ao abrir, antes do primeiro hook: lida da tela pelo servidor (co/server.py)
+DET_CONFIANCA = "confianca_pasta"
+DET_MENU_ABERTURA = "menu_abertura"
+DETALHES_ABERTURA = (DET_CONFIANCA, DET_MENU_ABERTURA)
 CODIGOS_DETALHE = {DET_TASK_NOTIFICATION, DET_INTERROMPIDO, DET_SUBAG_SEM_ATIVIDADE, DET_LIMITE_VOLTOU, DET_TURNO_CORTADO}
 
 

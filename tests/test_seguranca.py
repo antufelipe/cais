@@ -116,6 +116,10 @@ class PaginaTests(TesteApi):
 class EventoForjadoTests(TesteApi):
     """O corpo do hook vem do agente: id de conversa e caminho de arquivo não podem levar o app a outro lugar."""
 
+    def setUp(self) -> None:
+        super().setUp()
+        self.store.definir_preferencia(hook.PREF_COPIA, True)
+
     def test_id_da_conversa_nao_vira_caminho(self):
         for ruim in ("../../fora", "..\\fora", "C:\\x", "a/b", "a.b", "", " ", "x" * 200, "a:b", None, 5, ["a"], "abc\n"):
             self.assertFalse(sessions.id_valido(ruim), repr(ruim))
@@ -157,6 +161,7 @@ class ChaveDaAbaNoHookTests(TesteApi):
 
     def setUp(self) -> None:
         super().setUp()
+        self.store.definir_preferencia(hook.PREF_COPIA, True)
         outra = self.tmp / "outro"
         outra.mkdir()
         self.h2 = self.cli.post("/api/hubs", json={"nome": "B", "pasta": str(outra)}).json()["id"]

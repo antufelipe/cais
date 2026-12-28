@@ -222,6 +222,13 @@ def _nome_hub(store: Store, hub_id: int | None) -> str | None:
     return hub["nome"] if hub else None
 
 
+PREF_COPIA = "copia_conversas"  # guardar uma segunda cópia de cada conversa do Claude: "1" liga; o padrão é desligada
+
+
+def copia_ligada(store: Store) -> bool:
+    return store.preferencia(PREF_COPIA) == "1"
+
+
 def _marca(tamanho: int, mtime_ns: int) -> str:
     """O que vai em checkpoints.sha256: (tamanho, mtime) — sem ler o arquivo inteiro."""
     return f"size:{tamanho};mtime_ns:{mtime_ns}"
@@ -229,6 +236,20 @@ def _marca(tamanho: int, mtime_ns: int) -> str:
 
 def _eh_sha_legado(valor: str | None) -> bool:
     return bool(valor) and len(valor) == 64 and all(c in "0123456789abcdef" for c in valor)
+
+
+def _medir(store: Store, sessao: dict[str, Any], transcript: Path) -> tuple[str, int, int] | None:
+    """O ponto da Linha do tempo com a cópia desligada: o mesmo retorno de `_espelhar`, lendo só o original."""
+    try:
+        with open(transcript, "rb") as fh:
+            st = os.fstat(fh.fileno())
+            marca = _marca(st.st_size, st.st_mtime_ns)
+            ultimo = store.ultimo_checkpoint(sessao["session_id"])
+            if ultimo and (ultimo["sha256"] == marca or (_eh_sha_legado(ultimo["sha256"]) and ultimo["bytes"] == st.st_size)):
+                return None
+            return marca, sessions.linhas_ate(fh, st.st_size, (ultimo["bytes"], ultimo["linhas"]) if ultimo else None), st.st_size
+    except OSError:
+        return None
 
 
 def _espelhar(store: Store, sessao: dict[str, Any], transcript: Path) -> tuple[str, int, int] | None:
@@ -245,7 +266,10 @@ def _espelhar(store: Store, sessao: dict[str, Any], transcript: Path) -> tuple[s
         return None
     ultimo = store.ultimo_checkpoint(sessao["session_id"])
     espelho = sessao.get("espelho_path")
-    tem_espelho = bool(espelho) and Path(espelho).exists()
+    try:  # do mesmo tamanho: com a cópia desligada por um tempo, o ponto existe e ela ficou para trás
+        tem_espelho = bool(espelho) and os.stat(espelho).st_size == st.st_size
+    except OSError:
+        tem_espelho = False
     if ultimo and tem_espelho:
         if ultimo["sha256"] == _marca(st.st_size, st.st_mtime_ns):
             return None
@@ -490,7 +514,10 @@ def _pesado(evento: dict[str, Any], store: Store, perm: Permissoes, hub_id: int 
     longo = sessions.caminho_longo(Path(transcript))
     if sessions.arquivo_alheio(store, longo, sessao.get("hub_id") or hub_id):  # de novo, na hora de usar: a pasta pode ter mudado
         return
-    feito = _espelhar(store, sessao, longo)
+    copiar = copia_ligada(store)
+    if tipo != "Stop" and not copiar:
+        return
+    feito = (_espelhar if copiar else _medir)(store, sessao, longo)
     if tipo != "Stop":
         return
     if feito:

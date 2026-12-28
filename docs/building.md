@@ -21,7 +21,7 @@ python -m venv .venv
 
 `app.py` opens the native window. `app.py --browser` opens the app in your default browser instead (handy for F12 debugging), and `--port 8765` pins the port (default: any free port).
 
-The voice packages (faster-whisper, sounddevice, rapidfuzz) are not in `requirements.txt`: the app installs them on demand into `<data>\voz\pacotes` when you turn voice on.
+The voice packages (faster-whisper, sounddevice, rapidfuzz) are not in `requirements.txt`: the app installs them on demand into `<data>\voz\pacotes` when you turn voice on. On Python 3.14 x64 (the installer's) it installs exactly what is in `co/voz.lock`, checked by SHA-256. To update it, install the new versions with `pip install --target <dir>`, test them and run `python packaging/travar.py --voz <dir>`.
 
 ## Tests
 
@@ -74,7 +74,7 @@ What the script does:
 
 1. Downloads the official Python *embeddable* package from python.org (cached in `packaging\.work\cache`) and enables `site-packages` and the app folder in its `._pth` file.
 2. Installs the packages of `packaging/requirements.lock` into that runtime: exact versions, each one checked by SHA-256. To update them, install and test the new versions in `.venv` and run `python packaging/travar.py` (`--check` lists known vulnerabilities). `pip` stays because voice installs its packages on demand.
-3. Copies `app.py`, `hook_entry.py`, `co\`, `static\`, `toolkit\`, `assets\` and `LICENSE`, runs an import smoke test with the bundled runtime, and compiles `packaging\cais.iss`.
+3. Copies `app.py`, `hook_entry.py`, `co\`, `static\`, `toolkit\`, `assets\` and `LICENSE`, runs `packaging/smoke.py` with the bundled runtime (imports, a real terminal, an offline `pip install`, and no executable outside the known list), and compiles `packaging\cais.iss`.
 
 Why not PyInstaller: Cais starts real `python.exe` / `pythonw.exe` processes for the tunnel MCP server, the `cais://` handler and the Claude Code hooks, and `pip` for voice. A frozen executable can't do that, so the installer ships a private Python instead (about 19 MB compressed).
 

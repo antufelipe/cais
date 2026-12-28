@@ -576,6 +576,10 @@ function itensPreferencias() {
       rotulo: tx("tituloAuto"), icone: "edit", interruptor: true, local: true, marcado: retomada.titulo,
       dica: tx("tituloAutoDica"), acao: () => definirTituloAuto(!retomada.titulo),
     },
+    {
+      rotulo: tx("copiaConversas"), icone: "copy", interruptor: true, local: true, marcado: retomada.copia,
+      dica: tx("copiaConversasDica"), acao: () => definirCopia(!retomada.copia),
+    },
     { separador: true },
     { titulo: tx("idiomaTitulo") },
     ...idiomas.disponiveis.map((x) => ({
@@ -1480,7 +1484,9 @@ function saidaInesperada(t) {
  * Detalhe do estado para exibir: o backend manda `detalhe_codigo` quando o detalhe não é texto do agente
  * (task_notification sem <summary>, interrompido pelo Esc, subagentes sem atividade) — traduzido aqui.
  */
-const DETALHE_CODIGO = { task_notification: "retomandoAposTarefa", interrompido: "detalheInterrompido", subagentes_sem_atividade: "subagentesSemAtividade", limite_voltou: "detalheLimiteVoltou", turno_cortado: "detalheCortado" };
+const DETALHE_CODIGO = { task_notification: "retomandoAposTarefa", interrompido: "detalheInterrompido", subagentes_sem_atividade: "subagentesSemAtividade", limite_voltou: "detalheLimiteVoltou", turno_cortado: "detalheCortado", confianca_pasta: "detalheConfianca", menu_abertura: "detalheMenuAbertura" };
+/** Pergunta que o agente fez ao abrir: só se responde no terminal (nenhum botão nosso manda tecla para ela). */
+const perguntaAoAbrir = (t) => ["confianca_pasta", "menu_abertura"].includes(t.info.detalhe_codigo);
 /** Hora em que o limite de uso volta: "14:50"; outro dia ganha o dia ("sáb., 22:00"). */
 function horaDaVolta(iso) {
   const d = new Date(iso || "");
@@ -1555,6 +1561,7 @@ function rotuloEstado(t, k = codigoPartida(t)) {
     const n = i.segundo_plano?.subagentes || subagentesDaAba(t).length;
     return n ? txp("aguardandoSubagentesN", n) : ESTADOS.subag.rotulo;
   }
+  if (k === "aguarda" && perguntaAoAbrir(t)) return ESTADOS.aguarda.rotulo;
   if (k === "aguarda" && i.estado === "aguardando_permissao") return `${ESTADOS.aguarda.rotulo}${tx("permissao")}`;
   if (k === "erro" && claudeSaiu(t)) return tx("rotEstSaidaInesperada", { nomeAgente: nomeAgente(t) });
   if (k === "limite") return `${ESTADOS.limite.rotulo} · ${detalheDe(i)}`;
@@ -4040,7 +4047,7 @@ let toastN1 = null;
 function fraseN1(t) {
   const rot = tituloPartida(t);
   if (codigoPartida(t) === "erro") return claudeSaiu(t) ? tx("saiuInesperadoAviso", { rot, nomeAgente: nomeAgente(t) }) : tx("erro5", { rot });
-  return `“${rot}” ${t.info.estado === "aguardando_permissao" ? tx("pedeSuaPermissao") : tx("precisaVoce")}`;
+  return `“${rot}” ${t.info.estado === "aguardando_permissao" && !perguntaAoAbrir(t) ? tx("pedeSuaPermissao") : tx("precisaVoce")}`;
 }
 const detalheCurto = (t, max = 90) => {
   const d = String(detalheDe(t.info) || "").replace(/\s+/g, " ").trim();
@@ -5346,7 +5353,7 @@ async function sincronizarTerminaisAgora() {
   // o que outra janela viu sair no meio do turno desde a última sincronização
   estado.saiuNoTurno = lerMapaLocal(CHAVE_SAIU_NO_TURNO, estado.saiuNoTurno);
   let janelaMudou = false; // aba solta destacada/devolvida em outro lugar: a vista (aviso x terminal) muda
-  const CAMPOS = ["vivo", "titulo", "titulo_sessao", "session_id", "estado", "estado_desde", "parado_desde", "detalhe", "precisa_de_voce", "claude_ativo", "cli_nome", "visto", "dispensado", "detalhe_codigo", "limite_volta_em",
+  const CAMPOS = ["vivo", "titulo", "titulo_sessao", "session_id", "estado", "estado_desde", "parado_desde", "detalhe", "precisa_de_voce", "claude_ativo", "cli_nome", "visto", "dispensado", "detalhe_codigo", "abrindo", "limite_volta_em",
     "hub_cor", "hub_cor_claro", "janela_id", "hub_nome"];
   for (let info of lista) {
     noServidor.add(info.tid);
@@ -5411,6 +5418,7 @@ async function sincronizarTerminaisAgora() {
     for (const tid of [...estado.dispensados.keys()]) if (!noServidor.has(tid)) estado.dispensados.delete(tid);
   }
   estado.primeiraSinc = false;
+  if (abaAbrindo() && !polling.emVoo) agendarPolling(); // a rodada marcada pode estar a 20 s
   if (janelaMudou) aplicarGrade();
   atualizarTituloJanela();
   renderFaixa(); // contagem e código dos grupos
@@ -7256,12 +7264,20 @@ const reabrir = { itens: [], escolhendo: false };
 // destacadas. O servidor abre em levas pequenas (POST /api/restauracao/proximos) e a janela já está à vista.
 // Desligada (Preferências), volta a faixa "Reabrir conversas", agrupada por grupo.
 // -------------------------------------------------------------------------
-const retomada = { ligada: true, titulo: true, emCurso: false, segurarAba: !MODO_JANELA };
+const retomada = { ligada: true, titulo: true, copia: false, emCurso: false, segurarAba: !MODO_JANELA };
 const PAUSA_LEVA_MS = 350;
 
 async function carregarRetomar() {
   try { retomada.ligada = !!(await api("GET", "/api/preferencias/retomar")).ligada; } catch { /* backend antigo */ }
   try { retomada.titulo = !!(await api("GET", "/api/preferencias/titulo")).ligada; } catch { /* backend antigo */ }
+  try { retomada.copia = !!(await api("GET", "/api/preferencias/copia")).ligada; } catch { /* backend antigo */ }
+}
+
+/** Segunda cópia das conversas do Claude: desligada por padrão. */
+async function definirCopia(ligada) {
+  try { retomada.copia = !!(await api("PUT", "/api/preferencias/copia", { ligada })).ligada; }
+  catch (e) { return toast(e.message, "erro"); }
+  toast(tx(retomada.copia ? "copiaConversasLigada" : "copiaConversasDesligada"), "ok", { duracao: 4200 });
 }
 
 /** Título automático: usa o `claude` do usuário (modelo leve), então gasta a cota dele. Desligado, vale o primeiro pedido. */
@@ -11940,7 +11956,7 @@ async function vozDitar(texto) {
   try {
     r = await api("POST", "/api/voz/enviar", { tid: t.info.tid, texto, enter: false });
   } catch (e) { toast(e.message, "erro"); return; }
-  if (r && r.ok === false) return copiar(tx("vozDitadoPermissao"));
+  if (r && r.ok === false) return copiar(tx(r.motivo === "abrindo" ? "vozDitadoAbrindo" : "vozDitadoPermissao"));
   focarTerminalDe(t);
 }
 
@@ -12076,7 +12092,7 @@ async function vozConfirmarPrevia() {
       const nome = rotuloAba(t);
       if (r.ok === false) {
         // pedido de permissão na aba: nada foi escrito (o Enter aprovaria a opção destacada)
-        return toast(tx("vozNaoEnviadoPermissao", { nome }), "aviso", { sub: `“${texto}”`, duracao: 8000,
+        return toast(tx(r.motivo === "abrindo" ? "vozNaoEnviadoAbrindo" : "vozNaoEnviadoPermissao", { nome }), "aviso", { sub: `“${texto}”`, duracao: 8000,
           acao: { rotulo: tx("copiar"), fn: () => navigator.clipboard.writeText(texto) } });
       }
       const msg = r.enter ? tx("vozEnviado", { nome }) : r.motivo === "rascunho" ? tx("vozColadoComRascunho", { nome }) : tx("vozColadoSemEnter", { nome });
@@ -12225,9 +12241,12 @@ async function marcarTodasVistas() {
 //   Esc, teto do SUBAG e queda do agente dependem de tempo e não passam pelo push).
 const POLLING_MS = 5000;
 const POLLING_OCULTO_MS = 15000;
+const POLLING_ABRINDO_MS = 2000; // aba nova ainda sem hook: a pergunta de confiança só se vê na tela dela
 const polling = { timer: null, emVoo: false };
 
+const abaAbrindo = () => [...estado.terminais.values()].some((t) => t.info.abrindo && t.info.vivo);
 function intervaloPolling() {
+  if (abaAbrindo()) return POLLING_ABRINDO_MS;
   if (push.ok) {
     const trabalhando = [...estado.terminais.values()].some((t) => ehN3(codigoPartida(t)));
     return trabalhando ? POLLING_COM_PUSH_TRABALHANDO_MS : POLLING_COM_PUSH_MS;

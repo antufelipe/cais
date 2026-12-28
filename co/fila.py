@@ -192,8 +192,9 @@ class Fila:
             cauda = ferramental.texto_da_tela(term.cauda_buffer(6000))[-CAUDA_DIALOGO:]
         except Exception:  # noqa: BLE001 — sem ler a tela, não escreve
             return True
-        return bool(ferramental._RE_CONFIANCA.search(cauda)
-                    or (ferramental._RE_OPCAO.search(cauda) and ferramental._RE_RODAPE.search(cauda)))
+        return bool(ferramental.confianca_na_cauda(term, cauda)
+                    or (ferramental._RE_OPCAO.search(cauda) and ferramental._RE_RODAPE.search(cauda))
+                    or ferramental.pergunta_aberta(term))
 
     def bloqueio(self, term: Any) -> str | None:
         """Por que não dá para escrever nesta aba agora (None = pode)."""
@@ -202,7 +203,7 @@ class Fila:
             return PARADA
         est = r.get("estado")
         if est == "aguardando_permissao":
-            return PERMISSAO
+            return MENU if r.get("detalhe_codigo") in estado.DETALHES_ABERTURA else PERMISSAO
         if est == "trabalhando":
             return OCUPADA
         if est == "limite":

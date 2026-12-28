@@ -1,6 +1,6 @@
 """Conferir com o git: leitura sob demanda (status, diff, log) da pasta de uma aba.
 
-Só roda quando o usuário pede no Bordo; nunca em polling, nunca num hook. Só leitura:
+Só roda quando o usuário pede no Bordo ou escolhe um arquivo com @ na mensagem (co/compositor.py); nunca em polling, nunca num hook. Só leitura:
 `--no-optional-locks` impede o `status` de regravar o .git/index, e nenhum comando aqui
 muda o repositório. Cada chamada é uma lista de argumentos (nunca shell), com timeout
 curto e saída limitada; o caminho de arquivo pedido pelo front passa por `caminho_seguro`

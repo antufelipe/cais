@@ -43,7 +43,7 @@ Profiles live in `co/clis/`: each profile's capabilities (`caps`) decide what th
 | **agent** | the AI CLI running in the tab (Claude Code, Codex CLI…). |
 | **Topic** | a group of conversations inside a Project, with color, order and collapse. |
 | **Duplicate** | a new conversation from another, from the end (`--fork-session`) or cut at a turn; the original does not change. |
-| **backup** | automatic copy of the conversation file, taken every turn; restored if the agent deletes the original. |
+| **backup** | optional copy of the conversation file (off by default), taken every turn; restored if the agent deletes the original. |
 | **Timeline** | the conversation's checkpoints, one per turn that changed something, with "read up to here" and "duplicate up to here". |
 
 ## Features in detail
@@ -76,7 +76,7 @@ Outside any repository, in `%LOCALAPPDATA%\Cais` (override: `CO_DATA_DIR`).
 | File | Contents |
 |---|---|
 | `centro.db` | SQLite (tables in [Architecture](architecture.md#database-centrodb)) |
-| `sessoes\<project>\<session_id>.jsonl` | backup of each conversation, updated on every turn that changed something |
+| `sessoes\<project>\<session_id>.jsonl` | backup of each conversation, updated on every turn that changed something, only with **Keep a copy of conversations** on. Turning it off does not delete them: delete the folder if you don't want them |
 | `contexto\<topic>-<date>.md` | condensed context written by "Continue topic" |
 | `hook-settings.json` | hook settings injected via `claude --settings` (regenerated at startup, with that run's port) |
 | `hook.log` | hook errors (the hook never fails and never writes junk to stdout) |
@@ -106,7 +106,7 @@ Live state, title, Timeline, backup and search come from hooks the app injects *
 - **In `http` mode, `SessionStart` still goes through `exec`**: Claude Code (2.1.332, checked in a real smoke test) does not call http hooks on that event. Without it, Duplicate and `/clear` wouldn't link the new conversation ID to the tab.
 - **`Notification` and `StopFailure` go through http**: 2.1.332 only drops http hooks on `SessionStart` and `Setup`, and `StopFailure` over http was seen arriving in a local smoke test (fake API returning 400, no model). So "waiting on you" and "error" arrive at once through push, without waiting for the database poll. `CO_HOOK_ESTADO_EXEC=1` puts both back on `exec`.
 - **Order preserved**: no hook is `async`. In http mode the event is written to the database **inside the request** and only then is the response sent; Claude Code waits for it, so database order is arrival order, and that order defines the state.
-- **Heavy work off the critical path**: on `Stop` and `SessionEnd`, backup, Timeline checkpoint, title and search go to a **FIFO queue with a single thread**, in event order. On close, the app waits up to 10 s for the queue to drain.
+- **Heavy work off the critical path**: on `Stop` and `SessionEnd`, backup (if on), Timeline checkpoint, title and search go to a **FIFO queue with a single thread**, in event order. On close, the app waits up to 10 s for the queue to drain.
 - `http` with no known port (tests) falls back to `exec`; an invalid value becomes `http`.
 - The hook never fails: errors go to `hook.log` and the route answers `{}`. Only Claude Code's `UserPromptSubmit` returns content (`hookSpecificOutput.sessionTitle`).
 

@@ -7,11 +7,15 @@ from fastapi.testclient import TestClient
 
 from tests.fakes import TOKEN, GerenciadorFalso, TesteApi, a, escrever_jsonl, u
 
-from co import sessions
+from co import hook, sessions
 from co.server import TOKEN_HEADER, criar_app
 
 
 class ReabrirTests(TesteApi):
+    def setUp(self) -> None:
+        super().setUp()
+        self.store.definir_preferencia(hook.PREF_COPIA, True)
+
     def _com_conversa(self, t: dict, prompt: str) -> None:
         transcript = sessions.transcript_esperado(str(self.pasta_hub), t["session_id"])
         escrever_jsonl(transcript, [u(prompt)])

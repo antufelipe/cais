@@ -185,6 +185,7 @@
    Torre no painel direito (static/torre-painel.js): os mesmos cartões, uma coluna de 280 a 440 px.
    ========================================================================= */
 .tl-vista :is(h3, p, ul) { margin: 0; padding: 0; }
+.tl-vista .bo-nota { padding: 12px 14px; } /* a mesma margem do Bordo: a regra acima a zerava */
 .tl-vista ul { list-style: none; }
 .tl-corpo { padding: 0; }
 .tl-corpo[hidden], .tl-pe[hidden], .tl-sec[hidden], .tl-escrever[hidden], .tl-fatos[hidden] { display: none; }
