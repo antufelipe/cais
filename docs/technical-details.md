@@ -81,12 +81,13 @@ Outside any repository, in `%LOCALAPPDATA%\Cais` (override: `CO_DATA_DIR`).
 | `hook-settings.json` | hook settings injected via `claude --settings` (regenerated at startup, with that run's port) |
 | `hook.log` | hook errors (the hook never fails and never writes junk to stdout) |
 | `titulo\`, `titulo.log` | neutral folder where the title generator runs, and the log of each attempt |
-| `instancia.json` | port, token and pid of the running Cais (written on start, deleted on exit; used by `cais://`) |
+| `instancia.json` | port, focus key and pid of the running Cais (written on start, deleted on exit; used by `cais://`). The key only brings the window forward |
+| `terminais.log` | one line per terminal process opened and closed: time, tab, process ID and type. No command, project or conversation text. Kept to about 512 KB. See [Security software](security-software.md) |
 | `tunel\` | per-tab MCP config of the [tunnel](tunnel.md) |
 | `anexos\` | fallback attachments folder (see below) |
 | `voz\pacotes\`, `voz\modelos\base\` | voice only: the optional packages (`pip --target`, at the end of `sys.path`) and the faster-whisper base model at a pinned revision |
 
-Attachments: `CO_ANEXOS_DIR` › `<system drive>\Cais\anexos` (e.g. `C:\Cais\anexos`) › `<data>\anexos` (if the previous one can't be created); inside, `<project>\<YYYY-MM-DD>\<HHMMSS>-<name>`, with no spaces or accents in the name and never overwriting. The app never deletes attachments.
+Attachments: `CO_ANEXOS_DIR` › `<system drive>\Cais\anexos` (e.g. `C:\Cais\anexos`) › `<data>\anexos` (if the previous one can't be created or belongs to another account); inside, `<project>\<YYYY-MM-DD>\<HHMMSS>-<name>`, with no spaces or accents in the name and never overwriting. Cais closes `C:\Cais\anexos` to the other accounts of the computer (a folder at the root of the disk starts open to all of them). A folder set in `CO_ANEXOS_DIR` keeps your permissions. The app never deletes attachments.
 
 Conversations, backups and context files contain your prompts: **don't commit them** or copy them into a repository.
 
@@ -98,7 +99,7 @@ Live state, title, Timeline, backup and search come from hooks the app injects *
 
 | Mode | How | Cost per event |
 |---|---|---|
-| `http` (**default**) | `{"type": "http"}`: Claude Code does `POST http://127.0.0.1:<port>/api/hook` with the token and the tab identity in headers. The server is already warm: no new process. | ~5–15 ms **[estimated]** |
+| `http` (**default**) | `{"type": "http"}`: Claude Code does `POST http://127.0.0.1:<port>/api/hook` with the tab's key and identity in headers. The server is already warm: no new process. | ~5–15 ms **[estimated]** |
 | `exec` | `{"type": "command", "command": <base python>, "args": [hook_entry.py, …]}`: Python is called directly, no shell and no venv redirector. | ~123–129 ms **[measured]** |
 | `powershell` | the original behavior: `shell: "powershell"` + `& python hook_entry.py`. | ~420 ms **[measured]** |
 

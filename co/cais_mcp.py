@@ -205,7 +205,7 @@ FERRAMENTAS: list[tuple[str, str, dict[str, Any], bool]] = [
                                                   "description": "Quantos turnos do fim (padrão 5). Turno = um pedido do usuário e tudo que o agente fez até responder: pode trazer dezenas de itens."}}, ["tid"]), True),
     ("evidencias", "leitura", _obj({"tid": S_TID}, ["tid"]), True),
     ("pendencias", "leitura", _obj({"tid": S_TID}, ["tid"]), True),
-    ("registrar_prova", "leitura", _obj({"tid": S_TID, "comando": {"type": "string"}, "resultado": {"type": "string", "enum": ["ok", "falhou", "incerto"]}, "log": {"type": "string"}}, ["tid", "comando", "resultado", "log"]), False),
+    ("registrar_prova", "controle", _obj({"tid": S_TID, "comando": {"type": "string"}, "resultado": {"type": "string", "enum": ["ok", "falhou", "incerto"]}, "log": {"type": "string"}}, ["tid", "comando", "resultado", "log"]), False),
     ("conflitos", "leitura", _obj({"projeto": {"type": "string"}}, ["projeto"]), True),
     ("buscar", "leitura", _obj({"q": {"type": "string", "description": "Palavras; todas precisam aparecer."},
                                 "projeto": {"type": "string", "description": "Nome ou id do projeto (opcional)."},
@@ -268,7 +268,7 @@ DESCRICOES = {
     "novidades": "O que aconteceu nas abas desde o cursor: pedidos, turnos terminados, erros, limites. Guarde o cursor devolvido "
                  "e passe na próxima vez: uma rotina sem memória lê só o que mudou.",
     "pendencias": "Interrupções, pedidos sem resposta e tarefas incompletas de uma aba.",
-    "registrar_prova": "Registra o resultado informado de um teste externo no Bordo.",
+    "registrar_prova": "Registra no Bordo, com o seu nome, o resultado de um teste que você rodou fora da aba. Não conta como teste do agente.",
     "conflitos": "Arquivos tocados por múltiplas abas abertas de um projeto.",
     "evidencias": "O que sustenta o \"terminei\" de uma aba: último teste, checagem, build, commit (com resultado e se veio antes "
                   "da última edição) e arquivos tocados. Só Claude. nao_reconhecidos traz os últimos comandos do turno que o Cais não soube "

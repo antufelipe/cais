@@ -302,11 +302,6 @@ class RegistroTests(unittest.TestCase):
         self.assertFalse(protocolo.remover_protocolo(reg=reg)[0])
         self.assertEqual(json.dumps(reg.chaves, sort_keys=True), antes)
 
-    def test_fallback_do_powershell_usa_a_mesma_forma(self):
-        ps1 = (protocolo.RAIZ / "Iniciar-Cais.ps1").read_text(encoding="utf-8")
-        self.assertIn(f"$formaCais = '^{protocolo._COMANDO_RE.pattern}$'", ps1)
-        self.assertNotIn("-notmatch 'protocolo", ps1)
-
     def test_pasta_na_raiz_do_drive_dobra_a_barra_antes_da_aspa(self):
         cmd = protocolo.comando_registro(self.PYW, "D:\\", self.SCRIPT)
         self.assertTrue(cmd.endswith(' --data-dir "D:\\\\" "%1"'), cmd)
@@ -439,7 +434,7 @@ class RotaFocarTests(TesteApi):
 
 class ToastLaunchTests(unittest.TestCase):
     def _launch(self, env):
-        raiz = ET.fromstring(env["CAIS_TOAST_XML"])
+        raiz = ET.fromstring(env["xml"])
         return raiz.get("launch"), raiz.get("activationType")
 
     def test_xml_com_e_sem_launch(self):
@@ -488,7 +483,7 @@ class ToastLaunchTests(unittest.TestCase):
                 fn()
         timers.disparar()
         ultimo = toasts(chamadas)[-1]
-        self.assertIn("ainda", ultimo["CAIS_TOAST_XML"])
+        self.assertIn("ainda", ultimo["xml"])
         self.assertEqual(self._launch(ultimo)[0], "cais://aba/dddddddddddd")
         self.assertEqual(a.enviados[-1]["tid"], "dddddddddddd")
 

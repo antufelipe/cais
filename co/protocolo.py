@@ -342,8 +342,8 @@ def registrar_protocolo(pythonw: str | Path, data_dir: str | Path, *, icone: str
 
 
 def _apagar_arvore(reg: Any, caminho: str) -> None:
-    """DeleteKey só apaga chave sem filhas: desce enumerando (EnumKey) e apaga da folha para a raiz, como o
-    Remove-Item -Recurse do Iniciar-Cais.ps1. Subchave que outro programa ou o Windows gravou (ddeexec,
+    """DeleteKey só apaga chave sem filhas: desce enumerando (EnumKey) e apaga da folha para a raiz, sem
+    deixar resto. Subchave que outro programa ou o Windows gravou (ddeexec,
     shell\\edit...) vai junto: a árvore é do Cais, conferido antes pelo comando."""
     while True:
         try:

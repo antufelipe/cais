@@ -37,18 +37,18 @@ Toolkit manifest check (needs Claude Code):
 claude plugin validate toolkit
 ```
 
-## Optional PowerShell launchers
+## Launchers
 
 Two scripts at the repository root do the venv and `pip install` for you:
 
 | Script | Use | Options |
 |---|---|---|
-| `Iniciar-Cais.ps1` (or double-click `Iniciar-Cais.cmd`, which needs no execution policy change) | everyday use, native window, no console; copies the database of an older install on first run | `-Atalho` creates a "Cais" desktop shortcut and registers the [`cais://`](protocol.md) protocol (current user only, no admin) · `-RemoverProtocolo` removes that registration and exits · `-Console` opens with a console to see errors · `-Navegador` opens in the browser |
+| `Iniciar-Cais.cmd` (double-click it; it runs `cais.py`) | everyday use, native window, no console and no PowerShell on the way; copies the database of an older install on first run | `--atalho` creates a "Cais" desktop shortcut and registers the [`cais://`](protocol.md) protocol (current user only, no admin) · `--remover-protocolo` removes that registration and exits · `--console` opens with a console to see errors · `--navegador` opens in the browser |
 | `iniciar.ps1` | development | `-Browser` opens in the browser · `-Port 8765` fixed port · `-Testes` runs the test suite and exits |
 
-`Iniciar-Cais.ps1` sets the data folder to `%LOCALAPPDATA%\Cais` unless `CO_DATA_DIR` is set, and reinstalls dependencies only when `requirements.txt` changes. `iniciar.ps1` runs `pip install` on every start and lists the agents it found.
+`cais.py` sets the data folder to `%LOCALAPPDATA%\Cais` unless `CO_DATA_DIR` is set, and reinstalls dependencies only when `requirements.txt` changes. `iniciar.ps1` runs `pip install` on every start and lists the agents it found. `Iniciar-Cais.ps1` still works and does the same as the `.cmd`.
 
-If PowerShell blocks a script, run once `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or use the `.cmd`.
+If PowerShell blocks `iniciar.ps1`, run once `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 ## Where to look next
 
@@ -62,18 +62,18 @@ If PowerShell blocks a script, run once `Set-ExecutionPolicy -Scope CurrentUser 
 
 Extra requirements:
 
-- A host Python with the **same major.minor** as the bundled runtime (default `-PythonVersion 3.14.7`, so Python 3.14). It is only used to `pip install` the dependencies into the runtime, because the compiled wheels must match.
+- A host Python with the **same major.minor** as the bundled runtime (default `-PythonVersion 3.14.11`, so Python 3.14). It is only used to `pip install` the dependencies into the runtime, because the compiled wheels must match.
 - [Inno Setup 6](https://jrsoftware.org/isinfo.php): `winget install JRSoftware.InnoSetup` (per-user install works).
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File packaging\build.ps1
-# options: -PythonVersion 3.14.7   -SkipInstaller (stage only)   -Iscc <path to ISCC.exe>
+.\packaging\build.ps1
+# options: -SkipInstaller (stage only)   -Iscc <path to ISCC.exe>
 ```
 
 What the script does:
 
 1. Downloads the official Python *embeddable* package from python.org (cached in `packaging\.work\cache`) and enables `site-packages` and the app folder in its `._pth` file.
-2. Installs `requirements.txt` (minus `httpx`, which is test-only) plus `pip` into that runtime. `pip` stays because voice installs its packages on demand.
+2. Installs the packages of `packaging/requirements.lock` into that runtime: exact versions, each one checked by SHA-256. To update them, install and test the new versions in `.venv` and run `python packaging/travar.py` (`--check` lists known vulnerabilities). `pip` stays because voice installs its packages on demand.
 3. Copies `app.py`, `hook_entry.py`, `co\`, `static\`, `toolkit\`, `assets\` and `LICENSE`, runs an import smoke test with the bundled runtime, and compiles `packaging\cais.iss`.
 
 Why not PyInstaller: Cais starts real `python.exe` / `pythonw.exe` processes for the tunnel MCP server, the `cais://` handler and the Claude Code hooks, and `pip` for voice. A frozen executable can't do that, so the installer ships a private Python instead (about 19 MB compressed).
@@ -82,4 +82,4 @@ What the installer does: installs per user (no admin) to `%LOCALAPPDATA%\Program
 
 ### Automated builds
 
-`.github/workflows/release.yml` runs on GitHub Actions (Windows runner). Pushing a tag `v*` runs the tests, builds the installer and attaches it to the GitHub Release for that tag. A manual run (**Actions → Build installer → Run workflow**) keeps the installer as a downloadable artifact.
+`.github/workflows/release.yml` runs on GitHub Actions (Windows runner). Pushing a tag `v*` runs three jobs: **test** (read-only token), **build** (read-only on the repository, only the hash-locked packages and the Inno Setup that comes with the runner) and **publish**, the only one that can write, which checks the installer's hash and attaches it to the GitHub Release for that tag, with `SHA256SUMS.txt` and a signed attestation of the commit and workflow that built it (`gh attestation verify <file> --repo antufelipe/cais`). A manual run (**Actions → Build installer → Run workflow**) keeps the installer as a downloadable artifact.

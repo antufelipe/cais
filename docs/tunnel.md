@@ -21,8 +21,9 @@ When two agents work on parts that touch (the store front end and the payments A
 
 ## How a message arrives
 
-- **Claude Code:** receives it by itself. If it is working, the message comes in at the end of the turn; if it is idle, Cais types the delivery line when the prompt box is empty and you are not typing. With a permission prompt open, it waits.
+- **Claude Code:** receives it by itself. If it is working, the message comes in at the end of the turn; if it is idle, Cais types the delivery line when the prompt box is empty and you are not typing. With a question on the screen (permission, menu, folder trust) or before the agent gives its first sign of life, it waits.
 - **Codex, Cursor, Gemini:** the message stays queued until the agent checks the tunnel, or until you click **Deliver now**.
+- **Deliver now** also refuses while a question is on the screen: the Enter would answer it for you. Answer it first; the message stays in the queue. Cais reads the end of the screen, so it can still see a question you just answered: in that case, use **Deliver anyway**.
 
 ## Details and limits
 

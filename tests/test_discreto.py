@@ -1,0 +1,111 @@
+"""O Cais precisa parecer o que é: nada de comando codificado, política de execução pulada ou janela escondida à toa.
+
+Antivírus corporativos (EDR) julgam o comportamento. Estes testes seguram o que já foi limpo; ver docs/security-software.md."""
+
+from __future__ import annotations
+
+import re
+import subprocess
+import sys
+import time
+import unittest
+from unittest import mock
+
+from co import config, diario, processos, toast
+from tests.fakes import TesteIsolado
+
+PROIBIDOS = {
+    "comando codificado": r"-enc(?:odedcommand)?\b",
+    "política de execução pulada": r"-ex(?:ecutionpolicy)?['\", ]+bypass",
+    "PowerShell escondido": r"-w(?:indowstyle)?['\", ]+hidden",
+    "taskkill": r"\btaskkill\b",
+    "baixar e executar": r"\b(?:iex|invoke-expression|downloadstring|mshta|certutil|bitsadmin)\b",
+}
+
+
+def codigo(texto: str) -> str:
+    """Sem comentários: explicar por que algo saiu é permitido."""
+    texto = re.sub(r'"""(?:.|\n)*?"""', "", texto)
+    return "\n".join(x for x in texto.splitlines() if not re.match(r"\s*(#|rem\b|::)", x, re.I)).lower()
+
+
+class SemPadraoSuspeitoTests(unittest.TestCase):
+    def test_nada_do_que_o_app_roda(self):
+        arquivos = [*config.PACOTE.rglob("*.py"), *config.RAIZ.glob("*.py"), *config.RAIZ.glob("*.cmd"), *config.RAIZ.glob("*.ps1"),
+                    *(config.RAIZ / "packaging").glob("*.iss"), *(p for p in (config.RAIZ / "toolkit").rglob("*") if p.is_file())]
+        self.assertGreater(len(arquivos), 30)
+        for arq in arquivos:
+            limpo = codigo(arq.read_text(encoding="utf-8-sig", errors="replace"))
+            for nome, padrao in PROIBIDOS.items():
+                self.assertIsNone(re.search(padrao, limpo), f"{arq.relative_to(config.RAIZ)}: {nome}")
+
+
+@unittest.skipUnless(sys.platform == "win32", "só no Windows")
+class GrupoTests(unittest.TestCase):
+    def test_encerra_o_neto_e_so_o_grupo(self):
+        dorme = "import time; time.sleep(60)"
+        fora = subprocess.Popen([sys.executable, "-c", dorme])
+        pai = subprocess.Popen([sys.executable, "-c", f"import subprocess, sys; input(); p = subprocess.Popen([sys.executable, '-c', {dorme!r}]); print(p.pid, flush=True); p.wait()"],
+                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            grupo = processos.Grupo(pai)
+            pai.stdin.write("\n")
+            pai.stdin.flush()
+            neto = int(pai.stdout.readline())
+            self.assertTrue(grupo.encerrar())
+            pai.wait(timeout=10)
+            fim = time.time() + 5
+            while time.time() < fim and any(p[0] == neto for p in processos.snapshot() or []):
+                time.sleep(0.05)
+            self.assertNotIn(neto, [p[0] for p in processos.snapshot() or []])
+            self.assertIsNone(fora.poll(), "quem não é do grupo continua")
+            grupo.soltar()
+        finally:
+            for p in (fora, pai):
+                p.kill()
+                p.wait()
+            pai.stdin.close()
+            pai.stdout.close()
+
+    def test_soltar_nao_encerra_e_processo_estranho_nao_quebra(self):
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+        try:
+            g = processos.Grupo(p)
+            g.soltar()
+            self.assertFalse(g.encerrar())
+            self.assertIsNone(p.poll())
+        finally:
+            p.kill()
+            p.wait()
+        self.assertFalse(processos.Grupo(object()).encerrar())
+
+
+class DiarioTests(TesteIsolado):
+    def test_linha_sem_conteudo_e_arquivo_que_nao_cresce_sem_fim(self):
+        arq = config.data_dir() / diario.ARQUIVO
+        diario.anotar("open", "abc", 42, kind="claude")
+        self.assertRegex(arq.read_text(encoding="utf-8"), r"^\d{4}-\d\d-\d\dT\S+ open tab=abc pid=42 cais=\d+ kind=claude\n$")
+        with mock.patch.object(diario, "MAX_BYTES", 10):
+            diario.anotar("close", "abc", 42, seconds=3)
+        self.assertEqual(len(arq.read_text(encoding="utf-8").splitlines()), 1)
+        self.assertTrue(arq.with_suffix(".log.1").is_file())
+
+    def test_pasta_ruim_nao_derruba(self):
+        with mock.patch.object(diario.config, "data_dir", side_effect=OSError):
+            diario.anotar("open", "abc", None)
+
+
+class ToastNativoTests(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "só no Windows")
+    def test_pergunta_ao_windows_sem_abrir_processo(self):
+        with mock.patch("subprocess.Popen", side_effect=AssertionError("abriu um processo")):
+            self.assertIn(toast.situacao("Cais.App"), (*toast.SITUACOES, toast.INDISPONIVEL))
+            self.assertFalse(toast.mostrar("Cais.App", "<toast", "x"), "XML inválido não derruba o app")
+
+    def test_fora_do_windows(self):
+        with mock.patch.object(toast.sys, "platform", "linux"):
+            self.assertEqual((toast.situacao("x"), toast.mostrar("x", "<toast/>", "t")), (toast.INDISPONIVEL, False))
+
+
+if __name__ == "__main__":
+    unittest.main()

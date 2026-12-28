@@ -37,7 +37,16 @@ class JanelasNavegadorTests(TesteApi):
         corpo = r.json()
         self.assertEqual((corpo["modo"], corpo["ja_aberta"]), ("navegador", False))
         q = parse_qs(urlparse(corpo["url"]).query)
-        self.assertEqual((q["token"], q["grupo"], q["janela"]), ([TOKEN], [str(g["id"])], [corpo["janela"]["id"]]))
+        self.assertEqual((q["grupo"], q["janela"]), ([str(g["id"])], [corpo["janela"]["id"]]))
+        self.assertNotIn(TOKEN, corpo["url"], "no navegador o endereço fica no histórico")
+        pagina = "/?" + urlparse(corpo["url"]).query
+        self.assertIn(f'<meta name="co-chave" content="{TOKEN}">', self.cli.get(pagina).text)
+        self.assertNotIn(TOKEN, self.cli.get(pagina).text, "o código vale uma vez")
+        de_novo = self.cli.post("/api/janelas", json={"grupo_aba_id": g["id"]}).json()
+        self.assertTrue(de_novo["ja_aberta"])
+        self.assertIn(TOKEN, self.cli.get("/?" + urlparse(de_novo["url"]).query).text, "reaberta: código novo")
+        self.app.state.entradas["vencido"] = 0
+        self.assertNotIn(TOKEN, self.cli.get("/?entrada=vencido").text)
         self.assertEqual(corpo["janela"]["titulo"], "Cais — Front")
         self.assertTrue(self.cli.get("/api/grupos-abas").json()["grupos"][0]["destacado"])
         self.assertEqual(self.cli.get("/api/grupos-abas").json()["grupos"][0]["janela_id"], corpo["janela"]["id"])

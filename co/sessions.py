@@ -478,7 +478,64 @@ def digest(path: Path) -> tuple[str, int, int]:
     return h.hexdigest(), linhas, tamanho
 
 
+RE_SESSAO = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}")
+
+
+def id_valido(session_id: Any) -> bool:
+    """O id da conversa vira nome de arquivo: só letras, números, - e _ (UUID nos quatro CLIs). Nada de caminho."""
+    return isinstance(session_id, str) and RE_SESSAO.fullmatch(session_id) is not None
+
+
+def transcript_confiavel(caminho: Any, session_id: str) -> bool:
+    """O `transcript_path` que um hook informa só vale com o nome da própria conversa e no lugar onde o Claude guarda conversas:
+    `<pasta do Claude>/projects/<projeto>/<id>.jsonl`.
+
+    Sem isso, um evento forjado faria o app copiar para a cópia de segurança, ou mostrar, um arquivo qualquer. A pasta do Claude pode ser
+    outra (o perfil do PowerShell define CLAUDE_CONFIG_DIR só para a aba); de rede, só se a do app também for. A pasta do projeto pode
+    ser um atalho criado pela pessoa; o arquivo, não."""
+    if not isinstance(caminho, str) or not id_valido(session_id):
+        return False
+    def norma(p: Any) -> str:
+        t = str(p)
+        if t.upper().startswith("\\\\?\\UNC\\"):
+            t = "\\\\" + t[8:]
+        elif t.startswith("\\\\?\\"):
+            t = t[4:]
+        # relativo (até "C:x" e "\\x") valeria a partir da pasta em que o app está: não é caminho de conversa
+        completo = t.startswith(("\\\\", "//")) or (re.match(r"[A-Za-z]:[\\/]", t) if os.name == "nt" else os.path.isabs(t))
+        return os.path.normcase(os.path.abspath(t)) if completo else ""
+    alvo, raiz = norma(caminho), norma(config.claude_projects_dir())
+    if not alvo:
+        return False
+    pasta = os.path.dirname(os.path.dirname(alvo))
+    lugar = pasta == raiz or (os.path.basename(pasta) == "projects" and not alvo.startswith(("\\\\", "//")))
+    return (lugar and os.path.basename(alvo) == os.path.normcase(f"{session_id}.jsonl")
+            and not os.path.islink(caminho_longo(Path(caminho))))
+
+
+def arquivo_alheio(store: Any, caminho: Path, hub_id: int | None) -> bool:
+    """O arquivo desta conversa, na hora de ler, é na verdade de outro lugar? Sim com link no próprio arquivo, ou se a pasta de conversas virou um
+    atalho para a de outro projeto do Cais. Atalho da pessoa para fora do Cais (projeto que mudou de lugar) continua valendo."""
+    pasta = Path(caminho).parent
+    try:
+        if os.path.islink(caminho) or os.stat(caminho).st_nlink > 1:
+            return True
+        if not (pasta.is_symlink() or pasta.is_junction()):
+            return False
+        real = set(Path(os.path.normcase(os.path.realpath(pasta))).parts)  # qualquer trecho: a conversa de um subagente fica mais abaixo
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    donos = {h["id"] for h in store.listar_hubs()
+             for p in (h.get("pasta"), *(x["pasta"] for x in store.pastas_workspace(h["id"])))
+             if p and os.path.normcase(slug_da_pasta(p)) in real}
+    return bool(donos) and hub_id not in donos
+
+
 def caminho_espelho(hub_nome: str | None, session_id: str) -> Path:
+    if not id_valido(session_id):
+        raise ValueError("session_id inválido")
     pasta_hub = re.sub(r"[^A-Za-z0-9._-]", "_", hub_nome or "_sem_hub")
     destino = config.espelhos_dir() / pasta_hub
     destino.mkdir(parents=True, exist_ok=True)

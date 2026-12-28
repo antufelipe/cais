@@ -4,7 +4,6 @@ abrir-externo com retorno e saúde."""
 
 from __future__ import annotations
 
-import base64
 import json
 import os
 import shutil
@@ -202,7 +201,7 @@ class BifurcarEmTests(TesteApi):
         self.assertNotEqual(novo, "pai")
         self.assertEqual((term["modo"], term["vivo"]), ("resume", True))
         self.assertTrue(term["titulo"].startswith("A · Duplicar: Título do pai (turno 2)"), term["titulo"])
-        linha = base64.b64decode(self.app.state.terminais.lancados[-1].argv[-1]).decode("utf-16-le")
+        linha = self.app.state.terminais.lancados[-1].argv[-1]
         self.assertIn(f"--resume '{novo}'", linha)
         self.assertNotIn("--fork-session", linha)
 

@@ -64,6 +64,8 @@ _RE_CONFIANCA = re.compile(
     re.I,
 )
 # menu do TUI (opção marcada com ❯ e rodapé de confirmação): o mesmo critério do static/compositor.js
+# agente sem conta conectada: qualquer tecla abriria o navegador para entrar
+_RE_LOGIN = re.compile(r"press\s*any\s*key\s*to\s*(?:log|sign)\s*in", re.I)
 _RE_OPCAO = re.compile(r"❯\s*(?:\d+\.\s*\S|Yes\b|No\b)")
 _RE_RODAPE = re.compile(r"Enter\s*to\s*confirm|Esc\s*to\s*cancel", re.I)
 JANELA_DIALOGO = 2500
@@ -72,7 +74,7 @@ JANELA_DIALOGO = 2500
 def texto_da_tela(bruto: str) -> str:
     """O texto do PTY sem sequências de controle (cada uma vira espaço: o TUI usa movimento de cursor como espaço)."""
     t = _ANSI.sub(" ", bruto or "")
-    t = re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", " ", t)
+    t = re.sub(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]", " ", t)
     return re.sub(r"[ \t]+", " ", t)
 
 
@@ -85,9 +87,14 @@ def dialogo_na_tela(term: Any) -> str | None:
         return "menu"  # sem ler a tela, não escreve
     if _RE_CONFIANCA.search(cauda):
         return "confianca"
-    if _RE_OPCAO.search(cauda) and _RE_RODAPE.search(cauda):
+    if _RE_LOGIN.search(cauda[-700:]) or (_RE_OPCAO.search(cauda) and _RE_RODAPE.search(cauda)):
         return "menu"
     return None
+
+
+def sem_sinal(store: Any, term: Any) -> bool:
+    """Nenhum evento do agente neste ciclo (hook ou sinal do PTY): aba recém-aberta."""
+    return store.ultimo_evento_id(term.tid) <= int(getattr(term, "partida_evento_id", 0) or 0)
 
 
 def branch_rapido(pasta: str | None) -> str | None:
@@ -360,8 +367,8 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
                 try:
                     r = dar_boas_vindas(membros, base_agentes(), a["id"], a.get("nome") or a["id"], cfg["nivel_padrao"],
                                         config.data_dir())
-                except MembroErro:
-                    continue  # sem pasta do agente (ou id estranho): fica com o botão "Dar boas-vindas"
+                except (MembroErro, OSError):
+                    continue  # sem pasta do agente, arquivo em uso (ou id estranho): fica com o botão "Dar boas-vindas"
                 membros.registrar(r["membro"]["id"], "kit_automatico", None, ok=True, detalhe=r["aviso"])
                 aplicados.append({"nome": r["membro"]["nome"], "aviso": r["aviso"], "agente": a["id"]})
                 novos.remove(a)
@@ -455,7 +462,7 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
             "limite_volta_em": r.get("limite_volta_em"), "revisao": revisao_de(term, r.get("estado")),
             "arquivos_em_comum": r.get("choques") or 0, "parou_no_meio": r.get("cortado"),
             "pergunta": r["pergunta"]["texto"] if r.get("pergunta") and not r.get("dispensado") else None,
-            "sem_sinal": sem_sinal(term), "vivo": r.get("vivo"), "subagentes_ativos": len(r.get("subagentes_ativos") or []),
+            "sem_sinal": sem_sinal(st(), term), "vivo": r.get("vivo"), "subagentes_ativos": len(r.get("subagentes_ativos") or []),
             "tunel_pendentes": r.get("tunel_pendentes"),
         }
 
@@ -661,7 +668,7 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
                 if falta_resposta:
                     d["pergunta"], d["desde"] = r["pergunta"]["texto"], r["pergunta"]["em"]
                 grupo = "esperando_usuario" if falta_resposta else onde.get(r.get("estado") or "", "livres")
-                if grupo == "livres" and sem_sinal(x):
+                if grupo == "livres" and sem_sinal(st(), x):
                     d["sem_sinal"] = True  # parada, mas escrever() ainda recusa
                 grupos[grupo].append(d)
             return {"agora": agora_iso(), "cursor": cursor_atual(), **grupos, "cartoes": cartoes_de(m)}
@@ -753,16 +760,16 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
         m = membro_da_req(request)
 
         def fazer() -> dict[str, Any]:
-            term = aba_de(m, tid)
+            term = aba_controle(m, tid)
             comando, resultado, log = body.get("comando"), body.get("resultado"), body.get("log")
             if not isinstance(comando, str) or not comando.strip() or resultado not in ("ok", "falhou", "incerto") or not isinstance(log, str):
                 raise HTTPException(400, M("api.requisicao_invalida", campos="comando|resultado|log"))
             caminho = g.chat_fonte(term)[1] if term.lancamento.modo != "shell" else None
-            prova = bordo.registrar_prova(caminho, comando, resultado, log) if caminho else None
+            prova = bordo.registrar_prova(caminho, comando, resultado, log, por=m["nome"]) if caminho else None
             if prova is None:
-                raise HTTPException(400, "Transcript indispon?vel para registrar prova.")
+                raise HTTPException(409, M("membro.prova_sem_conversa"))
             return {"tid": term.tid, "prova": prova}
-        return acao(m, "registrar_prova", tid, fazer)
+        return acao(m, "registrar_prova", tid, fazer, escrita=True)
 
     @app.get("/api/membro/conflitos")
     def membro_conflitos(request: Request, projeto: str = "") -> dict[str, Any]:
@@ -909,10 +916,6 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
         return acao(m, "enviar", body.para, fazer, escrita=True)
 
     # ---- controle -------------------------------------------------------------------------------------
-    def sem_sinal(term: Any) -> bool:
-        """Nenhum evento do agente neste ciclo (hook ou sinal do PTY): aba recém-aberta."""
-        return st().ultimo_evento_id(term.tid) <= int(getattr(term, "partida_evento_id", 0) or 0)
-
     def bloqueio(term: Any) -> str | None:
         """Por que não dá para digitar na aba agora (None = pode). Mesmas guardas do compositor, da voz e da
         entrega automática do túnel, mais o diálogo de confiança lido da tela."""
@@ -930,7 +933,7 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
             return "limite"
         if est not in ESTADOS_LIVRES:
             return "estado"
-        if sem_sinal(term):  # o diálogo de confiança na pasta aparece antes de qualquer hook: sem sinal, não escreve
+        if sem_sinal(st(), term):  # o diálogo de confiança na pasta aparece antes de qualquer hook: sem sinal, não escreve
             return "estado"
         if (getattr(term, "rascunho", None) or (0, False))[0] != 0:
             return "rascunho"

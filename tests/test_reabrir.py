@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import shutil
 from pathlib import Path
 
@@ -50,7 +49,7 @@ class ReabrirTests(TesteApi):
         self.assertEqual(corpo["avisos"], [])
         self.assertEqual([t["session_id"] for t in corpo["abertos"]], esperados)
         self.assertEqual({t["modo"] for t in corpo["abertos"]}, {"resume"})
-        linhas = [base64.b64decode(l.argv[-1]).decode("utf-16-le") for l in self.app.state.terminais.lancados]
+        linhas = [l.argv[-1] for l in self.app.state.terminais.lancados]
         for sid, linha in zip(esperados, linhas):
             self.assertIn(f"--resume '{sid}'", linha)
         self.assertEqual(self.cli.get("/api/terminais/anteriores").json(), [], "reabertas saem da oferta")
@@ -157,7 +156,7 @@ class ContinuarTests(TesteApi):
         self.assertEqual(corpo["bytes"], len(md.encode("utf-8")))
 
         lanc = self.app.state.terminais.lancados[-1]
-        linha = base64.b64decode(lanc.argv[-1]).decode("utf-16-le")
+        linha = lanc.argv[-1]
         self.assertEqual(linha, lanc.comando)
         self.assertIn(lanc.linha, linha)
         linha = lanc.linha  # a chamada do claude; o comando só acrescenta o marcador de fim

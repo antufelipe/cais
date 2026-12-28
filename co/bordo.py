@@ -45,6 +45,7 @@ RESUMO_COMPACTACAO_MAX = 2000
 RECAP_NATIVO_MAX = 1000
 COMANDOS = ("Bash", "PowerShell")
 PROVAS_MAX = 12
+PROVAS_EXTERNAS_MAX = 5  # declaradas por membro externo (registrar_prova): o painel mostra quem disse
 OUTROS_MAX = 5  # últimos comandos do turno que não viraram prova
 # provas: o que o agente rodou para conferir o próprio trabalho, reconhecido pelo começo de cada comando da linha. Só o
 # que é inequívoco: um script com nome próprio não entra, e o painel diz "reconhecido" por isso.
@@ -478,8 +479,9 @@ def _ler_em_segundo_plano(transcript: Path, chave: str) -> None:
     threading.Thread(target=rodar, name="bordo-frio", daemon=True).start()
 
 
-def registrar_prova(transcript: Path, comando: str, resultado: str, log: str) -> dict[str, Any] | None:
-    """Acrescenta uma prova declarada ao acumulador persistido do transcript."""
+def registrar_prova(transcript: Path, comando: str, resultado: str, log: str, por: str | None = None) -> dict[str, Any] | None:
+    """Guarda uma prova declarada por um membro externo. Lista à parte: ela não empurra para fora nem substitui o que o agente rodou
+    de verdade, e não tira o aviso de edição sem teste."""
     from datetime import datetime, timezone
 
     chave = str(Path(transcript))
@@ -494,9 +496,10 @@ def registrar_prova(transcript: Path, comando: str, resultado: str, log: str) ->
         acc["passo"] += 1
         prova = {"tipo": "teste", "comando": comando[:4000], "resultado": resultado,
                  "log": log[:6000], "ts": datetime.now(timezone.utc).isoformat(),
-                 "passo": acc["passo"], "origem": "externa"}
-        acc["provas"].append(prova)
-        del acc["provas"][:-PROVAS_MAX]
+                 "passo": acc["passo"], "origem": "externa", "por": por}
+        externas = acc.setdefault("provas_externas", [])
+        externas.append(prova)
+        del externas[:-PROVAS_EXTERNAS_MAX]
         _salvar(chave, _CACHE[chave])
         return prova
 
@@ -577,17 +580,22 @@ def contexto(acc: dict[str, Any], modelo_sessao: str | None = None) -> dict[str,
 
 def provas(acc: dict[str, Any]) -> dict[str, Any]:
     """O que sustenta um "terminei": a última de cada tipo e se ela veio depois da última edição. `sem_teste`: houve
-    edição e nenhum teste reconhecido passou depois dela (o painel avisa; não prova que está quebrado)."""
+    edição e nenhum teste reconhecido passou depois dela (o painel avisa; não prova que está quebrado). O que um membro externo declarou vem no fim,
+    com o nome dele, e não apaga o aviso."""
     edicao = acc.get("edicao")
     corte = edicao["passo"] if edicao else 0
     por_tipo: dict[str, dict[str, Any]] = {}
     for p in acc.get("provas") or []:
+        if p.get("origem") == "externa":
+            continue  # gravada junto das do agente pela 2.2.17: não vale como teste
         por_tipo[p["tipo"]] = {"tipo": p["tipo"], "comando": p["comando"], "ts": p["ts"], "resultado": p["resultado"],
-                               "antes_da_edicao": p["passo"] < corte, **({"log": p["log"], "origem": p.get("origem")} if "log" in p else {})}
+                               "antes_da_edicao": p["passo"] < corte}
     itens = [por_tipo[t] for t, _ in _PROVA if t in por_tipo]
     teste = por_tipo.get("teste")
     # o turno mais recente que rodou algo: um pedido recém-chegado ainda não rodou nada
     ultimo = next((t for t in reversed(acc.get("turnos") or []) if t.get("comandos")), {})
+    itens += [{"tipo": p["tipo"], "comando": p["comando"], "ts": p["ts"], "resultado": p["resultado"], "antes_da_edicao": p["passo"] < corte,
+               "log": p["log"], "origem": "externa", "por": p.get("por")} for p in reversed(acc.get("provas_externas") or [])]
     return {"itens": itens, "outros": list(reversed(ultimo.get("outros") or [])), "comandos_no_turno": ultimo.get("comandos", 0), "ultima_edicao_em": edicao["ts"] if edicao else None,
             "sem_teste": bool(edicao) and not (teste and teste["resultado"] == "ok" and not teste["antes_da_edicao"])}
 

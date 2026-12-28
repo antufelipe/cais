@@ -30,11 +30,12 @@ from typing import Any, Callable
 
 from winpty import PtyProcess
 
-from . import clis, launcher, processos, segundo_plano, sinais_pty
+from . import clis, diario, launcher, processos, segundo_plano, sinais_pty
 from .launcher import Lancamento
 
 SCROLLBACK_MAX = 512 * 1024
 ESPERA_SAIDA_CLAUDE = 4.0  # segundos para o claude rodar o SessionEnd antes do kill
+ESPERA_SAIDA_SHELL = 1.0  # e para o PowerShell da aba atender o `exit`
 INTERVALO_VIGIA_S = 3.0  # snapshot de processos custa ~20-30 ms
 AUSENCIA_S = 3.0  # claude.exe já visto e ausente há mais que isso = saiu
 # Terminador BEL ou ST (ESC \): o ConPTY hoje repassa o BEL, mas reescreve outros OSC com ST.
@@ -296,15 +297,23 @@ class Terminal:
                 self.proc.write("\x03")
                 limite = time.time() + ESPERA_SAIDA_CLAUDE
                 while time.time() < limite and self.proc.isalive():
-                    if "PS " in self.cauda_buffer(400):
+                    if self.claude_sumiu_em or "PS " in self.cauda_buffer(400):
                         break  # voltou ao prompt do PowerShell: o agente saiu
                     time.sleep(0.2)
+                # Só com a saída confirmada (marcador ou vigia; o "PS " pode ser texto do agente): o shell sai por conta
+                # própria, sem ser derrubado.
+                if self.claude_sumiu_em and self.proc.isalive():
+                    self.proc.write("exit\r")
+                    limite = time.time() + ESPERA_SAIDA_SHELL
+                    while time.time() < limite and self.proc.isalive():
+                        time.sleep(0.05)
             except Exception:  # noqa: BLE001
                 pass
-        try:
-            self.proc.terminate(force=True)
-        except Exception:  # noqa: BLE001
-            pass
+        if self.proc.isalive():
+            try:
+                self.proc.terminate(force=True)
+            except Exception:  # noqa: BLE001
+                pass
 
 
 class GerenciadorTerminais:
@@ -346,6 +355,7 @@ class GerenciadorTerminais:
             term.reiniciar_sinais(term.criado_em, prompt=bool(lanc.extra.get("sinais_prompt")))
         with self.lock:
             self.terminais[term.tid] = term
+        diario.anotar("open", term.tid, getattr(proc, "pid", None), kind="shell" if lanc.modo == "shell" else term.cli)
         threading.Thread(target=self._ler, args=(term,), daemon=True, name=f"pty-{term.tid}").start()
         if lanc.modo != "shell":
             self._iniciar_vigia()
@@ -441,6 +451,7 @@ class GerenciadorTerminais:
                 break
         term.encerrado_em = time.time()
         term.encerrado = True
+        diario.anotar("close", term.tid, getattr(term.proc, "pid", None), seconds=round(term.encerrado_em - term.criado_em))
         term._publicar("\r\n\x1b[90m[processo encerrado]\x1b[0m\r\n")
         term._publicar(None)
 
@@ -476,7 +487,7 @@ class GerenciadorTerminais:
         for th in threads:
             th.start()
         for th in threads:
-            th.join(ESPERA_SAIDA_CLAUDE + 2)
+            th.join(ESPERA_SAIDA_CLAUDE + ESPERA_SAIDA_SHELL + 2)
 
 
 def ponte_async(loop: asyncio.AbstractEventLoop, fila: asyncio.Queue) -> Callable[[str | None], None]:

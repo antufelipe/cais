@@ -30,7 +30,7 @@ from typing import Any, Callable
 from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
-from . import bordo, chat, estado, segundo_plano, sessions
+from . import bordo, chat, estado, i18n, segundo_plano, sessions, tunel
 from .i18n import M
 
 HORAS_MAX = 24
@@ -414,6 +414,9 @@ class Fontes:
     aba_do_agente: Callable[[Request], str]
     buscar: Callable[..., dict[str, Any]]
     localizar: Callable[[str, int | None], tuple[Any, Any, str]]
+    conversa_desta_aba: Callable[[Any, str], bool]
+    enviar_tunel: Callable[[Request, str, str, str], None]
+    idioma_do_app: Callable[[Request], str]
     exigir_token: str
 
 
@@ -717,6 +720,28 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
         lista = assuntos.listar(term.hub_id) if term.hub_id is not None else []
         return {"assuntos": [curto(a, sid) for a in lista]}
 
+    def aba_dona(atual: dict[str, Any]) -> Any:
+        """A aba aberta que cuida do cartão: a que mexeu por último ou, fechada essa, a que reabriu a conversa."""
+        abertas = [t for t in app.state.terminais.listar() if not t.encerrado]
+        return (next((t for t in abertas if t.tid == atual["tid"]), None)
+                or next((t for t in abertas if t.lancamento.session_id == atual["session_id"]), None))
+
+    def pedir_a_dona(request: Request, term: Any, dona: Any, atual: dict[str, Any], body: AssuntoIn, sid: str) -> dict[str, Any]:
+        """O cartão é de outra aba aberta: quem muda é ela. O pedido vai pelo túnel, com as regras dele (mesmo grupo ou canal, limites,
+        pausa). Fechada a dona, quem retoma o assunto continua o cartão."""
+        mudancas = {c: v for c, v in body.model_dump(exclude={"assunto"}).items() if v is not None}
+        if not mudancas:
+            return curto(atual, sid)
+        para = tunel.id_curto(dona.tid)
+        try:
+            f.enviar_tunel(request, term.tid, dona.tid, i18n.t("assunto.pedido", f.idioma_do_app(request), titulo=atual["titulo"], assunto=atual["slug"],
+                                                              mudancas=json.dumps(mudancas, ensure_ascii=False)))
+        except tunel.TunelErro as e:
+            if e.status in (429, 423, 413):
+                raise HTTPException(e.status, i18n.de_excecao(e)) from None
+            raise HTTPException(409, M("assunto.de_outra_aba", aba=para)) from None
+        return {"assunto": atual["slug"], "mudou": False, "pedido_enviado_para": para, "aviso": i18n.t("assunto.pedido_enviado", f.idioma_do_app(request))}
+
     @app.post("/api/torre/eu/assunto")
     def gravar_assunto(body: AssuntoIn, request: Request) -> dict[str, Any]:
         term, sid = _eu(request)
@@ -726,6 +751,9 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
         atual = assuntos.da_sessao(sid, slug) or assuntos.do_projeto(term.hub_id, slug)
         if atual is not None and atual["origem"] == "openbot":
             atual = None  # cartão de bot é do bot: a aba abre o dela
+        dona = aba_dona(atual) if atual is not None and atual["session_id"] != sid else None
+        if dona is not None and dona.tid != term.tid:
+            return pedir_a_dona(request, term, dona, atual, body, sid)
         campos = {**body.model_dump(exclude={"assunto", "fechar"}), "fechado": body.fechar}
         if atual is None and not campos["titulo"]:
             campos["titulo"] = body.assunto
@@ -741,6 +769,8 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
         term, sid = _eu(request)
         if not q.strip():
             raise HTTPException(400, M("assunto.busca_vazia"))
+        if term.hub_id is None:
+            return resultados({"resultados": []}, sid)  # aba sem Projeto: não há "conversas do mesmo Projeto"
         return resultados(f.buscar(q=q, hub_id=str(term.hub_id), limite=max(1, min(30, limite))), sid)
 
     @app.get("/api/torre/eu/conversa")
@@ -748,7 +778,7 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
         """O fim de outra conversa do mesmo Projeto (ou os turnos antes do byte `antes_de`)."""
         term, _sid = _eu(request)
         s = st().sessao(conversa)
-        if s is None or s.get("hub_id") != term.hub_id:
+        if s is None or term.hub_id is None or s.get("hub_id") != term.hub_id:
             raise HTTPException(404, M("assunto.conversa_fora"))
         _s, caminho, _fonte = f.localizar(conversa, None)
         titulo = s.get("titulo") or sessions.titulo_automatico(sessions.ler_metadados(caminho))
@@ -767,7 +797,7 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
                         for x in snap.get("servicos") or [] if isinstance(x, dict)][:20]
             mudou = app.state.torre_servicos.get(term.tid) != servicos
             app.state.torre_servicos[term.tid] = servicos
-            if isinstance(cartoes, list):
+            if isinstance(cartoes, list) and f.conversa_desta_aba(term, body.session_id):  # cartão de outra conversa, só a aba dela
                 mudou = assuntos.da_ponte(sid=body.session_id, hub_id=term.hub_id, tid=term.tid, cartoes=cartoes,
                                           completo=not snap.get("truncado")) or mudou
             if mudou:

@@ -1,7 +1,7 @@
 "use strict";
 
 // =========================================================================
-// token (vem na URL de abertura; guardado só nesta janela)
+// token (vem na URL de abertura ou, no navegador, na página que o código de uso único abre; guardado só nesta janela)
 // =========================================================================
 /**
  * Janela destacada (snap-out): a mesma página aberta com ?janela=<id>&grupo=<gid> (ou &aba=<tid>) mostra
@@ -23,11 +23,14 @@ if (MODO_JANELA) {
 
 const TOKEN = (() => {
   const url = new URL(location.href);
-  const t = url.searchParams.get("token");
+  const meta = document.querySelector('meta[name="co-chave"]');
+  const t = url.searchParams.get("token") || meta?.content;
+  meta?.remove();
   try {
     if (t) {
       sessionStorage.setItem("co-token", t);
       url.searchParams.delete("token");
+      url.searchParams.delete("entrada");
       // só o token sai da barra de endereço: ?janela=…&grupo=… continuam na URL. Um F5 na janela destacada
       // dispara o pagehide (beacon "fechada"), mas o servidor espera uma carência e a página recarregada se
       // apresenta (POST /api/janelas/<id>/presente): ela volta com o mesmo grupo (o token fica no sessionStorage).
@@ -10659,11 +10662,15 @@ function aguardarConsultaTunel(tid) {
 }
 
 /** "Entregar agora": o Cais digita "[Túnel] Mensagem de X: …" + Enter no terminal (só para esta aba). */
-async function entregarTunel(mid, tid = null, { silencioso = false } = {}) {
+async function entregarTunel(mid, tid = null, { silencioso = false, mesmoComPergunta = false } = {}) {
   let r;
   try {
-    r = await api("POST", `/api/tunel/mensagens/${mid}/entregar`, tid ? { tid } : {});
+    r = await api("POST", `/api/tunel/mensagens/${mid}/entregar`, { ...(tid ? { tid } : {}), ...(mesmoComPergunta ? { mesmo_com_pergunta: true } : {}) });
   } catch (e) {
+    if (!silencioso && e.dados?.pergunta) {
+      const sim = await confirmar({ titulo: tx("tunelPerguntaTitulo"), mensagem: tx("tunelPerguntaCorpo"), ok: tx("tunelEntregarMesmo") });
+      return sim ? entregarTunel(mid, tid, { mesmoComPergunta: true }) : null;
+    }
     if (!silencioso) toast(e.status === 409 ? tx("tunelNaoEntregue", { erro: e.message }) : e.message, e.status === 409 ? "aviso" : "erro", { duracao: 5000 });
     return null;
   }

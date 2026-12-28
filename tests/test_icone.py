@@ -107,7 +107,7 @@ class TestAplicarIcone(unittest.TestCase):
 
 @unittest.skipUnless(sys.platform == "win32", "AppUserModelID é do Windows")
 class TestAppUserModelId(unittest.TestCase):
-    """O mesmo ID no processo da janela e no atalho do Iniciar-Cais.ps1 -Atalho (toast e agrupamento)."""
+    """O mesmo ID no processo da janela e no atalho do cais.py --atalho (toast e agrupamento)."""
 
     def test_processo_recebe_o_id_antes_da_janela(self):
         # num processo à parte: o ID explícito vale para o processo inteiro
@@ -132,15 +132,29 @@ class TestAppUserModelId(unittest.TestCase):
             self.assertIsNone(icone.ler_aumid_atalho(lnk), "atalho do WScript.Shell nasce sem ID")
             self.assertTrue(icone.gravar_aumid_atalho(lnk))
             self.assertEqual(icone.ler_aumid_atalho(lnk), icone.APP_ID)
-            # pelo script, como o Iniciar-Cais.ps1 chama
+            # pelo script
             r = subprocess.run([sys.executable, str(RAIZ / "co" / "icone.py"), "--atalho", str(lnk)], timeout=60)
             self.assertEqual(r.returncode, 0)
         self.assertFalse(icone.gravar_aumid_atalho(Path(d) / "nao-existe.lnk"))
 
-    def test_iniciar_cais_grava_o_id_no_atalho(self):
-        ps1 = (RAIZ / "Iniciar-Cais.ps1").read_text(encoding="utf-8")
-        self.assertIn('co\\icone.py") --atalho $lnk', ps1)
-        self.assertLess(ps1.index("$s.Save()"), ps1.index("--atalho $lnk"))
+    def test_criar_atalho_completo_e_por_cima_do_antigo(self):
+        with tempfile.TemporaryDirectory() as d:
+            lnk = Path(d) / "Cais ção.lnk"
+            self.assertTrue(icone.criar_atalho(lnk, sys.executable, "velho", d, "velho"))
+            self.assertTrue(icone.criar_atalho(lnk, sys.executable, '"C:\\pasta com espaço\\cais.py"', d, "Cais"))
+            ps = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; $s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:LNK_TESTE); "
+                  "$s.TargetPath; $s.Arguments; $s.WorkingDirectory; $s.IconLocation; $s.Description")
+            # o WScript.Shell só lê caminho na página de código do sistema: copia para um nome simples
+            simples = Path(d) / "x.lnk"
+            simples.write_bytes(lnk.read_bytes())
+            r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ps], text=True, encoding="utf-8",
+                               env={**os.environ, "LNK_TESTE": str(simples)}, capture_output=True, timeout=60, check=True)
+            alvo, args, pasta, ico, desc = r.stdout.strip().splitlines()
+            self.assertEqual(Path(alvo).resolve(), Path(sys.executable).resolve())
+            self.assertEqual((args, Path(pasta).resolve(), desc), ('"C:\\pasta com espaço\\cais.py"', Path(d).resolve(), "Cais"))
+            self.assertEqual(ico, f"{icone.caminho_icone()},0")
+            self.assertEqual(icone.ler_aumid_atalho(lnk), icone.APP_ID)
+            self.assertFalse(icone.criar_atalho(Path(d) / "nao" / "existe.lnk", sys.executable, "", d, ""))
 
 
 if __name__ == "__main__":

@@ -9,6 +9,8 @@ navegador poderia abrir um shell nesta máquina.
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import json
 import os
 import queue
@@ -26,11 +28,11 @@ from urllib.parse import urlencode, urlparse
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, anexos, area_transferencia, bordo, chat, compositor, titulo, busca, clis, config, contexto, estado, git_leitura, hook, i18n, launcher, protocolo, push, repo, sessions, tunel, tunel_registro, voz, workspaces
+from . import __version__, anexos, area_transferencia, bordo, chat, compositor, titulo, busca, chaves, clis, config, contexto, estado, git_leitura, hook, i18n, launcher, protocolo, push, repo, sessions, tunel, tunel_registro, voz, workspaces
 from . import chat_tarefas
 from . import fila as fila_mod
 from . import torre
@@ -76,6 +78,7 @@ HEADERS_CONTEXTO = {
     "cli": "X-CO-Cli",
 }
 EVENTOS_PESADOS = ("Stop", "SessionEnd")
+HOOK_MAX_BYTES = 32 * 1024 * 1024  # folga enorme sobre um evento real (a última resposta do agente vai dentro)
 # Push (GET /api/eventos/stream): heartbeat e intervalo da conferência de eventos novos no banco
 # (os do hook exec — SessionStart, e Notification/StopFailure com CO_HOOK_ESTADO_EXEC=1 — não passam por /api/hook).
 SSE_HEARTBEAT_S = 20.0
@@ -501,6 +504,7 @@ class MensagemTunelIn(BaseModel):
 
 class EntregarTunelIn(BaseModel):
     tid: str | None = None  # ausente = todos os destinatários com a mensagem pendente
+    mesmo_com_pergunta: bool = False  # a pessoa viu a aba e confirmou: a leitura da tela pode ver uma pergunta já respondida
 
 
 def _origens_restauracao(store: Store, execucao: str) -> list[str]:
@@ -515,6 +519,18 @@ def _origens_restauracao(store: Store, execucao: str) -> list[str]:
         pend = {}
     de = pend.get("de") if isinstance(pend, dict) and pend.get("exec") == anterior else None
     return list(dict.fromkeys([anterior, *[x for x in (de or []) if isinstance(x, str)]]))
+
+
+def _politica_da_pagina(porta: int | None) -> str:
+    """Content-Security-Policy da janela: só roda script do próprio Cais. Texto de agente nunca vira código, mesmo se um dia a
+    montagem da tela errar. O script do tema, embutido no index.html, entra pelo resumo do texto; 'unsafe-eval' fica porque o
+    pywebview monta a ponte com eval (não abre script de fora nem embutido)."""
+    html = (config.STATIC / "index.html").read_text(encoding="utf-8")  # o navegador resume com \n, como o read_text devolve
+    resumos = " ".join(f"'sha256-{base64.b64encode(hashlib.sha256(s.encode('utf-8')).digest()).decode('ascii')}'"
+                       for s in re.findall(r"<script>(.*?)</script>", html, re.S))
+    return ("default-src 'none'; " f"script-src 'self' 'unsafe-eval' {resumos}; " "style-src 'self' 'unsafe-inline'; "
+            f"img-src 'self' data: blob:; font-src 'self'; connect-src 'self' ws://127.0.0.1:{porta or '*'} ws://localhost:{porta or '*'}; "
+            "base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 
 
 def _outra_instancia_viva() -> bool:
@@ -551,7 +567,7 @@ def criar_app(
     `focar_principal()`: traz a janela principal para a frente (restaura se minimizada); usado pelo
     clique no toast (cais://aba/<tid>, POST /api/protocolo/focar). Sem ele, só o push ativa a aba.
     """
-    app = FastAPI(title=config.NOME_PRODUTO, docs_url=None, redoc_url=None)
+    app = FastAPI(title=config.NOME_PRODUTO, docs_url=None, redoc_url=None, openapi_url=None)
     app.state.token = token or secrets.token_urlsafe(24)
     app.state.store = store or Store()
     app.state.terminais = GerenciadorTerminais()
@@ -591,14 +607,16 @@ def criar_app(
     app.state.restauracao_adiadas = set()
     app.state.restauracao_trava = threading.Lock()
     app.state.restauracao_lote = RESTAURACAO_LOTE
+    app.state.reabrir_pausa = 0.35
     app.state.abridor = repo.abrir  # trocado nos testes: nada abre de verdade
     app.state.pdfs_gerados = set()  # só estes o abrir-externo aceita como "arquivo" (anexos do terminal)
     app.state.prazo_indexacao = PRAZO_INDEXACAO_S
     app.state.bordo_limiar_frio = BORDO_LIMIAR_FRIO  # testes: None = sempre síncrono
     app.state.inicio = agora()
     app.state.porta = porta
-    # Hook HTTP: o agente manda X-CO-Token=$CO_HOOK_TOKEN; o launcher põe o token do app no ambiente da aba.
-    launcher.definir_token_hook(app.state.token)
+    # Hook HTTP: o agente manda X-CO-Token=$CO_HOOK_TOKEN; o launcher põe no ambiente a chave só daquela aba (co/chaves.py).
+    app.state.chave_da_aba = lambda tid: chaves.da_aba(app.state.token, tid)
+    launcher.definir_token_hook(app.state.chave_da_aba)
     app.state.hook_settings = launcher.escrever_hook_settings(config.data_dir(), porta=porta)
     # Nenhuma aba existe nesta partida: json MCP de túnel que sobrou (crash) leva um token morto.
     try:
@@ -685,21 +703,34 @@ def criar_app(
 
     app.state.ao_fechar_aba = app.state.terminais.ao_fechar = _ao_fechar_aba
 
+    protecao = {"X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer", "X-Frame-Options": "DENY",
+                "Content-Security-Policy": _politica_da_pagina(porta)}
+
+    def _host_local(host: str | None) -> bool:
+        """Só o endereço local desta porta: uma página da internet cujo nome aponte para 127.0.0.1 chega com outro Host."""
+        return not app.state.porta or host in (f"127.0.0.1:{app.state.porta}", f"localhost:{app.state.porta}")
+
     @app.middleware("http")
     async def exigir_token(request: Request, call_next):
+        # Só pelo endereço local: um site que aponte o próprio domínio para 127.0.0.1 não lê nada.
+        if not _host_local(request.headers.get("host")):
+            return JSONResponse({"detail": "host"}, status_code=421)
         # /api/membro/* (ferramental, co/ferramental.py): só o token de MEMBRO, conferido em cada rota; o token
         # principal não abre nada lá. /api/membros/* (gestão) segue exigindo o principal, como o resto.
         if request.url.path.startswith("/api/") and not request.url.path.startswith("/api/membro/"):
             enviado = request.headers.get(TOKEN_HEADER) or request.query_params.get("token")
-            if not enviado or not secrets.compare_digest(enviado, app.state.token):
+            if not chaves.permite(app.state.token, enviado, request.method, request.url.path, valor_header(request.headers.get("X-CO-Tid"))):
                 idioma = i18n.normalizar(request.headers.get(i18n.HEADER))
                 return JSONResponse({"detail": i18n.t("api.token_invalido", idioma)}, status_code=401)
         # idioma de quem lê, para o que é montado longe da rota (títulos guardados como Mensagem: co/store.py)
         marca = i18n.definir_idioma_leitor(request.headers.get(i18n.HEADER))
         try:
-            return await call_next(request)
+            resposta = await call_next(request)
         finally:
             i18n._IDIOMA_LEITOR.reset(marca)
+        for cabecalho, valor in protecao.items():
+            resposta.headers.setdefault(cabecalho, valor)
+        return resposta
 
     def _idioma(request: Request) -> str:
         """Idioma da requisição: X-CO-Lang > preferência salva > Accept-Language > pt-BR."""
@@ -939,6 +970,81 @@ def criar_app(
 
     # ---- hook HTTP do agente (CO_HOOK_MODO=http) ------------------------------
 
+    async def _corpo_do_hook(request: Request) -> dict[str, Any] | None:
+        """O JSON do hook, contado enquanto chega: acima do limite, ou torto, o evento é ignorado (None)."""
+        bruto = bytearray()
+        async for parte in request.stream():
+            bruto += parte
+            if len(bruto) > HOOK_MAX_BYTES:
+                hook._log_erro(f"evento de hook com mais de {HOOK_MAX_BYTES} bytes, ignorado")
+                return None
+        try:
+            evento = json.loads(bruto.decode("utf-8", errors="replace")) if bruto.strip() else None
+        except ValueError:
+            return None
+        return evento if isinstance(evento, dict) else None
+
+    def _contexto_do_hook(request: Request, evento: dict[str, Any]) -> "hook.Contexto | None":
+        """De quem é o evento. A chave da aba prova só o tid: projeto, agente e origem saem da aba aberta, e não do que a chamada diz.
+        None = a aba fala de uma conversa que não é dela. Com a chave principal (testes, ferramentas do app), valem os cabeçalhos."""
+        ctx = contexto_dos_headers(request.headers)
+        if chaves.igual(valor_header(request.headers.get("X-CO-Token")), app.state.token):
+            return ctx
+        sid = evento.get("session_id")
+        if not ctx.tid or not sessions.id_valido(sid):
+            return None
+        ja_dela = st()._one("SELECT 1 AS x FROM eventos WHERE tid = ? AND session_id = ? LIMIT 1", (ctx.tid, sid)) is not None
+        term = app.state.terminais.obter(ctx.tid)
+        em_outra = any(t.tid != ctx.tid and not t.encerrado and t.lancamento.session_id == sid for t in app.state.terminais.listar())
+        s = st().sessao(sid)
+        tipo = evento.get("hook_event_name")
+        if term is None:  # aba fechada (a conversa pode seguir em segundo plano): só a que já era dela; reaberta em outra aba, só o fim
+            if not ja_dela or s is None or tipo == "SessionStart" or (em_outra and tipo not in ("Stop", "SessionEnd")):
+                return None
+            _conferir_transcript(evento, s, [])
+            return hook.Contexto(ctx.tid, s["hub_id"], None, None, s.get("cli") or clis.PADRAO)
+        lanc = term.lancamento
+        alvo = lanc.extra.get("alvo")
+        # O /resume dentro da aba registra a conversa pelo SessionStart, que não passa por aqui (EVENTOS_SO_COMMAND do launcher).
+        # Então, por HTTP: a conversa desta aba, uma que ela já registrou ou uma que o app não conhece (/clear, cópia).
+        if not (ja_dela or sid in (lanc.session_id, alvo) or s is None):
+            return None
+        _conferir_transcript(evento, s, [lanc.cwd, (st().hub(term.hub_id) or {}).get("pasta")])
+        return hook.Contexto(term.tid, term.hub_id, lanc.modo, alvo, getattr(lanc, "cli", None) or clis.PADRAO)
+
+    def _conversa_desta_aba(term: Any, sid: str) -> bool:
+        """A mesma regra do hook: a conversa da aba, ou uma que ela já registrou e que não esteja aberta em outra."""
+        if sid and sid == term.lancamento.session_id:
+            return True
+        if any(t.tid != term.tid and not t.encerrado and t.lancamento.session_id == sid for t in app.state.terminais.listar()):
+            return False
+        return (sid == term.lancamento.extra.get("alvo")
+                or st()._one("SELECT 1 AS x FROM eventos WHERE tid = ? AND session_id = ? LIMIT 1", (term.tid, sid)) is not None)
+
+    def _conferir_transcript(evento: dict[str, Any], s: dict[str, Any] | None, pastas: list[str | None]) -> None:
+        """O arquivo da conversa informado por HTTP só vale se for o já registrado, ou se estiver na pasta de conversas de uma das
+        `pastas` da aba. Senão, sai do evento, que segue sem ele. O caminho é normalizado uma vez e é esse que fica: `.`, `..` e ponto
+        no fim não mudam a resposta."""
+        informado = evento.pop("transcript_path", None)
+        if not informado or not sessions.transcript_confiavel(informado, evento["session_id"]):
+            return
+        caminho = os.path.abspath(informado)
+        gravado = (s or {}).get("transcript_path")
+        if gravado and os.path.normcase(os.path.abspath(gravado)) == os.path.normcase(caminho):
+            evento["transcript_path"] = gravado
+            return
+        slugs = {os.path.normcase(sessions.slug_da_pasta(x)) for x in pastas if x}
+        pasta = os.path.dirname(caminho)
+        try:
+            ligado = os.stat(sessions.caminho_longo(Path(caminho))).st_nlink > 1
+        except FileNotFoundError:
+            ligado = False  # a conversa nova só ganha arquivo na primeira resposta
+        except OSError:
+            return
+        # a pasta de verdade também: um atalho para qualquer outra só vale se veio do SessionStart
+        if not ligado and all(os.path.normcase(os.path.basename(x)) in slugs for x in (pasta, os.path.realpath(pasta))):
+            evento["transcript_path"] = caminho
+
     @app.post("/api/hook")
     async def receber_hook(request: Request) -> dict[str, Any]:
         """Evento do hook do agente (JSON no corpo; aba/projeto/CLI nos headers X-CO-*).
@@ -948,14 +1054,15 @@ def criar_app(
         O trabalho pesado do Stop/SessionEnd vai para uma fila de uma thread só.
         Nunca responde erro: um hook que falha não pode atrapalhar o agente.
         """
-        try:
-            bruto = await request.body()
-            evento = json.loads(bruto.decode("utf-8", errors="replace")) if bruto.strip() else {}
-        except ValueError:
+        evento = await _corpo_do_hook(request)
+        if evento is None:
             return {}
-        if not isinstance(evento, dict):
+        evento = hook.normalizar_evento(evento, valor_header(request.headers.get("X-CO-Cli")))
+        ctx = await asyncio.to_thread(_contexto_do_hook, request, evento)
+        if ctx is None:
+            hook._log_erro(f"evento recusado: {str(evento.get('hook_event_name'))[:40]!r} da aba {valor_header(request.headers.get('X-CO-Tid'))!r} "
+                            f"sobre a conversa {str(evento.get('session_id'))[:8]!r}, que não é dela")
             return {}
-        ctx = contexto_dos_headers(request.headers)
         try:
             saida = await asyncio.to_thread(hook.processar, evento, st(), ctx, True)
         except Exception:  # noqa: BLE001
@@ -1013,17 +1120,13 @@ def criar_app(
         pedido fecha. Prazo, chat fechado, tecla, Stop/UserPromptSubmit devolvem {} (o menu decide).
         AskUserQuestion e ExitPlanMode nunca são respondidos aqui (só viram cartão; resposta por tecla).
         Não passa por hook.processar: o PermissionRequest do Codex continua no /api/hook."""
-        try:
-            bruto = await request.body()
-            evento = json.loads(bruto.decode("utf-8", errors="replace")) if bruto.strip() else {}
-        except ValueError:
-            return {}
-        if not isinstance(evento, dict) or evento.get("hook_event_name", "PermissionRequest") != "PermissionRequest":
+        evento = await _corpo_do_hook(request)
+        if evento is None or evento.get("hook_event_name", "PermissionRequest") != "PermissionRequest":
             return {}
         ctx = contexto_dos_headers(request.headers)
         tid = ctx.tid
         term = app.state.terminais.obter(tid) if tid else None
-        if ctx.cli != hook.CLI_PADRAO or term is None:
+        if term is None or (getattr(term.lancamento, "cli", None) or clis.PADRAO) != hook.CLI_PADRAO:
             return {}
         vistas = app.state.chat_vistas
         pend = app.state.pendentes
@@ -1116,7 +1219,7 @@ def criar_app(
     def _tun() -> tunel.Tunel:
         return tunel.Tunel(st(), app.state.execucao, bots=_bots_do_tunel)
 
-    def _rotulo_aba(tid: str, idioma: str) -> str:
+    def _rotulo_aba(tid: str, idioma: str, para_agente: bool = False) -> str:
         """"abc123 (título)" para quem lê: o agente (linha digitada, resumo do Stop) ou o front."""
         if tid == tunel.VOCE:
             return i18n.t("tunel.voce", idioma)
@@ -1130,6 +1233,8 @@ def criar_app(
             with i18n.como_leitor(idioma):
                 s = st().sessao(sid) if sid else None
             titulo_aba = (s or {}).get("titulo") or i18n.no_idioma(term.titulo, idioma)
+            if para_agente:  # ele confia no começo da linha: um título com ")", "]" ou ":" imitaria outro remetente
+                titulo_aba = " ".join(re.sub(r"[()\[\]:]", " ", str(titulo_aba or "")).split())
         return f"{tunel.id_curto(tid)} ({titulo_aba})" if titulo_aba else tunel.id_curto(tid)
 
     def _tunel_no_hook(tipo: str, tid: str, request: Request) -> Any:
@@ -1148,7 +1253,7 @@ def criar_app(
             if not n:
                 return None
             idioma = _idioma_do_app(request)
-            de = ", ".join(_rotulo_aba(x, idioma) for x in t.remetentes(t.nao_lidas(tid)))
+            de = ", ".join(_rotulo_aba(x, idioma, True) for x in t.remetentes(t.nao_lidas(tid)))
             return i18n.t("tunel.contexto_prompt", idioma, n=n, de=de)
         if not n:
             app.state.tunel_bloqueios.pop(tid, None)
@@ -1159,7 +1264,7 @@ def criar_app(
         app.state.tunel_bloqueios[tid] = feitos + 1
         linhas = t.nao_lidas(tid)
         idioma = _idioma_do_app(request)
-        de = ", ".join(_rotulo_aba(x, idioma) for x in t.remetentes(linhas))
+        de = ", ".join(_rotulo_aba(x, idioma, True) for x in t.remetentes(linhas))
         previa = tunel.resumo_texto(linhas[-1]["texto"]) if linhas else ""
         term = app.state.terminais.obter(tid)
         if term is not None:  # o Claude continua o turno: "trabalhando" até o próximo hook (ou OTIMISTA_S)
@@ -1244,6 +1349,9 @@ def criar_app(
         _distribuir_mensagem(m, de, _idioma_do_app(request))
         return _mensagem_dto(m, _idioma(request))
 
+    def _enviar_de_aba_para_aba(request: Request, de: str, para: str, texto: str) -> None:
+        _distribuir_mensagem(_tun().enviar(de, texto, para=para), de, _idioma_do_app(request))
+
     def _distribuir_mensagem(m: dict[str, Any], de: str, idioma_app: str) -> None:
         """Depois de gravar: entrega automática para abas, ponte para o OpenBot (ob:) e push."""
         for d in m.get("destinos") or []:
@@ -1271,7 +1379,7 @@ def criar_app(
             return False
 
     def _linha_entrega(m: dict[str, Any], idioma_app: str) -> str:
-        return tunel.linha_terminal(i18n.t("tunel.linha_entrega", idioma_app, de=_rotulo_aba(m["de_tid"], idioma_app),
+        return tunel.linha_terminal(i18n.t("tunel.linha_entrega", idioma_app, de=_rotulo_aba(m["de_tid"], idioma_app, True),
                                            texto=m["texto"]))
 
     def _agendar_auto_entrega(mid: int, tid: str, idioma_app: str, tentativa: int = 0, atraso: float | None = None) -> None:
@@ -1324,7 +1432,8 @@ def criar_app(
                 if est == "trabalhando":
                     reagendar = app.state.tunel_auto_reintervalo_trabalhando
                 elif (est not in ("concluido", "ocioso", "aguardando_subagentes") or sujo
-                      or digitou < app.state.tunel_auto_sem_digitar_s):
+                      or digitou < app.state.tunel_auto_sem_digitar_s or _pergunta_na_tela(term)
+                      or ferramental.sem_sinal(st(), term)):  # sem hook ainda: pode ser a pergunta de confiança na pasta
                     reagendar = app.state.tunel_auto_reintervalo
                 else:
                     m = t.mensagem(mid)
@@ -1345,10 +1454,11 @@ def criar_app(
             except Exception:  # noqa: BLE001
                 pass
 
-    def _escrever_no_terminal(term, linha: str, automatico: bool = False) -> None:
+    def _escrever_no_terminal(term, linha: str, automatico: bool = False, forcar: bool = False) -> None:
         """Linha + Enter. O Enter vai atrasado (o TUI trata texto+Enter num write só como colagem). Na entrega
         automática, se o usuário digitou nesse meio-tempo, o Enter não vai: a linha fica na caixa, à vista,
-        em vez de mandar o que ele digitou junto."""
+        em vez de mandar o que ele digitou junto. Nas duas, se uma pergunta abriu na tela nesse meio-tempo, o Enter
+        também não vai: ele responderia por quem usa."""
         atraso = float(app.state.tunel_atraso_enter or 0)
         marca = getattr(term, "ultima_digitacao", 0)
         term.escrever(linha)
@@ -1359,9 +1469,17 @@ def criar_app(
         def enter() -> None:
             if automatico and getattr(term, "ultima_digitacao", 0) != marca:
                 return
-            term.escrever("\r")
+            try:
+                if forcar or not _pergunta_na_tela(term):
+                    term.escrever("\r")
+            finally:
+                st().liberar_thread()  # thread de Timer: a conexão dela fecha aqui
 
         threading.Timer(atraso, enter).start()
+
+    def _pergunta_na_tela(term) -> bool:
+        """Confiança na pasta, menu ou pedido de permissão à vista: um Enter ali responderia no lugar da pessoa."""
+        return ferramental.dialogo_na_tela(term) is not None or _resumo_terminal(term).get("estado") == "aguardando_permissao"
 
     def _pode_digitar(tid: str) -> bool:
         term = app.state.terminais.obter(tid)
@@ -1370,7 +1488,7 @@ def criar_app(
         return bool(_resumo_terminal(term).get("claude_ativo"))
 
     @app.post("/api/tunel/mensagens/{mensagem_id}/entregar")
-    def entregar_mensagem_tunel(mensagem_id: int, request: Request, body: EntregarTunelIn | None = None) -> dict[str, Any]:
+    def entregar_mensagem_tunel(mensagem_id: int, request: Request, body: EntregarTunelIn | None = None) -> Any:
         """"Entregar agora": digita "[Túnel] Mensagem de X: …" + Enter no terminal de cada destinatário pendente."""
         t = _tun()
         m = t.mensagem(mensagem_id)
@@ -1382,18 +1500,25 @@ def criar_app(
             raise HTTPException(409, M("tunel.nada_a_entregar"))
         idioma_app = _idioma_do_app(request)
         linha = _linha_entrega(m, idioma_app)
-        entregues, fila = [], []
+        entregues, fila, pergunta = [], [], False
+        forcar = bool(body and body.mesmo_com_pergunta)
         for tid in destinos:
             if not _pode_digitar(tid):
+                fila.append(tid)
+                continue
+            if not forcar and _pergunta_na_tela(app.state.terminais.obter(tid)):
+                pergunta = True
                 fila.append(tid)
                 continue
             with app.state.tunel_trava:
                 ganhou = t.marcar_entregue(mensagem_id, tid)  # reserva antes de digitar: nunca duas vezes
             if ganhou:
-                _escrever_no_terminal(app.state.terminais.obter(tid), linha)
+                _escrever_no_terminal(app.state.terminais.obter(tid), linha, forcar=forcar)
                 entregues.append(tid)
                 app.state.push.publicar("tunel", tid)
         if not entregues:
+            if pergunta:
+                return JSONResponse({"detail": i18n.t("tunel.pergunta_na_tela", _idioma(request)), "pergunta": True}, status_code=409)
             raise HTTPException(409, M("tunel.agente_parado"))
         return {"entregues": entregues, "na_fila": fila, "mensagem": _mensagem_dto(t.mensagem(mensagem_id), _idioma(request))}
 
@@ -1739,12 +1864,16 @@ def criar_app(
             raise HTTPException(404, M("projeto.nao_encontrado"))
         return hub
 
+    def _alheio(caminho: Path | str, hub_id: int | None) -> bool:
+        return sessions.arquivo_alheio(st(), sessions.caminho_longo(Path(caminho)), hub_id)
+
     def _transcript_de(s: dict[str, Any]) -> Path | None:
         return next(
             (
                 sessions.caminho_longo(Path(c))
                 for c in (s.get("transcript_path"), s.get("espelho_path"))
                 if c and sessions.caminho_longo(Path(c)).exists()
+                and not (c == s.get("transcript_path") and _alheio(c, s.get("hub_id")))
             ),
             None,
         )
@@ -1854,7 +1983,7 @@ def criar_app(
                 raise HTTPException(400, M("conversa.de_outro_projeto", session_id=session_id))
             return None
         transcript = sessions.caminho_longo(sessions.transcript_esperado(hub["pasta"], session_id))
-        if Path(session_id).name != session_id or not transcript.is_file():
+        if Path(session_id).name != session_id or not transcript.is_file() or _alheio(transcript, hub["id"]):
             raise HTTPException(404, M("conversa.nao_encontrada", session_id=session_id))
         return transcript
 
@@ -1932,7 +2061,8 @@ def criar_app(
             if hub is not None and s["hub_id"] not in (None, hub["id"]):
                 raise HTTPException(400, M("conversa.de_outro_projeto", session_id=session_id))
             gravado = s.get("transcript_path")
-            if gravado and sessions.caminho_longo(Path(gravado)).is_file():
+            do_projeto = s["hub_id"] or hub_id
+            if gravado and sessions.caminho_longo(Path(gravado)).is_file() and not _alheio(gravado, do_projeto):
                 return s, sessions.caminho_longo(Path(gravado)), "transcript"  # o caso comum, sem calcular o esperado (realpath)
             dono = hub or (st().hub(s["hub_id"]) if s["hub_id"] else None)
             esperado = str(sessions.transcript_esperado(dono["pasta"], session_id)) if dono else None
@@ -1943,7 +2073,8 @@ def criar_app(
         elif hub is not None:
             candidatos = [(str(sessions.transcript_esperado(hub["pasta"], session_id)), "transcript")]
         for caminho, fonte in candidatos:
-            if caminho and sessions.caminho_longo(Path(caminho)).is_file():
+            if (caminho and sessions.caminho_longo(Path(caminho)).is_file()
+                    and not (fonte == "transcript" and _alheio(caminho, (s or {}).get("hub_id") or hub_id))):
                 return s, sessions.caminho_longo(Path(caminho)), fonte
         raise HTTPException(404, M("conversa.nao_encontrada", session_id=session_id))
 
@@ -2873,7 +3004,7 @@ def criar_app(
         try:
             lanc = launcher.montar(
                 hub, modo, session_id, prompt=prompt, cli=perfil,
-                hook_porta=app.state.porta, hook_token=app.state.token, idioma=idioma,
+                hook_porta=app.state.porta, hook_token=app.state.chave_da_aba, idioma=idioma,
             )
         except ValueError as exc:
             raise HTTPException(400, i18n.de_excecao(exc)) from exc
@@ -3129,7 +3260,7 @@ def criar_app(
         enviado = ws.query_params.get("token") or ""
         origem = ws.headers.get("origin") or ""
         host = ws.headers.get("host") or ""
-        if not secrets.compare_digest(enviado, app.state.token) or (origem and origem != f"http://{host}"):
+        if not chaves.igual(enviado, app.state.token) or not _host_local(host) or (origem and origem != f"http://{host}"):
             await ws.close(code=4401)
             return
         await ws.accept()
@@ -3173,7 +3304,7 @@ def criar_app(
             caminho = _transcript_de(s) if s else None
             if caminho is None and hub is not None:
                 esperado = sessions.caminho_longo(sessions.transcript_esperado(hub["pasta"], t["session_id"]))
-                caminho = esperado if esperado.exists() else None
+                caminho = esperado if esperado.exists() and not _alheio(esperado, hub["id"]) else None
             if caminho is None:
                 continue  # aberta e fechada sem conversa: nada a retomar
             motivo = None
@@ -3232,6 +3363,8 @@ def criar_app(
                 grupos[gid] = None
                 st().vincular_terminal_grupo_aba(term.tid, gid, anterior.get("posicao"))
             abertos.append(_resumo_terminal(term))
+            if len(abertos) % app.state.restauracao_lote == 0 and sid != ids[-1]:
+                time.sleep(app.state.reabrir_pausa)  # em levas, como a restauração: 10 terminais de uma vez pesam no PC
         return {"abertos": abertos, "avisos": avisos, "grupos": [_grupo_aba_dto(st().grupo_aba(g)) for g in grupos]}
 
     @app.post("/api/terminais/anteriores/descartar")
@@ -3349,7 +3482,7 @@ def criar_app(
         caminho = _transcript_de(s) if s else None
         if caminho is None and hub is not None:
             esperado = sessions.caminho_longo(sessions.transcript_esperado(hub["pasta"], sid))
-            caminho = esperado if esperado.exists() else None
+            caminho = esperado if esperado.exists() and not _alheio(esperado, hub["id"]) else None
         return caminho
 
     def _tipo_da_linha(t: dict[str, Any]) -> str:
@@ -3645,6 +3778,23 @@ def criar_app(
             janelas = [dict(j) for j in app.state.janelas.values()]
         return {"janelas": janelas, "nativo": app.state.abrir_janela is not None}
 
+    def _codigo_de_entrada() -> str:
+        """No navegador o endereço fica no histórico: em vez da chave, leva um código que vale uma vez, por 10 minutos."""
+        with app.state.entradas_trava:
+            agora_s = time.monotonic()
+            for velho in [c for c, ate in app.state.entradas.items() if ate < agora_s]:
+                app.state.entradas.pop(velho, None)
+            codigo = secrets.token_urlsafe(24)
+            app.state.entradas[codigo] = agora_s + 600
+            return codigo
+
+    app.state.entradas, app.state.entradas_trava = {}, threading.Lock()
+    app.state.codigo_de_entrada = _codigo_de_entrada
+
+    def _url_da_janela(request: Request, modo: str, consulta: dict[str, Any]) -> str:
+        chave = {"token": app.state.token} if modo == "nativo" else {"entrada": _codigo_de_entrada()}  # a janela nativa não tem histórico
+        return str(request.base_url).rstrip("/") + "/?" + urlencode({**chave, **consulta})
+
     @app.post("/api/janelas")
     def abrir_janela(body: JanelaIn, request: Request) -> dict[str, Any]:
         """Destaca um grupo de abas (ou uma aba solta) numa janela nova.
@@ -3681,12 +3831,12 @@ def criar_app(
                 except Exception:  # noqa: BLE001
                     pass
             if j:
+                if modo == "navegador":  # o código do endereço anterior já foi usado
+                    j["url"] = _url_da_janela(request, modo, {"janela": j["id"], **consulta})
                 return {"modo": modo, "url": j["url"], "janela": j, "ja_aberta": True}
 
         janela_id = uuid.uuid4().hex[:12]
-        url = str(request.base_url).rstrip("/") + "/?" + urlencode(
-            {"token": app.state.token, "janela": janela_id, **consulta}
-        )
+        url = _url_da_janela(request, modo, {"janela": janela_id, **consulta})
         j = {
             "id": janela_id,
             "grupo_aba_id": body.grupo_aba_id,
@@ -3870,11 +4020,13 @@ def criar_app(
     async def anexar_arquivo(tid: str, request: Request, nome: str = "arquivo") -> dict[str, Any]:
         """Arquivo solto na aba: os bytes vêm no corpo (o navegador não dá o caminho de origem)."""
         hub_nome = _hub_do_terminal(tid)
-        dados = await request.body()
-        if len(dados) > anexos.MAX_BYTES:
-            raise HTTPException(413, M("anexo.grande_demais", nome=nome, mb=anexos.MAX_BYTES // (1024 * 1024)))
+        dados = bytearray()
+        async for parte in request.stream():  # conta enquanto chega: acima do limite, para antes de encher a memória
+            dados += parte
+            if len(dados) > anexos.MAX_BYTES:
+                raise HTTPException(413, M("anexo.grande_demais", nome=nome, mb=anexos.MAX_BYTES // (1024 * 1024)))
         try:
-            r = await asyncio.to_thread(anexos.salvar_bytes, nome, dados, hub_nome)
+            r = await asyncio.to_thread(anexos.salvar_bytes, nome, bytes(dados), hub_nome)
         except (OSError, ValueError) as exc:
             raise HTTPException(500, M("anexo.falha_salvar_nome", nome=nome, erro=i18n.de_excecao(exc))) from exc
         return _resposta_anexos(tid, r, _idioma(request))
@@ -3902,7 +4054,7 @@ def criar_app(
         enviado = ws.query_params.get("token") or ""
         origem = ws.headers.get("origin") or ""
         host = ws.headers.get("host") or ""
-        if not secrets.compare_digest(enviado, app.state.token) or (origem and origem != f"http://{host}"):
+        if not chaves.igual(enviado, app.state.token) or not _host_local(host) or (origem and origem != f"http://{host}"):
             await ws.close(code=4401)
             return
         term = app.state.terminais.obter(tid)
@@ -3984,7 +4136,7 @@ def criar_app(
         enviado = ws.query_params.get("token") or ""
         origem = ws.headers.get("origin") or ""
         host = ws.headers.get("host") or ""
-        if not secrets.compare_digest(enviado, app.state.token) or (origem and origem != f"http://{host}"):
+        if not chaves.igual(enviado, app.state.token) or not _host_local(host) or (origem and origem != f"http://{host}"):
             await ws.close(code=4401)
             return
         term = app.state.terminais.obter(tid)
@@ -4126,13 +4278,21 @@ def criar_app(
     fila_mod.registrar(app, st, ganchos)
     torre.registrar(app, st, ganchos, torre.Fontes(
         aba_do_agente=_aba_do_agente, buscar=buscar, localizar=_localizar_conversa, exigir_token=TOKEN_HEADER,
+        conversa_desta_aba=_conversa_desta_aba, enviar_tunel=_enviar_de_aba_para_aba, idioma_do_app=_idioma_do_app,
     ))
 
     # ---- estáticos --------------------------------------------------------
 
     @app.get("/")
-    def index() -> FileResponse:
-        return FileResponse(config.STATIC / "index.html", headers={"Cache-Control": "no-store"})
+    def index(entrada: str | None = None) -> Any:
+        arquivo, cabecalho = config.STATIC / "index.html", {"Cache-Control": "no-store"}
+        if entrada:
+            with app.state.entradas_trava:
+                ate = app.state.entradas.pop(entrada, 0)
+            if ate >= time.monotonic():
+                html = arquivo.read_text(encoding="utf-8")
+                return HTMLResponse(html.replace("<head>", f'<head>\n<meta name="co-chave" content="{app.state.token}">', 1), headers=cabecalho)
+        return FileResponse(arquivo, headers=cabecalho)
 
     app.mount("/static", StaticFiles(directory=config.STATIC), name="static")
 

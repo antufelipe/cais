@@ -52,27 +52,31 @@ class Timers:
 
 
 def novo(pid_frente=999, setting="Enabled"):
-    chamadas: list[tuple[str, dict]] = []
+    chamadas: list[dict] = []
 
-    def ps(script, env):
-        chamadas.append((script, env))
-        if "Setting" in script:
-            return 0, setting
-        return 0, "ok"
+    class Toast:
+        @staticmethod
+        def situacao(app_id):
+            return setting
+
+        @staticmethod
+        def mostrar(app_id, xml, tag):
+            chamadas.append({"app": app_id, "xml": xml, "tag": tag})
+            return True
 
     registros: list[bool] = []
     timers = Timers()
     relogio = Relogio()
     u = User32Falso(pid_frente)
     a = avisos.Avisos(
-        pid=42, user32=u, rodar_ps=ps, registrar=lambda: registros.append(True) or True,
+        pid=42, user32=u, api_toast=Toast, registrar=lambda: registros.append(True) or True,
         relogio=relogio, timer=timers, em_fundo=lambda f: f(), windows=True, protocolo_registrado=lambda: False,
     )
     return a, u, chamadas, timers, relogio, registros
 
 
 def toasts(chamadas):
-    return [env for script, env in chamadas if "CAIS_TOAST_XML" in env]
+    return list(chamadas)
 
 
 class TextoTests(unittest.TestCase):
@@ -107,17 +111,17 @@ class PoliticaTests(unittest.TestCase):
         timers.disparar()
         envs = toasts(chamadas)
         self.assertEqual(len(envs), 1)
-        self.assertIn("pede sua permissão", envs[0]["CAIS_TOAST_XML"])
-        self.assertEqual(envs[0]["CAIS_TOAST_APP"], a.app_id)
+        self.assertIn("pede sua permissão", envs[0]["xml"])
+        self.assertEqual(envs[0]["app"], a.app_id)
         self.assertEqual(registros, [True])  # AUMID registrado só na hora do primeiro toast
 
-    def test_texto_do_agente_nao_vai_no_script(self):
+    def test_texto_do_agente_e_so_texto_no_xml(self):
         a, _, chamadas, timers, _, _ = novo()
-        a.avisar({"tipo": "n1", "tid": "t1", "chave": "c", "titulo": "'; Remove-Item x; '"}, hwnd=1)
+        a.avisar({"tipo": "n1", "tid": "t1", "chave": "c", "titulo": '"><action content="x"/>'}, hwnd=1)
         timers.disparar()
-        for script, env in chamadas:
-            self.assertNotIn("Remove-Item", script)
-        self.assertIn("Remove-Item", toasts(chamadas)[0]["CAIS_TOAST_XML"])
+        raiz = ET.fromstring(toasts(chamadas)[0]["xml"])
+        self.assertEqual(raiz.findall(".//action"), [])
+        self.assertEqual(next(raiz.iter("text")).text, '"><action content="x"/>')
 
     def test_n1_em_rajada_vira_um(self):
         a, _, chamadas, timers, _, _ = novo()
@@ -127,7 +131,7 @@ class PoliticaTests(unittest.TestCase):
         timers.disparar()
         envs = toasts(chamadas)
         self.assertEqual(len(envs), 1)
-        self.assertIn("3 conversas aguardam você", envs[0]["CAIS_TOAST_XML"])
+        self.assertIn("3 conversas aguardam você", envs[0]["xml"])
 
     def test_mesma_entrada_nao_repete(self):
         a, u, _, _, _, _ = novo()
@@ -146,7 +150,7 @@ class PoliticaTests(unittest.TestCase):
         self.assertEqual([s for s, _ in timers.fila], [avisos.AGRUPAR_PRONTO_S])
         relogio.t += 10
         timers.disparar()
-        self.assertIn("2 conversas terminaram", toasts(chamadas)[-1]["CAIS_TOAST_XML"])
+        self.assertIn("2 conversas terminaram", toasts(chamadas)[-1]["xml"])
         # 5 s depois chega outro: espera completar 30 s desde o último
         relogio.t += 5
         a.avisar({"tipo": "pronto", "tid": "t3", "chave": "p1", "titulo": "“C” terminou"})
@@ -181,7 +185,7 @@ class PoliticaTests(unittest.TestCase):
         self.assertFalse(a.avisar({"tipo": "n1"})["ok"])
 
     def test_fora_do_windows_nao_faz_nada(self):
-        a = avisos.Avisos(windows=False, rodar_ps=lambda *x: (_ for _ in ()).throw(AssertionError("ps")),
+        a = avisos.Avisos(windows=False, api_toast=object(),  # chamar quebraria
                           protocolo_registrado=lambda: False)
         self.assertTrue(a.foco_no_app())
         self.assertTrue(a.avisar({"tipo": "n1", "tid": "t", "chave": "c"})["foco"])
@@ -227,7 +231,7 @@ def timers_de(timers, segundos):
 
 
 def lembretes_de(chamadas):
-    return [e for e in toasts(chamadas) if e["CAIS_TOAST_TAG"] == "lembrete"]
+    return [e for e in toasts(chamadas) if e["tag"] == "lembrete"]
 
 
 class LembreteTests(unittest.TestCase):
@@ -250,8 +254,8 @@ class LembreteTests(unittest.TestCase):
         self.disparar(timers, avisos.JUNTAR_N1_S)  # o lembrete junta em rajada como o N1
         envs = toasts(chamadas)
         self.assertEqual(len(envs), 2)
-        self.assertIn("Ainda aguarda você", envs[1]["CAIS_TOAST_XML"])
-        self.assertEqual(envs[1]["CAIS_TOAST_TAG"], "lembrete")
+        self.assertIn("Ainda aguarda você", envs[1]["xml"])
+        self.assertEqual(envs[1]["tag"], "lembrete")
         self.assertEqual(len(u.piscadas), 2, "pisca de novo")
         self.assertEqual(sons, ["t1"], "a janela toca o som (pela preferência do front)")
         # o mesmo episódio relatado de novo não arma outro lembrete
@@ -304,7 +308,7 @@ class LembreteTests(unittest.TestCase):
         u.pid_frente = 999  # foi para o editor
         self.disparar(timers, avisos.LEMBRETE_N1_S)
         self.disparar(timers, avisos.JUNTAR_N1_S)
-        self.assertEqual([e["CAIS_TOAST_TAG"] for e in toasts(chamadas)], ["lembrete"])
+        self.assertEqual([e["tag"] for e in toasts(chamadas)], ["lembrete"])
 
     def test_app_em_foco_na_hora_nao_lembra_nem_depois(self):
         a, u, chamadas, timers, _, _ = novo()
@@ -328,7 +332,7 @@ class LembreteTests(unittest.TestCase):
         self.disparar(timers, avisos.JUNTAR_N1_S)
         lembretes = lembretes_de(chamadas)
         self.assertEqual(len(lembretes), 1)
-        self.assertIn("3 conversas ainda aguardam você", lembretes[0]["CAIS_TOAST_XML"])
+        self.assertIn("3 conversas ainda aguardam você", lembretes[0]["xml"])
         self.assertEqual(sons, ["t0"], "um som só")
 
     def test_pronto_da_mesma_aba_desarma(self):

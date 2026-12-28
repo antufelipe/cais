@@ -56,6 +56,7 @@ To start, open a row in the timeline and click **Ask for a topic card**.
 - Your answer goes to the tab through the [message queue](composer.md#the-queue), prefixed with the card's title.
 - If you already answered in the terminal, the card says it may be answered. **Already answered** clears the question and sends nothing.
 - Closed cards stay in the last column for 48 h.
+- A card belongs to the tab that keeps it. If another open tab of the Project tries to change it, the card stays as it is and Cais sends the request to its tab through the [tunnel](tunnel.md), so both tabs must be in the same group or channel. Once that tab closes, whoever picks up the topic continues the card.
 
 Two more tools let a tab use what other conversations of its Project already found out: `buscar` (search) and `ler_conversa` (read a stretch of one).
 

@@ -33,6 +33,7 @@ One page per feature: what it is, why it exists, how to use it and its limits. I
 | [User guide](user-guide.md) | first steps, history, Topics, search, shortcuts, troubleshooting |
 | [Technical details](technical-details.md) | agents, data folder, hooks, title by subject, `CO_*` variables, limitations |
 | [Architecture](architecture.md) | how it works, security, internal names, API, database, modules, performance notes |
+| [Cais and security software](security-software.md) | what runs on the machine, network, files, what to do if an antivirus blocks it |
 | [Building from source](building.md) | requirements, setup, tests, optional launchers, packaging |
 
 In these pages, `<data>` is the Cais data folder: `%LOCALAPPDATA%\Cais`, or the folder in `CO_DATA_DIR`.

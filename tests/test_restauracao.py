@@ -3,7 +3,6 @@ painéis, canais do túnel e o estado da interface; em levas pequenas; o estado 
 
 from __future__ import annotations
 
-import base64
 import json
 import time
 
@@ -16,7 +15,7 @@ from co.server import PREF_RESTAURACAO_PENDENTE, RESTAURACAO_LOTE_MAX, TOKEN_HEA
 
 
 def _linha(lanc) -> str:
-    return base64.b64decode(lanc.argv[-1]).decode("utf-16-le") if "-EncodedCommand" in lanc.argv else ""
+    return lanc.argv[-1] if "-Command" in lanc.argv else ""
 
 
 class RestauracaoTests(TesteApi):

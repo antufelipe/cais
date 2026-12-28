@@ -43,7 +43,7 @@ DIAS_GUARDA = 30
 # diálogo na tela: cauda curta (a do ferramental é longa e "erra para o lado seguro", o que aqui prenderia a fila)
 CAUDA_DIALOGO = 900
 
-_CONTROLE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+_CONTROLE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 # motivos (o front traduz: filaMotivo_<motivo>)
 OCUPADA, PERMISSAO, LIMITE, ERRO, ABRINDO = "ocupada", "permissao", "limite", "erro", "abrindo"

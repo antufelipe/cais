@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import json
 import os
 import time
@@ -32,7 +31,7 @@ class SegundoPlanoTests(TesteApi):
 
     def linha(self, tid):
         argv = self.app.state.terminais.obter(tid).lancamento.argv
-        return base64.b64decode(argv[-1]).decode("utf-16-le")
+        return argv[-1]
 
     def passo(self):
         return self.app.state.segundo_plano.passo()

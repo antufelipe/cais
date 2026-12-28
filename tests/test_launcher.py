@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import base64
 import json
 import os
 from datetime import datetime
@@ -33,8 +32,8 @@ class LauncherTests(TesteIsolado):
         self.assertEqual(lanc.nome, "Hub d'Água 2026-09-29 18:05")
         self.assertEqual(lanc.argv[:3], ["powershell.exe", "-NoLogo", "-NoExit"])
         linha = lanc.linha
-        self.assertEqual(lanc.argv[3], "-EncodedCommand")
-        self.assertEqual(base64.b64decode(lanc.argv[4]).decode("utf-16-le"), lanc.comando)
+        self.assertEqual(lanc.argv[3], "-Command")
+        self.assertEqual(lanc.argv[4], lanc.comando)
         self.assertEqual(lanc.comando, f"{launcher.DEFINICAO_FIM}; {linha}; {launcher.FUNCAO_FIM}")
         self.assertTrue(linha.startswith("& 'claude' "))
         self.assertIn(f"--session-id '{lanc.session_id}'", linha)
@@ -58,7 +57,7 @@ class LauncherTests(TesteIsolado):
 
     def test_shell_sem_claude(self):
         s = launcher.montar(self.hub(), "shell")
-        self.assertNotIn("-EncodedCommand", s.argv)
+        self.assertNotIn("-Command", s.argv)
         self.assertIsNone(s.linha)
 
     def test_validacoes(self):
@@ -81,7 +80,7 @@ class LauncherTests(TesteIsolado):
             prompt='-Leia "C:\\x y\\ctx.md"\ne retome d\'Água\\',
         )
         self.assertTrue(com.linha.endswith(r"--settings 'C:\s.json' 'Leia ''C:\x y\ctx.md'' e retome d''Água'"), com.linha)
-        self.assertEqual(base64.b64decode(com.argv[4]).decode("utf-16-le"), com.comando)
+        self.assertEqual(com.argv[4], com.comando)
         self.assertIn(com.linha, com.comando)
         with self.assertRaises(ValueError):
             launcher.montar(self.hub(), "resume", "abc", prompt="x")
@@ -230,7 +229,7 @@ class MontarGoldenTests(TesteIsolado):
             p = launcher.montar(self.hub(), "novo", settings=s, agora=datetime(2026, 9, 29, 18, 5), prompt='oi "x"')
         self.assertEqual(n.linha, f"& 'claude' --session-id '{fixo}' -n 'Hub d''Água 2026-09-29 18:05'{tk} --settings 'C:\\s.json'")
         self.assertEqual(p.linha, n.linha + " 'oi ''x'''")
-        self.assertEqual(n.argv, ["powershell.exe", "-NoLogo", "-NoExit", "-EncodedCommand", launcher.codificar_ps(n.comando)])
+        self.assertEqual(n.argv, ["powershell.exe", "-NoLogo", "-NoExit", "-Command", n.comando])
         r = launcher.montar(self.hub(), "resume", "abc", settings=s)
         self.assertEqual(r.linha, f"& 'claude' --resume 'abc'{tk} --settings 'C:\\s.json'")
         f = launcher.montar(self.hub(), "fork", "abc", settings=s)

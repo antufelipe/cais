@@ -7,7 +7,6 @@ settings de hooks que o Claude Code recebe por --settings.
 
 from __future__ import annotations
 
-import base64
 import json
 import os
 import shutil
@@ -18,7 +17,7 @@ import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from . import clis, config, segundo_plano
 from .i18n import M
@@ -263,11 +262,12 @@ def ambiente_limpo() -> dict[str, str]:
     return env
 
 
-# Token do hook HTTP: o servidor registra aqui na partida (ou passa hook_token a montar).
-_token_hook: str | None = None
+# Chave da aba (hook HTTP e túnel): um texto, ou uma função que recebe o tid (co/chaves.py). O servidor registra aqui na
+# partida ou passa hook_token a montar. Nunca a principal: ela não entra no ambiente de um agente.
+_token_hook: str | Callable[[str], str] | None = None
 
 
-def definir_token_hook(token: str | None) -> None:
+def definir_token_hook(token: str | Callable[[str], str] | None) -> None:
     global _token_hook
     _token_hook = token or None
 
@@ -281,7 +281,7 @@ class Lancamento:
     modo: str
     nome: str | None = None
     linha: str | None = None  # a chamada do claude (legível)
-    comando: str | None = None  # o que vai codificado no argv: marcador + linha + marcador de fim
+    comando: str | None = None  # o que vai no -Command: marcador + linha + marcador de fim
     extra: dict = field(default_factory=dict)
     # ID da aba, conhecido antes do spawn: vai no ambiente (CO_TID) e o hook grava
     # em cada evento. É o que liga fork e /clear (ID de sessão novo) à aba certa.
@@ -295,11 +295,6 @@ class Lancamento:
     @property
     def cmdline(self) -> str:
         return subprocess.list2cmdline(self.argv)
-
-
-def codificar_ps(comando: str) -> str:
-    """-EncodedCommand: base64 de UTF-16LE. Evita qualquer problema de aspas no argv."""
-    return base64.b64encode(comando.encode("utf-16-le")).decode("ascii")
 
 
 def prompt_seguro(prompt: str) -> str:
@@ -561,7 +556,7 @@ def montar(
     cli: "str | clis.PerfilCLI" = "claude",
     hook_porta: int | None = None,
     comando_personalizado: Any = None,
-    hook_token: str | None = None,
+    hook_token: str | Callable[[str], str] | None = None,
     idioma: str | None = None,
 ) -> Lancamento:
     """`hub` de tipo workspace traz `pastas` e `pasta` = o cwd da conversa (a principal, ou a
@@ -581,6 +576,8 @@ def montar(
     settings = settings or config.hook_settings_path()
     tid = uuid.uuid4().hex[:12]  # antes da linha: o --mcp-config do túnel é por aba
     token = hook_token or _token_hook or os.environ.get(ENV_HOOK_TOKEN)
+    if callable(token):
+        token = token(tid)
     nome = None
     if modo == "novo":
         session_id = str(uuid.uuid4()) if perfil.caps.id_controlavel else None
@@ -606,7 +603,10 @@ def montar(
             extras["anexar"] = fundo["job"]
         linha = perfil.linha(modo, session_id, nome, settings, prompt, **extras)
         comando = comando_da_aba(linha)
-        argv += ["-EncodedCommand", codificar_ps(comando)]
+        # em claro, e não em -EncodedCommand (base64): o Python monta a linha com as aspas que o powershell.exe desfaz igual, e
+        # quem audita a máquina (Gerenciador de Tarefas, antivírus corporativo) lê o que a aba roda. Sem segredo aqui: o
+        # token vai no ambiente
+        argv += ["-Command", comando]
 
     env = ambiente_limpo()
     env[ENV_TID] = tid

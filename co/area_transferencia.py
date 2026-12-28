@@ -12,8 +12,10 @@ Só leitura: nunca escreve na área de transferência.
 from __future__ import annotations
 
 import ctypes
+import struct
 import sys
 import time
+import uuid
 from typing import Any
 
 CF_BITMAP = 2
@@ -109,28 +111,81 @@ def ler_arquivos() -> list[str] | None:
         user32.CloseClipboard()
 
 
-# A imagem da área de transferência vem como DIB; o PNG sai do System.Drawing do próprio
-# Windows (PowerShell em STA), sem dependência nova. Só lê a área de transferência.
-_SALVAR_PNG = (
-    "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; "
-    "$img = [System.Windows.Forms.Clipboard]::GetImage(); "
-    "if ($null -eq $img) { exit 3 }; "
-    "$img.Save($env:CO_DESTINO_PNG, [System.Drawing.Imaging.ImageFormat]::Png); exit 0"
-)
+# CLSID do codificador PNG do GDI+ (fixo no Windows)
+_PNG = "557cf406-1a04-11d3-9a73-0000f81ef32e"
 
 
-def salvar_imagem_png(destino: str, timeout: float = 30.0) -> bool:
-    """Grava a imagem da área de transferência em `destino` (PNG). False se não havia imagem."""
-    import os
-    import subprocess
+def ler_dib() -> bytes | None:
+    """A imagem copiada como DIB (cabeçalho, paleta e pontos). O Windows converte os outros formatos de bitmap para este."""
+    api = _api()
+    if api is None:
+        return None
+    user32, kernel32 = api
+    kernel32.GlobalSize.argtypes, kernel32.GlobalSize.restype = [ctypes.c_void_p], ctypes.c_size_t
+    for _ in range(TENTATIVAS):
+        if user32.OpenClipboard(None):
+            break
+        time.sleep(0.02)
+    else:
+        return None
+    try:
+        h = user32.GetClipboardData(CF_DIB) if user32.IsClipboardFormatAvailable(CF_DIB) else None
+        p = kernel32.GlobalLock(h) if h else None
+        if not p:
+            return None
+        try:
+            return ctypes.string_at(p, kernel32.GlobalSize(h))
+        finally:
+            kernel32.GlobalUnlock(h)
+    finally:
+        user32.CloseClipboard()
 
-    if sys.platform != "win32":
+
+def _inicio_dos_pontos(dib: bytes) -> int | None:
+    """Onde acabam cabeçalho, máscaras e paleta. None se não é um DIB inteiro."""
+    if len(dib) < 40:
+        return None
+    tam, larg, alt, _planos, bits, compressao, _bytes, _x, _y, cores = struct.unpack_from("<IiiHHIIiiI", dib)
+    if tam < 40 or larg <= 0 or alt == 0 or bits not in (1, 4, 8, 16, 24, 32) or compressao not in (0, 3) or cores > 256:
+        return None
+    mascaras = 12 if compressao == 3 and tam == 40 else 0
+    paleta = (cores or (1 << bits)) if bits <= 8 else cores
+    inicio = tam + mascaras + paleta * 4
+    return inicio if inicio + ((larg * bits + 31) // 32) * 4 * abs(alt) <= len(dib) else None
+
+
+def dib_para_png(dib: bytes, destino: str) -> bool:
+    """Grava o DIB como PNG pelo GDI+ do próprio Windows (antes, um PowerShell escondido fazia isto)."""
+    inicio = _inicio_dos_pontos(dib)
+    if inicio is None or sys.platform != "win32":
         return False
-    env = dict(os.environ)
-    env["CO_DESTINO_PNG"] = destino
-    r = subprocess.run(
-        ["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-Command", _SALVAR_PNG],
-        capture_output=True, env=env, timeout=timeout,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-    )
-    return r.returncode == 0 and os.path.isfile(destino) and os.path.getsize(destino) > 0
+
+    class Entrada(ctypes.Structure):
+        _fields_ = [("versao", ctypes.c_uint32), ("cb", ctypes.c_void_p), ("a", ctypes.c_int), ("b", ctypes.c_int)]
+
+    g, vp = ctypes.WinDLL("gdiplus"), ctypes.c_void_p
+    g.GdiplusStartup.argtypes = [ctypes.POINTER(ctypes.c_size_t), ctypes.POINTER(Entrada), vp]
+    g.GdiplusShutdown.argtypes, g.GdiplusShutdown.restype = [ctypes.c_size_t], None
+    g.GdipCreateBitmapFromGdiDib.argtypes = [vp, vp, ctypes.POINTER(vp)]
+    g.GdipSaveImageToFile.argtypes = [vp, ctypes.c_wchar_p, ctypes.c_char_p, vp]
+    g.GdipDisposeImage.argtypes = [vp]
+    ficha = ctypes.c_size_t()
+    if g.GdiplusStartup(ctypes.byref(ficha), ctypes.byref(Entrada(1, None, 0, 0)), None) != 0:
+        return False
+    try:
+        mem = ctypes.create_string_buffer(dib, len(dib))  # vive até o GdipDisposeImage: o GDI+ lê os pontos daqui
+        img, base = vp(), ctypes.addressof(mem)
+        if g.GdipCreateBitmapFromGdiDib(base, base + inicio, ctypes.byref(img)) != 0:
+            return False
+        try:
+            return g.GdipSaveImageToFile(img, destino, uuid.UUID(_PNG).bytes_le, None) == 0
+        finally:
+            g.GdipDisposeImage(img)
+    finally:
+        g.GdiplusShutdown(ficha)
+
+
+def salvar_imagem_png(destino: str) -> bool:
+    """Grava a imagem da área de transferência em `destino` (PNG). False se não havia imagem."""
+    dib = ler_dib()
+    return bool(dib) and dib_para_png(dib, destino)

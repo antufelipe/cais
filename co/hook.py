@@ -161,9 +161,11 @@ def normalizar_evento(evento: Any, cli: str | None = CLI_PADRAO) -> dict[str, An
     for canonico, alternativo in (
         ("hook_event_name", "hookEventName"), ("session_id", "sessionId"), ("transcript_path", "transcriptPath"),
     ):
-        if not ev.get(canonico) and ev.get(alternativo):
+        if alternativo in ev:  # sai do evento: uma segunda passagem não pode repor o que a conferência do servidor tirou
             ev = dict(ev) if ev is evento else ev
-            ev[canonico] = ev[alternativo]
+            valor = ev.pop(alternativo)
+            if not ev.get(canonico) and valor:
+                ev[canonico] = valor
     if ev.get("hook_event_name") == "PermissionRequest":
         ev = dict(ev) if ev is evento else ev
         ev["hook_event_name"] = "Notification"
@@ -197,6 +199,22 @@ def _origem(session_id: str, source: str | None, ctx: Contexto) -> tuple[str, st
     if source in ("resume", "compact") or (alvo and session_id == alvo):
         return "resume", None
     return "novo", None
+
+
+_RECUSADOS: set[str] = set()
+
+
+def _transcript(evento: dict[str, Any], ctx: Contexto) -> str | None:
+    """O caminho informado, se for mesmo o da conversa (co/sessions.py:transcript_confiavel). Recusado, o app usa o esperado."""
+    caminho = evento.get("transcript_path")
+    if not caminho or ctx.cli != CLI_PADRAO:  # só o Claude guarda conversa que o app lê
+        return None
+    if sessions.transcript_confiavel(caminho, evento["session_id"]):
+        return caminho
+    if evento["session_id"] not in _RECUSADOS and len(_RECUSADOS) < 500:
+        _RECUSADOS.add(evento["session_id"])
+        _log_erro(f"transcript fora da pasta de conversas, ignorado: {str(caminho)[:300]!r}")
+    return None
 
 
 def _nome_hub(store: Store, hub_id: int | None) -> str | None:
@@ -393,13 +411,13 @@ def processar(
     evento = normalizar_evento(evento, ctx.cli)
     session_id = evento.get("session_id")
     tipo = evento.get("hook_event_name")
-    if not session_id or not tipo:
+    if not tipo or not sessions.id_valido(session_id):
         return None
     if tipo in EVENTOS_SUBAGENTE:
         _subagente(evento, store, ctx, session_id, tipo)
         return None
     cwd = evento.get("cwd")
-    transcript = evento.get("transcript_path")
+    transcript = _transcript(evento, ctx)
     hub_id = _hub_id(store, cwd, ctx)
     perm = permissoes(ctx.cli)
 
@@ -464,12 +482,14 @@ def _pesado(evento: dict[str, Any], store: Store, perm: Permissoes, hub_id: int 
     session_id = evento["session_id"]
     tipo = evento["hook_event_name"]
     transcript = evento.get("transcript_path")
-    if not transcript or not perm.espelho:
+    if not transcript or not perm.espelho or not sessions.transcript_confiavel(transcript, session_id):
         return
     sessao = store.sessao(session_id)
     if sessao is None:
         return
     longo = sessions.caminho_longo(Path(transcript))
+    if sessions.arquivo_alheio(store, longo, sessao.get("hub_id") or hub_id):  # de novo, na hora de usar: a pasta pode ter mudado
+        return
     feito = _espelhar(store, sessao, longo)
     if tipo != "Stop":
         return
@@ -498,7 +518,7 @@ def pos_processar(evento: dict[str, Any], store: Store, ctx: Contexto | None = N
     try:
         ctx = ctx or Contexto.do_ambiente()
         evento = normalizar_evento(evento, ctx.cli)
-        if not evento.get("session_id") or evento.get("hook_event_name") not in ("Stop", "SessionEnd"):
+        if not sessions.id_valido(evento.get("session_id")) or evento.get("hook_event_name") not in ("Stop", "SessionEnd"):
             return
         _pesado(evento, store, permissoes(ctx.cli), _hub_id(store, evento.get("cwd"), ctx))
     except Exception:  # noqa: BLE001

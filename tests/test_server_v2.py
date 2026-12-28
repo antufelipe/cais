@@ -10,7 +10,7 @@ from fastapi.testclient import TestClient
 from tests.base import TesteIsolado
 from tests.fakes import TOKEN, TesteApi, a, escrever_jsonl, u
 
-from co import config, launcher, sessions
+from co import chaves, config, launcher, sessions
 from co.server import TOKEN_HEADER, contexto_dos_headers, criar_app, valor_header
 
 
@@ -136,7 +136,7 @@ class PerfisNasAbasTests(TesteApi):
     def test_claude_padrao_leva_token_e_caps(self):
         t = self.abrir()
         lanc = self.app.state.terminais.lancados[-1]
-        self.assertEqual(lanc.env[launcher.ENV_HOOK_TOKEN], TOKEN)
+        self.assertEqual(lanc.env[launcher.ENV_HOOK_TOKEN], chaves.da_aba(TOKEN, lanc.tid))
         self.assertEqual(lanc.env[launcher.ENV_CLI], "claude")
         self.assertEqual((t["cli"], t["cli_nome"], t["caps"]["hooks"]), ("claude", "Claude Code", "completo"))
         self.assertEqual(t["titulo"], "A · Claude Code")

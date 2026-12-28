@@ -87,7 +87,8 @@ TEXTOS: dict[str, dict[str, str]] = {
         "d_assunto": (
             "Cria ou atualiza um cartão que o usuário vê no Modo Torre. Só muda o que você passar; texto vazio limpa. "
             "Use em trabalho de vários turnos ou quando precisar de uma decisão. pergunta (com opcoes) põe o cartão em "
-            "\"Esperando você\" e a resposta chega como mensagem nesta aba; espera é para terceiros (deploy, outra pessoa)."
+            "\"Esperando você\" e a resposta chega como mensagem nesta aba; espera é para terceiros (deploy, outra pessoa). "
+            "Cartão de outra aba aberta não muda: o Cais manda o seu pedido para ela pelo túnel."
         ),
         "p_consulta": "Palavras a achar (todas precisam aparecer).",
         "p_conversa": "Id da conversa (de buscar ou assuntos).",
@@ -160,7 +161,8 @@ TEXTOS: dict[str, dict[str, str]] = {
             "Creates or updates a card the user sees in Tower mode. Only what you pass changes; empty text clears it. "
             "Use it for work that spans several turns or when you need a decision. pergunta (with opcoes) puts the card "
             "in \"Waiting for you\" and the answer arrives as a message in this tab; espera is for third parties (a "
-            "deploy, someone else)."
+            "deploy, someone else). A card of another open tab does not change: Cais sends your request to that tab "
+            "through the tunnel."
         ),
         "p_consulta": "Words to find (all of them must appear).",
         "p_conversa": "Conversation id (from buscar or assuntos).",

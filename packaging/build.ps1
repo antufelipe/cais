@@ -10,14 +10,21 @@
 # (used only to pip-install the dependencies into the runtime), Inno Setup 6 (ISCC.exe).
 #
 # Usage (from the repository root):
-#   powershell -ExecutionPolicy Bypass -File packaging\build.ps1
-#   powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -PythonVersion 3.14.7 -SkipInstaller
+#   .\packaging\build.ps1
+#   .\packaging\build.ps1 -SkipInstaller
+#
+# What goes in is fixed: the Python archive is compared with the SHA-256 below before it is opened, and every package comes from
+# packaging\requirements.lock (exact version + hash; refresh it with packaging\travar.py). For another Python version, add its line.
 param(
-    [string]$PythonVersion = "3.14.7",
+    [string]$PythonVersion = "3.14.11",
     [string]$Iscc = "",
     [switch]$SkipInstaller
 )
 $ErrorActionPreference = "Stop"
+$pythonSha256 = @{
+    "3.14.11" = "52B9775FE08EB7344068FB2EA161482CD78FDCCBBE921603271CD60AAAEC5964"
+}
+if (-not $pythonSha256[$PythonVersion]) { throw "No SHA-256 on file for Python $PythonVersion (see `$pythonSha256 in build.ps1)." }
 $root = Split-Path $PSScriptRoot -Parent
 $work = Join-Path $PSScriptRoot ".work"
 $cache = Join-Path $work "cache"
@@ -57,7 +64,9 @@ if (-not (Test-Path $zip)) {
     Step "Downloading $zipName from python.org"
     Invoke-WebRequest -Uri "https://www.python.org/ftp/python/$PythonVersion/$zipName" -OutFile $zip -UseBasicParsing
 }
-Write-Host ("    SHA256 " + (Get-FileHash $zip -Algorithm SHA256).Hash)
+$zipHash = (Get-FileHash $zip -Algorithm SHA256).Hash
+Write-Host "    SHA256 $zipHash"
+if ($zipHash -ne $pythonSha256[$PythonVersion]) { throw "$zipName does not match the expected SHA-256. Delete $zip and find out why before going on." }
 Expand-Archive -Path $zip -DestinationPath $runtime -Force
 
 # 3. python3XX._pth: stdlib zip, runtime, site-packages, the app folder; enable site
@@ -68,9 +77,7 @@ Set-Content -Path $pth -Encoding ascii -Value @("python$tag.zip", ".", "Lib\site
 # 4. Dependencies (runtime only: httpx is for the test suite) + pip (the voice feature installs on demand)
 Step "Installing dependencies into the runtime"
 $site = Join-Path $runtime "Lib\site-packages"
-$req = Join-Path $work "requirements-runtime.txt"
-Get-Content (Join-Path $root "requirements.txt") | Where-Object { $_ -notmatch '^\s*httpx' } | Set-Content -Encoding ascii $req
-HostPy -m pip install --disable-pip-version-check --no-warn-script-location --target $site -r $req pip
+HostPy -m pip install --disable-pip-version-check --no-warn-script-location --require-hashes --no-deps --target $site -r (Join-Path $PSScriptRoot "requirements.lock")
 
 # 5. App files
 Step "Copying the app"
@@ -102,4 +109,6 @@ Step "Compiling installer"
 if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
 $out = Join-Path $dist "Cais-Setup-$version.exe"
 Write-Host ("    " + $out + "  " + [math]::Round((Get-Item $out).Length / 1MB, 1) + " MB")
-Write-Host ("    SHA256 " + (Get-FileHash $out -Algorithm SHA256).Hash)
+$outHash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
+Write-Host "    SHA256 $outHash"
+Set-Content -Path (Join-Path $dist "SHA256SUMS.txt") -Encoding ascii -Value "$outHash  Cais-Setup-$version.exe"

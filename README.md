@@ -74,11 +74,11 @@ Claude Code gets the full feature set. Codex, Cursor Agent, Gemini CLI and custo
 
 ## Download
 
-Get the installer **`Cais-Setup-2.2.17.exe`** from [GitHub Releases](https://github.com/antufelipe/cais/releases/latest). It installs per user, without admin rights, into `%LOCALAPPDATA%\Programs\Cais`, bundles its own Python runtime, and can add a desktop icon and register the [`cais://`](docs/protocol.md) link.
+Get the installer **`Cais-Setup-2.2.18.exe`** from [GitHub Releases](https://github.com/antufelipe/cais/releases/latest). It installs per user, without admin rights, into `%LOCALAPPDATA%\Programs\Cais`, bundles its own Python runtime, and can add a desktop icon and register the [`cais://`](docs/protocol.md) link.
 
 Requirements: Windows 10 or 11 (x64) with WebView2 (built into Windows 11 and Edge), and at least one agent on your `PATH`: `claude`, `codex`, `cursor-agent` or `gemini`. `git` is optional (only Check against git uses it).
 
-Your data lives outside any repository, in `%LOCALAPPDATA%\Cais`, and is kept on uninstall. When running from source, `Iniciar-Cais.ps1` also copies, on first run, the database of an older "Centro de Operações" install (`%LOCALAPPDATA%\CentroOperacoes\centro.db`) into the Cais folder, leaving the original untouched.
+Your data lives outside any repository, in `%LOCALAPPDATA%\Cais`, and is kept on uninstall. When running from source, `Iniciar-Cais.cmd` also copies, on first run, the database of an older "Centro de Operações" install (`%LOCALAPPDATA%\CentroOperacoes\centro.db`) into the Cais folder, leaving the original untouched.
 
 ## Build from source
 
@@ -87,7 +87,7 @@ git clone https://github.com/antufelipe/cais
 cd cais
 ```
 
-You need Python 3.12+. Setup, running, tests and the optional PowerShell launchers are in [Building from source](docs/building.md).
+You need Python 3.12+. Setup, running, tests and the launchers are in [Building from source](docs/building.md).
 
 ## Documentation
 
@@ -96,6 +96,7 @@ You need Python 3.12+. Setup, running, tests and the optional PowerShell launche
 - [Technical details](docs/technical-details.md): agents, data, hooks, titles, `CO_*` variables, limitations.
 - [Architecture](docs/architecture.md): how it works, security, API, database, modules.
 - [Building from source](docs/building.md).
+- [Cais and security software](docs/security-software.md): what runs on the machine, for antivirus and IT teams.
 
 ## License
 

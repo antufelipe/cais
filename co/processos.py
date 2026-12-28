@@ -12,7 +12,7 @@ from __future__ import annotations
 import ctypes
 import os
 import shutil
-from typing import Iterable
+from typing import Any, Iterable
 
 TH32CS_SNAPPROCESS = 0x00000002
 
@@ -41,9 +41,38 @@ if os.name == "nt":
     _k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(_PROCESSENTRY32W)]
     _k32.Process32NextW.restype = wintypes.BOOL
     _k32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _k32.CreateJobObjectW.argtypes, _k32.CreateJobObjectW.restype = [ctypes.c_void_p, wintypes.LPCWSTR], wintypes.HANDLE
+    _k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    _k32.TerminateJobObject.argtypes = [wintypes.HANDLE, wintypes.UINT]
     _INVALIDO = ctypes.c_void_p(-1).value
 else:  # pragma: no cover — o app só roda no Windows
     _k32 = None
+
+
+class Grupo:
+    """Um processo e tudo o que ele abrir (Job Object do Windows): `encerrar()` fecha o grupo inteiro e nada além dele.
+
+    É o jeito do próprio Windows de limpar os filhos, sem `taskkill` e sem procurar processo por PID. Tolerante a falha."""
+
+    def __init__(self, proc: Any) -> None:
+        self._job = None
+        alca = getattr(proc, "_handle", None)
+        if _k32 is None or not alca:
+            return
+        job = _k32.CreateJobObjectW(None, None)
+        if job and _k32.AssignProcessToJobObject(job, int(alca)):
+            self._job = job
+        elif job:
+            _k32.CloseHandle(job)
+
+    def encerrar(self) -> bool:
+        return bool(self._job and _k32.TerminateJobObject(self._job, 1))
+
+    def soltar(self) -> None:
+        """Fecha só a alça: o que ainda roda continua."""
+        if self._job:
+            _k32.CloseHandle(self._job)
+            self._job = None
 
 
 def snapshot() -> list[tuple[int, int, str]] | None:

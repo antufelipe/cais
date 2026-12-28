@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 from datetime import datetime
 from unittest import mock
@@ -265,9 +266,41 @@ class AssuntosTests(BaseTorre):
         self.assunto(assunto="a", titulo="Tema", proximo="p1")
         outra = self.abrir()["tid"]
         self.assertFalse(self.eu("GET", "assuntos", outra).json()["assuntos"][0]["desta_conversa"])
+        self.cli.delete(f"/api/terminais/{self.tid}")  # a dona fechou: quem retoma o assunto continua o cartão
         self.assunto(outra, assunto="a", proximo="p2")
         lista = self.cli.get("/api/torre").json()["assuntos"]
         self.assertEqual([(x["proximo"], x["titulo"]) for x in lista], [("p2", "Tema")])
+
+    def test_cartao_de_outra_aba_aberta_vira_pedido_a_ela(self):
+        self.assunto(assunto="a", titulo="Tema", proximo="p1", pergunta="Sigo?")
+        outra = self.abrir()["tid"]
+        cartao = lambda: [(x["proximo"], x["pergunta"], x["coluna"]) for x in self.cli.get("/api/torre").json()["assuntos"]]
+        r = self.eu("POST", "assunto", outra, json={"assunto": "a", "fechar": True})
+        self.assertEqual((r.status_code, cartao()), (409, [("p1", "Sigo?", "voce")]), "sem canal em comum: nada muda")
+        self.cli.post("/api/grupos-abas", json={"membros": [{"tid": t, "posicao": i} for i, t in enumerate((self.tid, outra))]})
+        r = self.eu("POST", "assunto", outra, json={"assunto": "a", "proximo": "p2", "fechar": True})
+        self.assertEqual((r.status_code, r.json()["mudou"], r.json()["pedido_enviado_para"]), (200, False, self.tid[:6]), r.text)
+        self.assertEqual(cartao(), [("p1", "Sigo?", "voce")])
+        canal = self.cli.get("/api/tunel/canais").json()[0]["id"]
+        m = self.cli.get(f"/api/tunel/canais/{canal}/mensagens").json()
+        self.assertIn("Tema", json.dumps(m, ensure_ascii=False))
+        self.assertEqual(self.terminais()[self.tid]["tunel_pendentes"], 1)
+        self.assertEqual(self.eu("POST", "assunto", outra, json={"assunto": "a"}).json()["proximo"], "p1", "só olhar não manda pedido")
+        self.assertEqual(self.terminais()[self.tid]["tunel_pendentes"], 1)
+        self.assunto(assunto="a", proximo="p2")  # a dona muda
+        self.assertEqual(cartao()[0][0], "p2")
+
+    def test_dona_reaberta_em_outra_aba_continua_dona(self):
+        self.assunto(assunto="a", titulo="Tema", proximo="p1")
+        self.cli.delete(f"/api/terminais/{self.tid}")
+        escrever_jsonl(sessions.transcript_esperado(str(self.pasta_hub), self.sid), [u("oi")])
+        reaberta, terceira = self.abrir(modo="resume", session_id=self.sid)["tid"], self.abrir()["tid"]
+        self.cli.post("/api/grupos-abas", json={"membros": [{"tid": t, "posicao": i} for i, t in enumerate((reaberta, terceira))]})
+        r = self.eu("POST", "assunto", terceira, json={"assunto": "a", "proximo": "p2"})
+        self.assertEqual((r.status_code, r.json().get("pedido_enviado_para")), (200, reaberta[:6]), r.text)
+        self.assertEqual(self.cli.get("/api/torre").json()["assuntos"][0]["proximo"], "p1")
+        self.assunto(reaberta, assunto="a", proximo="p3")
+        self.assertEqual(self.cli.get("/api/torre").json()["assuntos"][0]["proximo"], "p3")
 
     def test_outro_projeto_nao_ve_nem_mexe(self):
         self.assunto(assunto="a", titulo="Tema", proximo="p1")
@@ -337,6 +370,18 @@ class PonteTests(BaseTorre):
                           json={"session_id": self.sid, "snapshot": {"assuntos": {"cartoes": cartoes}, **k}})
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()
+
+    def test_ponte_so_mexe_nos_cartoes_da_propria_conversa(self):
+        self.snap([{"id": "x", "titulo": "X", "status": "aberto"}, {"id": "y", "titulo": "Y", "status": "aberto"}])
+        outra = self.abrir()["tid"]
+        def ponte(sid, cartoes):
+            self.assertEqual(self.cli.post("/api/torre/ponte", headers={"X-CO-Tid": outra}, json={
+                "session_id": sid, "snapshot": {"assuntos": {"cartoes": cartoes}}}).status_code, 200)
+            return sorted(x["titulo"] for x in self.cli.get("/api/torre").json()["assuntos"])
+        self.assertEqual(ponte(self.sid, [{"id": "x", "titulo": "Trocado", "status": "aberto"}]), ["X", "Y"])
+        # depois de um /clear na aba, a conversa nova é dela
+        self.hook(outra, "SessionStart", "depois-do-clear", source="clear")
+        self.assertEqual(ponte("depois-do-clear", [{"id": "z", "titulo": "Z", "status": "aberto"}]), ["X", "Y", "Z"])
 
     def test_cartoes_do_plugin_e_a_volta(self):
         c = {"id": "deploy", "titulo": "Deploy", "status": "aberto", "pergunta": "por que o deploy cai?", "achados": ["porta errada"],

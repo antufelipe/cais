@@ -52,12 +52,10 @@ Nothing else is needed. `git` is **optional**: only Bordo's **Check against git*
 
 ## 4. Install and open
 
-- **Installer:** download `Cais-Setup-2.2.17.exe` from [GitHub Releases](https://github.com/antufelipe/cais/releases/latest) and run it. It installs for your user only (no admin), brings its own Python, and offers a desktop icon and the `cais://` registration. No Python install is needed.
-- **From source:** clone the repository and follow [Building from source](building.md). For everyday use from source, run `.\Iniciar-Cais.ps1` (or double-click `Iniciar-Cais.cmd`) in the repository root: the first time it creates `.venv` and installs the dependencies, then it just opens the app, with no console. It warns if it finds no known agent on the `PATH`.
+- **Installer:** download `Cais-Setup-2.2.18.exe` from [GitHub Releases](https://github.com/antufelipe/cais/releases/latest) and run it. It installs for your user only (no admin), brings its own Python, and offers a desktop icon and the `cais://` registration. No Python install is needed.
+- **From source:** clone the repository and follow [Building from source](building.md). For everyday use from source, double-click `Iniciar-Cais.cmd` in the repository root: the first time it creates `.venv` and installs the dependencies, then it just opens the app, with no console. It warns if it finds no known agent on the `PATH`.
 
-**Shortcut and toast click.** `.\Iniciar-Cais.ps1 -Atalho` creates a "Cais" desktop shortcut and registers the `cais://` protocol for your user only (`HKCU\Software\Classes\cais`, no admin): that's what makes a click on a Windows toast open the right tab. To undo: `.\Iniciar-Cais.ps1 -RemoverProtocolo` (removes just that registration and doesn't open the app). If you move the app folder, run `-Atalho` again.
-
-If PowerShell blocks the script (`execution policy`), run once: `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or use the `.cmd`.
+**Shortcut and toast click.** `.\Iniciar-Cais.cmd --atalho` creates a "Cais" desktop shortcut and registers the `cais://` protocol for your user only (`HKCU\Software\Classes\cais`, no admin): that's what makes a click on a Windows toast open the right tab. To undo: `.\Iniciar-Cais.cmd --remover-protocolo` (removes just that registration and doesn't open the app). If you move the app folder, run `--atalho` again.
 
 The app listens only on `127.0.0.1` and requires a token generated at every start; closing the window stops the server and asks each agent to exit before closing its terminal.
 
@@ -188,13 +186,13 @@ To start from scratch, close the app and delete `%LOCALAPPDATA%\Cais`.
 | The agent shows as "not found" in the menu | it's not on the app's `PATH`: check `<command> --version` in a new PowerShell and restart the app. For Claude Code installed elsewhere, set `CO_CLAUDE_BIN` to its path |
 | The tab opens the terminal but the agent doesn't show | run the agent command by hand in the tab's terminal to see the error; for a custom command, check it under **Custom command… → Edit** |
 | A Cursor or Gemini tab doesn't show "working" | expected: those agents are basic (see section 2) |
-| The script doesn't run (`execution policy`) | `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`, or use `Iniciar-Cais.cmd` |
+| The antivirus blocks or closes Cais | don't turn it off: see [Cais and security software](security-software.md), written for you and for the IT team |
 | Resume says "No conversation found" | the conversation was opened under another Claude Code account or config folder; check `CLAUDE_CONFIG_DIR` |
 | The Claude Code tab doesn't change state | look at `%LOCALAPPDATA%\Cais\hook.log`; as a test, restart the app with `CO_HOOK_MODO=exec` |
 | Blank window | open in browser mode and look at the console (F12); check that WebView2 is installed |
 | The tab keeps the start of the prompt as its name | the title by subject takes a few seconds (more on a loaded machine); see `%LOCALAPPDATA%\Cais\titulo.log` — every attempt is logged |
 | The attachment went to another folder | without permission to create `C:\Cais`, the app uses `%LOCALAPPDATA%\Cais\anexos`; to choose, set `CO_ANEXOS_DIR`. The attachment notice has "Show in folder" |
 | Paste does nothing | the clipboard has no text or image (the app tells you); if it's text from an app with its own format, copy it again as text |
-| Clicking the Windows toast doesn't open the tab | the `cais://` protocol isn't registered or points to another folder: run `.\Iniciar-Cais.ps1 -Atalho` again. With Cais closed, the click just opens the app |
+| Clicking the Windows toast doesn't open the tab | the `cais://` protocol isn't registered or points to another folder: run `.\Iniciar-Cais.cmd --atalho` again. With Cais closed, the click just opens the app |
 | A conversation runs in the background (`claude --bg`) | the tab opens it with `claude attach`, and its state comes from what Claude writes to disk. Closing the tab or Cais only detaches: the conversation keeps working. After Cais restarts, that conversation keeps the old address of the tunnel: `pares`, `enviar` and topic cards only work again in a new or resumed conversation |
 | A tab says the server disconnected | the app reconnects by itself; if the server restarted, it restores the tabs (or offers to reopen them, with "pick up where I left off" off) |

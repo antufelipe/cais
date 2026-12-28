@@ -196,7 +196,7 @@
   }
 
   // =====================================================================
-  // Bordo › Provas: o que sustenta o "terminei" (só o que o agente rodou de verdade)
+  // Bordo › Provas: o que sustenta o "terminei": o que o agente rodou de verdade e, à parte, o que um bot declarou
   // =====================================================================
   const ICONE_PROVA = { ok: "check", falhou: "alert", incerto: "info" };
   function secaoProvas({ t, r }) {
@@ -210,7 +210,7 @@
         el("span", { class: "prova-tipo" }, tx(`prova_${x.tipo}`)),
         el("span", { class: "prova-cmd bo-mono" }, x.comando),
         el("time", { class: "bo-hora", datetime: x.ts }, horaDe(x.ts)),
-        el("span", { class: "prova-res" }, tx(`provaRes_${x.resultado}`) + (x.antes_da_edicao ? ` · ${tx("provaAntes")}` : ""))))));
+        el("span", { class: "prova-res" }, tx(`provaRes_${x.resultado}`) + (x.antes_da_edicao ? ` · ${tx("provaAntes")}` : "") + (x.origem === "externa" ? ` · ${tx("provaDeclarada", { nome: x.por || "OpenBot" })}` : ""))))));
     }
     if ((p.sem_teste || p.itens.length) && p.outros?.length) {
       nos.push(el("details", { class: "bo-hist provas-outros" }, el("summary", {}, txp("provasOutros", p.outros.length)),

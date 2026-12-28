@@ -9,7 +9,7 @@ window (pywebview) ── HTTP/WS 127.0.0.1 + token ──> FastAPI (co/server.p
                                                      │
                      ConPTY (pywinpty) <─────────────┘  co/pty_bridge.py
                         │  env CO_TID, CO_HUB_ID, CO_ORIGEM, CO_CLI, CO_HOOK_TOKEN…
-     powershell.exe -NoExit -EncodedCommand "function global:__co_fim {…}; & <profile command line>; __co_fim"
+     powershell.exe -NoExit -Command "function global:__co_fim {…}; & <profile command line>; __co_fim"
                         │
           (Claude Code only) hooks ── http ──> POST /api/hook ──> co/hook.processar ──> centro.db
                         │                                        └─ FIFO queue ──> hook.pos_processar (backup, checkpoint, title, search)
@@ -42,12 +42,19 @@ window (pywebview) ── HTTP/WS 127.0.0.1 + token ──> FastAPI (co/server.p
 - **Toolkit** (`toolkit/`, a Claude Code plugin named `cais`, loaded with `--plugin-dir` only in Claude Code conversations): carries the `titulo-da-sessao` skill. `claude plugin validate toolkit` checks the manifest.
 - **Tunnel** (`co/tunel.py`, `co/tunel_mcp.py`, `co/tunel_registro.py`): channels, members and messages live in the database; `tunel_mcp.py` is a stdio MCP server (standard library only, no import of the `co` package) that each agent launches with the app's Python. Claude Code gets it via `--mcp-config <data>\tunel\mcp-<tab>.json`, Codex via `-c mcp_servers.cais.*` on the tab's command line, Cursor and Gemini via an opt-in entry in their global config. See [Tunnel](tunnel.md).
 - **Initial message** (Continue topic, always Claude Code): passed as a positional argument. PowerShell 5.1 doesn't escape double quotes when calling a native executable, so the prompt is one line with no `"`, no leading `-` and no trailing `\`; the variable text goes in the file.
-- **Closing a tab** sends Ctrl+C twice to the agent (triggers Claude Code's `SessionEnd`) and only then ends the process. Only ✕ counts as "closed by the user"; closing the app or a crash leaves the tab in the reopen offer.
+- **Closing a tab** sends Ctrl+C twice to the agent (triggers Claude Code's `SessionEnd`) then `exit` to the tab's PowerShell, and ends the process only if it is still there. Only ✕ counts as "closed by the user"; closing the app or a crash leaves the tab in the reopen offer.
 - **Claude Code session variables** (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`…) are removed from every tab's environment; otherwise opening the app from inside a Claude Code terminal would make the child agent exit at once.
 
 ## Security
 
-- The server listens only on `127.0.0.1`. Every call (including `/api/hook`) requires the token generated at startup (`X-CO-Token` header or `?token=`), and the WebSocket also checks `Origin`. The one exception is `/api/membro/*`, which takes only a member token (next item).
+- The server listens only on `127.0.0.1` and answers only to that host name (`127.0.0.1:<port>` or `localhost:<port>`), so a website that points its own domain at your machine reads nothing. Every API call needs a key (`X-CO-Token` header or `?token=`), and the WebSocket also checks `Origin`. There is one key per use (`co/chaves.py`):
+  - **main**: generated at startup, opens everything and lives only in the Cais window. It is never written to a file or put in a tab's environment, so an agent can't approve its own permission request or type into another tab.
+  - **tab** (`CO_HOOK_TOKEN`): derived from the main one for that tab (HMAC). It opens only the hook and tunnel routes (`/api/hook*`, `/api/tunel/eu/*`, `/api/tunel/mensagens`, `/api/torre/eu/*`, `/api/torre/ponte`), and only on behalf of that tab. The hook route also checks what the event says: with this key, the Project, the agent and the origin come from the open tab, not from the headers, and an event about a known conversation that is not the tab's is dropped (a `/resume` inside the tab is registered by `SessionStart`, which doesn't come through HTTP). After the tab closes, it can speak only about its own conversation (which may go on in the background), and once another tab has reopened that conversation, only its end is accepted. The conversation id must be plain letters, digits, `-` and `_`, and `transcript_path` is used only when it is the one already registered, or sits in the conversation folder of the tab's own directory, and is `…/projects/<folder>/<that id>.jsonl` (local, not a link).
+  - **focus** (`instancia.json`): only brings the window forward.
+  - **entry** (browser mode): the address opened in the browser carries a one-use code, valid for 10 minutes, instead of the main key, so the key never stays in the browser history.
+  - **member**: `/api/membro/*` takes only this one (see the Cais tools item below).
+- The page has a Content-Security-Policy: only the app's own script files run. Text from an agent never becomes code, and there is no `innerHTML` with conversation text either.
+- These keys keep an agent or a website from taking over Cais. They don't protect against a malicious program already running as you: that program can read your files and your processes directly.
 - OpenBot team (`co/openbot.py`): the backend is a loopback-only proxy to OpenBot's local scripts API (`http://127.0.0.1:<port>`, no system proxy, never an `Origin` header; a `url` file pointing elsewhere is refused). OpenBot's token never reaches the front end, the log, WebSocket frames or error messages; in "auto" mode it isn't stored at all. See [OpenBot team](openbot.md).
 - Cais tools for external agents (`co/membros.py`, `co/ferramental.py`, `co/cais_mcp.py`): `/api/membro/*` is the only prefix the startup-token middleware skips. Each of those routes requires a **member** token (`X-Cais-Membro` or `Authorization: Bearer`, never `?token=`), stored as a SHA-256 hash, scoped by level (leitura < conversa < controle) and projects, revocable, with an hourly cap and an activity log.
   - The main token gets 401 there, and a member token gets 401 everywhere else, including `/api/membros/*` management.
@@ -55,7 +62,7 @@ window (pywebview) ── HTTP/WS 127.0.0.1 + token ──> FastAPI (co/server.p
   - The welcome kit writes only to `<OpenBot agents>/<id>/.agents/skills/cais`, `.claude/skills/cais` and `.cais/membro.json`, and never to OpenBot's own configuration. See [OpenBot team › Cais tools](openbot.md#cais-tools-for-openbot-agents-ferramental-do-cais).
 - `abrir-externo` accepts only `http(s)`, folders of registered Projects and the attachments written in this run (as `arquivo`, only PDF, images and common documents), and refuses paths with `cmd.exe` metacharacters for VS Code.
 - **Read-only git (`co/git_leitura.py`)**: each command is an argument list (never a shell) with `--no-pager --no-optional-locks --literal-pathspecs -c core.fsmonitor=false`; diffs use `--no-ext-diff --no-textconv` and the plumbing `diff-index`, because porcelain `git diff` rewrites `.git/index` even with `--no-optional-locks`. Variables that would redirect git (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_EXTERNAL_DIFF`…) are removed; `GIT_TERMINAL_PROMPT=0`. The folder comes from the tab launch (never from the front end); the diff path goes through `caminho_seguro` (relative, inside the root, outside `.git`) and after `--`. Output is capped (2 MB, 500 entries; 256 KB per diff) with a 5 s timeout per command. `clean`/`smudge` filters defined in the repository's own config still apply, as in any `git status`.
-- **`cais://` handler (`co/protocolo.py`)**: it receives outside text, so it accepts only `cais://aba/<tid>` (tid = 12 hex, the whole URL matched by regex; extra arguments refused) and nothing from the URL becomes a path or command. It reads `<data>\instancia.json` (port, token and pid written by the app on start and deleted on exit), hands the foreground right to Cais (`AllowSetForegroundWindow`) and calls `POST /api/protocolo/focar` on `127.0.0.1` with the token. With no live instance (no file, dead pid, refused connection, 401 or 404) it opens Cais on that data folder with no parameters; an instance that accepted the connection but didn't answer doesn't get a second Cais next to it. The registry value is `"<venv>\Scripts\pythonw.exe" "<app>\co\protocolo.py" --data-dir "<data>" "%1"` under `HKCU\Software\Classes\cais` (no admin). Register and remove never touch a `cais://` whose command doesn't have exactly that shape. The toast only carries the `launch` link when the registration points to this handler and to the data folder of the instance raising it. See [`cais://`](protocol.md).
+- **`cais://` handler (`co/protocolo.py`)**: it receives outside text, so it accepts only `cais://aba/<tid>` (tid = 12 hex, the whole URL matched by regex; extra arguments refused) and nothing from the URL becomes a path or command. It reads `<data>\instancia.json` (port, focus key and pid written by the app on start and deleted on exit), hands the foreground right to Cais (`AllowSetForegroundWindow`) and calls `POST /api/protocolo/focar` on `127.0.0.1` with the token. With no live instance (no file, dead pid, refused connection, 401 or 404) it opens Cais on that data folder with no parameters; an instance that accepted the connection but didn't answer doesn't get a second Cais next to it. The registry value is `"<venv>\Scripts\pythonw.exe" "<app>\co\protocolo.py" --data-dir "<data>" "%1"` under `HKCU\Software\Classes\cais` (no admin). Register and remove never touch a `cais://` whose command doesn't have exactly that shape. The toast only carries the `launch` link when the registration points to this handler and to the data folder of the instance raising it. See [`cais://`](protocol.md).
 
 ## Internal names
 
@@ -77,13 +84,13 @@ The product name lives in one place: `config.NOME_PRODUTO` / `config.TAGLINE` (t
 
 ## API
 
-Every HTTP route requires the token generated at startup, in the `X-CO-Token` header or in `?token=`, except `/api/membro/*` (member token only; see [OpenBot team › Cais tools](openbot.md#cais-tools-for-openbot-agents-ferramental-do-cais)). The WebSocket gets the token through `?token=` (browsers don't send custom headers on WebSockets) and checks `Origin`. The main routes:
+Every HTTP route requires the main key, in the `X-CO-Token` header or in `?token=` (the hook and tunnel routes also take the key of the calling tab), except `/api/membro/*` (member token only; see [OpenBot team › Cais tools](openbot.md#cais-tools-for-openbot-agents-ferramental-do-cais)). The WebSocket gets the token through `?token=` (browsers don't send custom headers on WebSockets) and checks `Origin`. The main routes:
 
 | Route | Use |
 |---|---|
 | `GET /api/saude` | `{ok, inicio, versao, produto: "Cais"}` (disconnect notice) |
 | `POST /api/protocolo/focar` | `{tid}` (12 hex; anything else 400): click on a Windows toast via `cais://aba/<tid>`. Focuses the window hosting the tab (detached, loose or by group; otherwise the main one, restoring it if minimized) and publishes `{tipo: "ativar_aba", tid, janela}` on push; only that window activates the tab (`janela` missing = main). Unknown tab: `{ok: false, motivo: "aba_nao_encontrada"}` and only the main window comes forward |
-| `POST /api/hook` | agent hook event (JSON body; tab/Project/CLI in headers `X-CO-Tid`, `X-CO-Hub`, `X-CO-Origem`, `X-CO-Alvo`, `X-CO-Cli`; empty header or literal `$VAR` = missing). Answers `sessionTitle` only for Claude Code; otherwise `{}` |
+| `POST /api/hook` | agent hook event (JSON body; tab/Project/CLI in headers `X-CO-Tid`, `X-CO-Hub`, `X-CO-Origem`, `X-CO-Alvo`, `X-CO-Cli`; empty header or literal `$VAR` = missing; up to 32 MB). Answers `sessionTitle` only for Claude Code; otherwise `{}` |
 | `GET /api/clis` | `[{id, nome, comando, disponivel, personalizado, modos, caps}]`; `caps` = `{id_controlavel, retomar, bifurcar, hooks: "completo"\|"basico", ler_conversa, bifurcar_em_turno, busca, titulo_remoto}` |
 | `GET/POST /api/clis/personalizados`, `PUT/DELETE /api/clis/personalizados/{id}` | custom commands (`{nome, comando, processos}`); responses carry `perfil_id` = `personalizado-<id>`. Invalid → 400, missing → 404 |
 | `GET/POST /api/hubs`, `PUT/DELETE /api/hubs/{id}` | Projects: `{nome, pasta, subpasta?, cli_padrao?}`; `cli_padrao` validated against the profiles (`""`/`null` clears) |
@@ -135,7 +142,7 @@ Set by the app in each tab (don't set by hand):
 | `CO_HUB_ID` | Project id |
 | `CO_ORIGEM`, `CO_SESSAO_ALVO` | how the tab was opened and the target conversation (resume/duplicate) |
 | `CO_CLI` | agent profile id |
-| `CO_HOOK_TOKEN` | http hook token (`X-CO-Token` header) |
+| `CO_HOOK_TOKEN` | key of this tab, for the http hooks and the tunnel (`X-CO-Token` header). Doesn't open the rest of the API |
 | `CO_HOOK_PORTA` | server port (informative; also used by the tunnel MCP server) |
 | `CO_IDIOMA` | app language (`pt-BR` or `en`); the tunnel MCP server talks to the agent in it |
 
@@ -210,7 +217,11 @@ New columns and tables come through idempotent migrations (`ALTER TABLE … ADD 
 | `co/push.py` | push to the front end (SSE at `GET /api/eventos/stream`) |
 | `co/avisos.py` | native notifications (flash, WinRT toast with `launch="cais://aba/<tid>"`, reminder) |
 | `co/selo.py` | numeric badge on the taskbar button |
-| `co/icone.py` | window/taskbar icon and AppUserModelID |
+| `co/icone.py` | window/taskbar icon, AppUserModelID and the desktop shortcut |
+| `co/toast.py` | the WinRT notification called from the app itself, with no PowerShell |
+| `co/chaves.py` | one local API key per use: main, tab and focus |
+| `co/privado.py` | makes the attachments folder readable only by the user |
+| `co/diario.py` | `terminais.log`: when each terminal process opened and closed |
 | `co/protocolo.py` | `cais://` protocol: `instancia.json`, handler and HKCU registration |
 | `co/voz.py` | voice: on-demand install (`pip --target`), model download, capture (sounddevice) and transcription (faster-whisper), imported only with voice on |
 | `co/voz_parser.py` | voice command: "Cais" prefix, verbs and fuzzy match (rapidfuzz, or difflib without it) against live names; no LLM |

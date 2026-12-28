@@ -124,13 +124,14 @@ Each level includes the previous ones. All checks run on the server: the agent c
 |---|---|
 | **Leitura** (default) | `estrutura()`, `torre()`, `novidades()`, `aba(tid)`, `ler(tid, n)`, `evidencias(tid)`, `tarefas(tid)`, `bordo(tid \| projeto)`, `buscar(texto)`, `ler_conversa(id)`, `aguardar_mudanca(tid?, timeout_s)` |
 | **Conversa** | `pares()`, `enviar(para, texto)`, `mensagens()`, `aguardar()`, `assunto(…, tid?)` (a card of its own in the Tower, with a question for you; with `tid` it links to that tab), `avisar_me(eventos)` and `parar_avisos()` (Cais messages the bot when a tab finishes or needs you) |
-| **Controle** | `escrever(tid, texto, fila?, revisao?, validade_min?, chave?)`, `cancelar(id)`, `abrir_aba(projeto, cli, pasta?, tarefa?)`, `interromper(tid)`; `responder_pedido(tid, pedido, opcao)` only with the separate switch |
+| **Controle** | `registrar_prova(tid, comando, resultado, log)`, `escrever(tid, texto, fila?, revisao?, validade_min?, chave?)`, `cancelar(id)`, `abrir_aba(projeto, cli, pasta?, tarefa?)`, `interromper(tid)`; `responder_pedido(tid, pedido, opcao)` only with the separate switch |
 
 Guards that always apply:
 - **Projects.** A list per member: by default every project for reading, none for control. A tab outside the reading list doesn't exist for the member (404).
 - **Hourly limit.** 120 actions that change something per member per hour (`membros.LIMITE_HORA`), on top of the tunnel limits (per minute, per peer, hop counter) and the channel pause.
 - **Marker.** Everything the bot writes into a tab or sends through the tunnel starts with `[OpenBot · <Nome>]`.
 - **Dialogs.** `escrever` and `interromper` refuse when the tab is working, waits for a permission, shows a TUI menu, has text typed by the user, or the user typed in the last 4 s. The server has no xterm buffer, so menus and the **folder trust dialog** are read from the ANSI-stripped PTY tail (`dialogo_na_tela`), and an old dialog still in the tail also blocks. Nothing ever answers the trust dialog.
+- **`registrar_prova`.** Records in Bordo a test the bot ran elsewhere, with the bot's name and "not checked by Cais". It never counts as the agent's own test: the "edited without a test" warning stays.
 - **`responder_pedido`.** Off by default, Controle and an allowed project only, and only through requests Cais is holding (`pendentes.decidir`, Chat mode open). It never sends keystrokes.
 - **`abrir_aba`.** Only `modo=novo` with a built-in agent (`claude`, `codex`, `cursor-agent`, `gemini`); never a custom command or shell; `pasta` is a workspace alias.
 
@@ -154,7 +155,7 @@ The kit, per agent:
 5. writes `.cais/cais.cmd`, a shortcut to the same tools from the command line, so a bot without the MCP server can use everything (`cais.cmd ajuda`). Text with more than one line goes through standard input (`texto=-`): Windows' `cmd` only passes the first line, so Cais refuses it instead of sending half a message;
 6. sends an introduction message (optional, on by default): what Cais is and what to try first.
 
-Cais writes only to those three folders and refuses an agent whose folder doesn't exist yet. The agents base folder is `OPENBOT_AGENTS_DIR` or `~/OpenBot/Agents` (tests and the smoke run use temporary folders).
+Cais writes only its own files in those three folders, leaves anything else there alone, and refuses an agent whose folder doesn't exist yet or where one of these folders is a link to another place. The agents base folder is `OPENBOT_AGENTS_DIR` or `~/OpenBot/Agents` (tests and the smoke run use temporary folders).
 
 - **Detection.** After each successful agent list, the room compares agents with members. An agent without the kit gets a "Sem o kit" badge and a **Dar boas-vindas** button on its card, and the room header shows "N bots novos sem o kit".
 - **Preferences** (Preferences › OpenBot, and the panel's "Bots novos" section): *Kit de boas-vindas para bots novos* = **Perguntar** (default) or **Automático**; *Nível padrão* = Leitura (default), Conversa or Controle.
@@ -162,7 +163,7 @@ Cais writes only to those three folders and refuses an agent whose folder doesn'
   - **Controle is never applied without a project list:** the bot gets Conversa and the warning "falta escolher projetos". The same holds for a manual kit without projects.
 - **Up to date.** The kit is compared by content with the version in the running Cais. An older one is refreshed at startup, and the panel shows **Update kit** if that couldn't be done.
 - **Orphans.** A member whose agent disappeared from a successful agent list is marked orphan (never while OpenBot is closed). It can be revoked.
-- **Revoke** invalidates the token and deletes `membro.json`. After a second confirmation it also removes both skill folders.
+- **Revoke** invalidates the token and deletes `membro.json`. After a second confirmation it also removes the skill from both folders (a folder stays if the agent kept files of its own in it).
 
 ### The MCP in OpenBot
 

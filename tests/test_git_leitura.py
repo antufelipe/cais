@@ -213,11 +213,11 @@ class LeituraTests(TesteIsolado):
 
         mortos = []
         with mock.patch("co.git_leitura.subprocess.Popen", Lento), \
-                mock.patch("co.git_leitura._matar_arvore", side_effect=mortos.append), \
+                mock.patch("co.git_leitura._matar_arvore", side_effect=lambda p, _g: mortos.append(p)), \
                 self.assertRaises(git_leitura.ErroGit) as cm:
             git_leitura.conferir(str(self.repo))
         self.assertEqual(cm.exception.motivo, "tempo")
-        self.assertEqual(len(mortos), 1, "o lançador Git/cmd/git.exe e o git de verdade morrem juntos (/T)")
+        self.assertEqual(len(mortos), 1, "o lançador Git/cmd/git.exe e o git de verdade morrem juntos")
 
     def test_prazo_total_da_conferencia(self):
         with mock.patch.object(git_leitura, "TIMEOUT_TOTAL_S", -1), self.assertRaises(git_leitura.ErroGit) as cm:

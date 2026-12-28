@@ -20,6 +20,8 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
+from co import processos
+
 TIMEOUT_S = 5.0  # por comando
 TIMEOUT_TOTAL_S = 10.0  # uma conferência inteira (seis comandos) nunca passa disto
 MAX_SAIDA = 2 * 1024 * 1024  # status/numstat/log
@@ -59,15 +61,10 @@ def _env() -> dict[str, str]:
     return env
 
 
-def _matar_arvore(proc: subprocess.Popen) -> None:
+def _matar_arvore(proc: subprocess.Popen, grupo: processos.Grupo) -> None:
     """O git do Windows costuma ser Git/cmd/git.exe, um lançador: matar só ele deixaria o git de verdade
-    vivo, segurando o pipe. /T leva os filhos junto (só o processo que este módulo abriu)."""
-    if os.name == "nt":
-        try:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=SEM_JANELA, timeout=3)
-        except (OSError, subprocess.SubprocessError):
-            pass
+    vivo, segurando o pipe. O grupo leva os filhos junto (só o que este módulo abriu)."""
+    grupo.encerrar()
     try:
         proc.kill()
     except OSError:
@@ -98,6 +95,7 @@ def rodar(pasta: str, args: list[str], limite: int = MAX_SAIDA, ok: tuple[int, .
         raise ErroGit("sem_git") from exc
     except OSError as exc:  # pasta sumiu, sem permissão
         raise ErroGit("falha", str(exc)) from exc
+    grupo = processos.Grupo(proc)
     saida = bytearray()
     erro = bytearray()
     cortado = threading.Event()
@@ -111,7 +109,7 @@ def rodar(pasta: str, args: list[str], limite: int = MAX_SAIDA, ok: tuple[int, .
             saida.extend(bloco[:max(0, falta)])
             if len(saida) > limite:
                 cortado.set()
-                _matar_arvore(proc)
+                _matar_arvore(proc, grupo)
                 return
 
     def ler_erro() -> None:
@@ -128,7 +126,7 @@ def rodar(pasta: str, args: list[str], limite: int = MAX_SAIDA, ok: tuple[int, .
     try:
         rc = proc.wait(timeout=espera)
     except subprocess.TimeoutExpired as exc:
-        _matar_arvore(proc)
+        _matar_arvore(proc, grupo)
         try:
             proc.wait(timeout=3)
         except subprocess.TimeoutExpired:
@@ -143,6 +141,7 @@ def rodar(pasta: str, args: list[str], limite: int = MAX_SAIDA, ok: tuple[int, .
                 f.close()
             except OSError:
                 pass
+        grupo.soltar()
     if cortado.is_set():
         return bytes(saida[:limite]), True
     if rc not in ok:

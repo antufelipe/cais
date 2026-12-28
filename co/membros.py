@@ -22,7 +22,6 @@ import json
 import os
 import re
 import secrets
-import shutil
 import threading
 import sqlite3
 import time
@@ -146,8 +145,37 @@ def skill_instalada(pasta: Path) -> bool:
 _TRAVA_SKILL = threading.Lock()
 
 
+def sem_atalho(pasta: Path, *relativos: Path) -> None:
+    """O agente manda na própria pasta: ele poderia trocar uma subpasta por um atalho (link ou junção, que no Windows não pede
+    administrador) e o Cais gravaria ou apagaria do outro lado. Um trecho do caminho que seja atalho recusa a operação inteira."""
+    for rel in relativos:
+        trecho = pasta
+        for parte in Path(rel).parts:
+            trecho = trecho / parte
+            if trecho.is_symlink() or trecho.is_junction():
+                raise MembroErro(M("membro.pasta_com_atalho", pasta=str(trecho)), 409)
+
+
+def _trocar(alvo: Path, dados: bytes) -> None:
+    """Grava num arquivo novo, de nome imprevisível, e troca. Nunca escreve por cima do que existe: um link físico posto ali pelo agente
+    levaria o conteúdo para o arquivo do outro lado; a troca só desfaz o link."""
+    alvo.parent.mkdir(parents=True, exist_ok=True)
+    tmp = alvo.with_name(f".{alvo.name}.{secrets.token_hex(8)}")
+    try:
+        with open(tmp, "xb") as fh:
+            fh.write(dados)
+        os.replace(tmp, alvo)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def _caminhos_do_kit() -> list[Path]:
+    """Tudo o que o kit grava na pasta do agente."""
+    return [ARQ_CREDENCIAL, ARQ_ATALHO, *(sub / rel for sub in SUBPASTAS_SKILL for rel in _arquivos(PASTA_SKILL))]
+
+
 def instalar_skill(pasta: Path, origem: Path = PASTA_SKILL) -> list[str]:
-    """Deixa as duas pastas de skill do agente iguais à do Cais (só mexe na pasta `cais`).
+    """Grava os arquivos da skill nas duas pastas do agente. Só esses arquivos: o que mais houver na pasta fica como está.
 
     Arquivo a arquivo, sem apagar a pasta antes: no Windows ela pode seguir existindo um instante depois do rmtree, e o
     agente poderia ler a skill no meio. A trava: a atualização automática roda em outra thread (ferramental.ao_agentes)."""
@@ -156,15 +184,13 @@ def instalar_skill(pasta: Path, origem: Path = PASTA_SKILL) -> list[str]:
     arquivos = {k: v for k, v in _arquivos(origem).items() if not k.endswith(".pyc")}
     feitos = []
     with _TRAVA_SKILL:
+        sem_atalho(pasta, *(sub / rel for sub in SUBPASTAS_SKILL for rel in arquivos))
         for sub in SUBPASTAS_SKILL:
             destino = pasta / sub
             for rel, dados in arquivos.items():
                 alvo = destino / rel
-                alvo.parent.mkdir(parents=True, exist_ok=True)
                 if not alvo.is_file() or alvo.read_bytes() != dados:
-                    alvo.write_bytes(dados)
-            for sobra in set(_arquivos(destino)) - set(arquivos):
-                (destino / sobra).unlink(missing_ok=True)
+                    _trocar(alvo, dados)
             feitos.append(str(destino))
     return feitos
 
@@ -179,9 +205,9 @@ def conteudo_atalho() -> str:
 
 
 def gravar_atalho(pasta: Path) -> Path:
+    sem_atalho(pasta, ARQ_ATALHO)
     alvo = pasta / ARQ_ATALHO
-    alvo.parent.mkdir(parents=True, exist_ok=True)
-    alvo.write_bytes(conteudo_atalho().encode("utf-8"))
+    _trocar(alvo, conteudo_atalho().encode("utf-8"))
     return alvo
 
 
@@ -194,7 +220,7 @@ def kit_em_dia(pasta: Path, origem: Path = PASTA_SKILL) -> bool:
     """A skill e o atalho do agente são os desta versão do Cais? Compara o conteúdo: não há número para esquecer de subir."""
     try:
         atual = _arquivos(origem)
-        return (all((pasta / sub).is_dir() and _arquivos(pasta / sub) == atual for sub in SUBPASTAS_SKILL)
+        return (all((pasta / sub / rel).read_bytes() == dados for sub in SUBPASTAS_SKILL for rel, dados in atual.items())
                 and (pasta / ARQ_ATALHO).read_bytes() == conteudo_atalho().encode("utf-8"))
     except OSError:
         return False
@@ -204,9 +230,17 @@ def remover_skill(pasta: Path) -> list[str]:
     feitos = []
     for sub in SUBPASTAS_SKILL:
         destino = pasta / sub
-        if destino.is_dir() and destino.name == NOME_SKILL:
-            shutil.rmtree(destino)
-            feitos.append(str(destino))
+        if not destino.is_dir():
+            continue
+        arquivos = _arquivos(PASTA_SKILL)
+        sem_atalho(pasta, *(sub / rel for rel in arquivos))
+        for rel in arquivos:
+            (destino / rel).unlink(missing_ok=True)
+        try:
+            destino.rmdir()  # só se ficou vazia: o que o agente guardou ali é dele
+        except OSError:
+            pass
+        feitos.append(str(destino))
     return feitos
 
 
@@ -215,16 +249,15 @@ def caminho_credencial(pasta: Path) -> Path:
 
 
 def gravar_credencial(pasta: Path, dados: dict[str, Any]) -> Path:
+    sem_atalho(pasta, ARQ_CREDENCIAL)
     alvo = caminho_credencial(pasta)
-    alvo.parent.mkdir(parents=True, exist_ok=True)
-    tmp = alvo.with_name(alvo.name + ".tmp")
-    tmp.write_text(json.dumps(dados, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    os.replace(tmp, alvo)
+    _trocar(alvo, (json.dumps(dados, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
     return alvo
 
 
 def apagar_credencial(pasta: Path) -> bool:
     alvo = caminho_credencial(pasta)
+    sem_atalho(pasta, ARQ_CREDENCIAL, ARQ_ATALHO)
     try:
         alvo.unlink()
     except FileNotFoundError:
@@ -375,6 +408,18 @@ class Membros:
         self.conn.commit()
         return self.obter(mid), token  # type: ignore[return-value]
 
+    def linha(self, agente_id: str) -> dict[str, Any] | None:
+        r = self.conn.execute("SELECT * FROM membros_externos WHERE agente_id = ?", (agente_id,)).fetchone()
+        return dict(r) if r else None
+
+    def repor(self, mid: int, antes: dict[str, Any] | None) -> None:
+        """Desfaz `criar_ou_reativar`: a linha volta ao que era, ou some se o membro era novo."""
+        if antes is None:
+            self.conn.execute("DELETE FROM membros_externos WHERE id = ?", (mid,))
+        else:
+            self.conn.execute(f"UPDATE membros_externos SET {', '.join(f'{c} = ?' for c in antes)} WHERE id = ?", (*antes.values(), mid))
+        self.conn.commit()
+
     def trocar_token(self, mid: int) -> str:
         m = self.obter(mid)
         if m is None or m["revogado_em"]:
@@ -507,12 +552,18 @@ def dar_boas_vindas(membros: Membros, base_agentes: Path, agente_id: str, nome: 
     projetos = _lista_ids(projetos_controle or []) or []
     if nivel == "controle" and not projetos:
         nivel, aviso = "conversa", AVISO_FALTA_PROJETOS
-    m, token = membros.criar_ou_reativar(agente_id, nome, nivel, projetos)
+    sem_atalho(pasta, *_caminhos_do_kit())  # antes de criar o membro: recusado, nada muda
     skill: list[str] = []
     if instalar:
         skill = instalar_skill(pasta)
         gravar_atalho(pasta)
-    cred = gravar_credencial(pasta, credencial_dto(m, token, data_dir))
+    antes = membros.linha(agente_id)
+    m, token = membros.criar_ou_reativar(agente_id, nome, nivel, projetos)
+    try:
+        cred = gravar_credencial(pasta, credencial_dto(m, token, data_dir))
+    except (OSError, MembroErro):  # arquivo em uso, pasta no lugar dele: a chave que está lá continua valendo
+        membros.repor(m["id"], antes)
+        raise
     membros.marcar(m["id"], kit_em=agora_iso(), aviso=aviso, **({"skill_em": agora_iso()} if instalar else {}))
     return {"membro": membros.obter(m["id"]), "aviso": aviso, "skill": skill, "credencial": str(cred)}
 
@@ -526,6 +577,7 @@ def atualizar_kits(membros: Membros, base_agentes: Path) -> list[int]:
             continue
         try:
             pasta = pasta_do_agente(base_agentes, m["agente_id"])
+            sem_atalho(pasta, *_caminhos_do_kit())
             token = json.loads(caminho_credencial(pasta).read_text(encoding="utf-8")).get("token")
             if hash_token(str(token)) != m["token_hash"] or kit_em_dia(pasta):
                 continue
@@ -547,10 +599,13 @@ def revogar_kit(membros: Membros, base_agentes: Path, mid: int, remover_skill_ta
     except MembroErro:
         pasta = None
     if pasta is not None and pasta.is_dir():
-        apagou = apagar_credencial(pasta)
-        if remover_skill_tambem:
-            removidas = remover_skill(pasta)
-            membros.marcar(mid, skill_em=None)
+        try:
+            apagou = apagar_credencial(pasta)
+            if remover_skill_tambem:
+                removidas = remover_skill(pasta)
+                membros.marcar(mid, skill_em=None)
+        except MembroErro:
+            pass  # pasta trocada por atalho: o token já não vale; os arquivos ficam onde estão
     return {"membro": membros.obter(mid), "credencial_apagada": bool(apagou), "skill_removida": removidas or []}
 
 

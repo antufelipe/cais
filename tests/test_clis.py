@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import base64
 import os
 from datetime import datetime
 from unittest import mock
@@ -110,7 +109,7 @@ class LauncherGenericoTests(TesteIsolado):
         com_prompt = launcher.montar(self.hub(), "novo", cli="codex", prompt="Responda ok")
         self.assertTrue(com_prompt.extra.get("sinais_prompt"), "aba com prompt: o primeiro spinner é o turno")
         self.assertEqual(lanc.comando, f"{launcher.DEFINICAO_FIM}; {lanc.linha}; {launcher.FUNCAO_FIM}")
-        self.assertEqual(base64.b64decode(lanc.argv[4]).decode("utf-16-le"), lanc.comando)
+        self.assertEqual(lanc.argv[4], lanc.comando)
         self.assertIsNone(lanc.session_id, "codex: ID só depois do spawn")
         self.assertEqual((lanc.cli, lanc.env["CO_CLI"], lanc.env["CO_ORIGEM"]), ("codex", "codex", "novo"))
         self.assertEqual(lanc.nomes_processo, frozenset({"codex.exe"}))

@@ -21,7 +21,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from . import area_transferencia, config
+from . import area_transferencia, config, privado
 from .i18n import M
 
 ENV_PASTA = "CO_ANEXOS_DIR"
@@ -29,20 +29,37 @@ MAX_BYTES = 500 * 1024 * 1024  # por arquivo
 MAX_NOME = 80
 
 
+def _so_minha(p: Path) -> bool:
+    """A pasta na raiz do disco nasce aberta a todas as contas do computador: fecha a de anexos. Outra conta ainda pode criar ou
+    renomear a de cima (`C:\\Cais`) e pôr a dela no lugar, então as duas são conferidas a cada uso: dono e se é pasta de verdade."""
+    return privado.e_minha(p.parent) and privado.e_minha(p) and privado.tornar_privada(p)
+
+
+def _pasta_do_disco() -> Path:
+    return Path((os.environ.get("SystemDrive") or "C:") + os.sep) / config.NOME_PRODUTO / "anexos"
+
+
+def fechar_existente() -> bool:
+    """Na abertura do app: a pasta que veio de uma versão anterior tem anexos guardados e segue aberta às outras contas até ser
+    fechada aqui, sem esperar o próximo anexo. Não cria nada."""
+    p = _pasta_do_disco()
+    return not os.environ.get(ENV_PASTA) and p.is_dir() and _so_minha(p)
+
+
 def pasta_base() -> Path:
     preferida = os.environ.get(ENV_PASTA)
     if preferida:
-        candidatas = [Path(preferida)]
+        candidatas = [Path(preferida)]  # escolhida pelo usuário: as permissões são dele
     else:
-        unidade = os.environ.get("SystemDrive") or "C:"
-        candidatas = [Path(unidade + os.sep) / config.NOME_PRODUTO / "anexos"]
+        candidatas = [_pasta_do_disco()]
     candidatas.append(config.data_dir() / "anexos")
     for p in candidatas:
         try:
             p.mkdir(parents=True, exist_ok=True)
-            return p
         except OSError:
             continue
+        if preferida or p == candidatas[-1] or _so_minha(p):
+            return p
     raise OSError(M("anexo.falha_pasta"))
 
 

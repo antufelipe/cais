@@ -23,25 +23,23 @@ sofrem o estrangulamento de setTimeout que o WebView2 aplica em janela oculta/mi
   acesa já estão à vista).
 - Selo numérico (co/selo.py) no botão da barra de tarefas de cada janela: o número de N1 do título dela.
 
-Notificação = toast do WinRT (ToastNotificationManager) por um powershell.exe 5.1 de curta duração, com o
+Notificação = toast do WinRT (ToastNotificationManager) chamado do próprio processo (co/toast.py), com o
 AppUserModelID do app (co.icone.APP_ID, o mesmo da barra de tarefas). Textos vêm do agente (título,
-detalhe): entram como TEXTO de nó XML montado aqui e chegam ao PowerShell por variável de ambiente — nunca
-interpolados no script. Toast sempre silencioso: o som é o do próprio Cais (WebAudio, no front).
+detalhe): entram como TEXTO de nó XML montado aqui. Toast sempre silencioso: o som é o do próprio Cais (WebAudio, no front).
 
-Sem toast (notificações desligadas no Windows, AUMID sem registro, sem PowerShell): só o flash. Um app sem
+Sem toast (notificações desligadas no Windows, AUMID sem registro): só o flash. Um app sem
 pacote precisa do AUMID registrado em HKCU\\Software\\Classes\\AppUserModelId\\<id> (DisplayName, IconUri) —
 o mesmo padrão do Firefox. A chave só é gravada quando o Windows aceita notificações (sonda `.Setting`) e
 na hora do primeiro toast; nenhum atalho é criado.
 
 Clicar na notificação leva à aba: o toast sai com launch="cais://aba/<tid>" e activationType="protocol"
 (no N1 e no PRONTO agrupados e no lembrete, a primeira aba do lote). O Windows abre a URL pelo esquema
-registrado em HKCU\\Software\\Classes\\cais (o Iniciar-Cais.ps1 -Atalho registra; -RemoverProtocolo apaga), que
+registrado em HKCU\\Software\\Classes\\cais (`cais.py --atalho` registra; `--remover-protocolo` apaga), que
 chama o handler co/protocolo.py: ele valida a URL, acha a instância viva pelo instancia.json da pasta de dados
 e pede POST /api/protocolo/focar (foca a janela que hospeda a aba e o push manda o front ativá-la). Sem o
 esquema registrado para ESTE handler e ESTA pasta de dados (conferido a cada toast, só leitura), o toast sai
 sem launch e o clique só dispensa, como antes. Ativação em segundo plano (ativador COM com
-CLSID + ToastActivatorCLSID no atalho) e o evento Activated em memória (o powershell do toast é de curta
-duração) seguem de fora: o protocolo cobre o clique sem processo a mais.
+CLSID + ToastActivatorCLSID no atalho) e o evento Activated em memória seguem de fora: o protocolo cobre o clique sem processo a mais.
 
 Tudo tolerante a falha: aviso nunca derruba o app nem a ponte.
 """
@@ -51,7 +49,6 @@ from __future__ import annotations
 import json
 import os
 import re
-import subprocess
 import sys
 import threading
 import time
@@ -59,7 +56,7 @@ from pathlib import Path
 from typing import Any, Callable
 from xml.sax.saxutils import escape, quoteattr
 
-from co import config, icone, protocolo
+from co import config, icone, protocolo, toast
 from co.selo import Selo
 
 JUNTAR_N1_S = 1.5          # N1 em rajada (vários pedidos de permissão juntos): uma notificação só
@@ -68,7 +65,6 @@ TETO_PRONTO_S = 30.0       # no máximo uma notificação de PRONTO a cada 30 s
 SONDA_VALIDA_S = 300.0     # a resposta do Windows (notificações ligadas?) vale 5 min
 LEMBRETE_N1_S = 300.0      # N1 sem visita nem resposta há 5 min, app sem foco: um lembrete (uma vez só)
 CONFERIR_S = 2.0           # resposta da janela que relatou, na hora do lembrete (evaluate_js sem prazo próprio)
-PS_PRAZO_S = 15.0          # powershell que não volta em 15 s é abandonado
 MAX_TITULO = 120
 MAX_CORPO = 240
 
@@ -77,26 +73,6 @@ FLASHW_TRAY = 0x2
 FLASHW_TIMERNOFG = 0xC
 
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff\ufffe\uffff]")
-_CREATE_NO_WINDOW = 0x08000000
-
-_PS_TOAST = r"""
-$ErrorActionPreference = 'Stop'
-$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
-$null = [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime]
-$x = New-Object Windows.Data.Xml.Dom.XmlDocument
-$x.LoadXml($env:CAIS_TOAST_XML)
-$t = New-Object Windows.UI.Notifications.ToastNotification $x
-$t.Tag = $env:CAIS_TOAST_TAG
-$t.Group = 'cais'
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:CAIS_TOAST_APP).Show($t)
-'ok'
-"""
-
-_PS_SONDA = r"""
-$ErrorActionPreference = 'Stop'
-$null = [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime]
-[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($env:CAIS_TOAST_APP).Setting.ToString()
-"""
 
 
 def limpar_texto(texto: Any, maximo: int) -> str:
@@ -121,28 +97,6 @@ def xml_toast(titulo: str, corpo: str = "", tid: str | None = None) -> str:
         f"<text>{t}</text>{linha2}"
         '</binding></visual><audio silent="true"/></toast>'
     )
-
-
-def _powershell() -> str:
-    """Windows PowerShell 5.1 (o WinRT por ContentType=WindowsRuntime não existe no pwsh 7)."""
-    raiz = os.environ.get("SystemRoot") or r"C:\Windows"
-    p = Path(raiz) / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
-    return str(p) if p.is_file() else "powershell.exe"
-
-
-def executar_ps(script: str, env_extra: dict[str, str], prazo: float = PS_PRAZO_S) -> tuple[int, str]:
-    """Roda um script fixo no powershell 5.1 sem janela; dados só pelo ambiente. (código, stdout)."""
-    env = dict(os.environ)
-    env.update(env_extra)
-    try:
-        r = subprocess.run(
-            [_powershell(), "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script],
-            env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=prazo,
-            creationflags=_CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-        )
-        return r.returncode, (r.stdout or "").strip()
-    except Exception:
-        return -1, ""
 
 
 def registrar_aumid(app_id: str = icone.APP_ID, nome: str = "Cais") -> bool:
@@ -217,7 +171,7 @@ class Avisos:
         *,
         pid: int | None = None,
         user32: Any = None,
-        rodar_ps: Callable[[str, dict[str, str]], tuple[int, str]] | None = None,
+        api_toast: Any = None,
         registrar: Callable[[], bool] | None = None,
         relogio: Callable[[], float] = time.monotonic,
         timer: Callable[[float, Callable[[], None]], Any] | None = None,
@@ -230,7 +184,7 @@ class Avisos:
         self.windows = (sys.platform == "win32") if windows is None else windows
         self.pid = os.getpid() if pid is None else pid
         self._user32 = user32
-        self._rodar_ps = rodar_ps or executar_ps
+        self._toast = api_toast or toast  # situacao(app_id) e mostrar(app_id, xml, tag)
         self._registrar = registrar or (lambda: registrar_aumid(app_id))
         self._relogio = relogio
         self._timer = timer or self._timer_padrao
@@ -328,8 +282,7 @@ class Avisos:
         with self._trava:
             if self._sonda and agora - self._sonda[0] < SONDA_VALIDA_S:
                 return self._sonda[1]
-        codigo, saida = self._rodar_ps(_PS_SONDA, {"CAIS_TOAST_APP": self.app_id})
-        valor = saida.splitlines()[-1].strip() if codigo == 0 and saida else "Indisponivel"
+        valor = self._toast.situacao(self.app_id)
         with self._trava:
             self._sonda = (agora, valor)
         return valor
@@ -339,13 +292,8 @@ class Avisos:
             return False
         if not self._registrado:
             self._registrado = bool(self._registrar())
-        env = {
-            "CAIS_TOAST_XML": xml_toast(titulo, corpo, tid if tid and self._protocolo_ok() else None),
-            "CAIS_TOAST_TAG": limpar_texto(tag, 60) or "cais",
-            "CAIS_TOAST_APP": self.app_id,
-        }
-        codigo, _ = self._rodar_ps(_PS_TOAST, env)
-        return codigo == 0
+        xml = xml_toast(titulo, corpo, tid if tid and self._protocolo_ok() else None)
+        return bool(self._toast.mostrar(self.app_id, xml, limpar_texto(tag, 60) or "cais"))
 
     def _protocolo_ok(self) -> bool:
         try:

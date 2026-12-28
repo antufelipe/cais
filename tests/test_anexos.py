@@ -143,6 +143,49 @@ class RotasAnexosTests(TesteApi):
         self.assertEqual(TestClient(self.app).post(f"/api/terminais/{self.tid}/anexos?nome=a", content=b"x").status_code, 401)
 
 
+class DibTests(TesteIsolado):
+    """A imagem copiada (DIB) vira PNG pelo GDI+, sem abrir outro programa."""
+
+    @staticmethod
+    def pontos(png: bytes) -> tuple[int, int, bytes]:
+        import struct
+        import zlib
+        larg, alt, prof, cor = struct.unpack(">IIBB", png[16:26])
+        i, idat = 8, b""
+        while i < len(png):
+            n, tipo = struct.unpack(">I4s", png[i:i + 8])
+            idat += png[i + 8:i + 8 + n] if tipo == b"IDAT" else b""
+            i += 12 + n
+        return larg, alt, (prof, cor), zlib.decompress(idat)
+
+    def test_24_bits_e_invertido(self):
+        import struct
+        import sys
+        if sys.platform != "win32":
+            self.skipTest("só no Windows")
+        cab = lambda alt, bits=24, comp=0, cores=0: struct.pack("<IiiHHIIiiII", 40, 2, alt, 1, bits, comp, 0, 0, 0, cores, 0)  # noqa: E731
+        vermelho, azul = b"\x00\x00\xff", b"\xff\x00\x00"
+        baixo, cima = azul * 2 + b"\0\0", vermelho * 2 + b"\0\0"
+        for nome, dib in {"de baixo para cima": cab(2) + baixo + cima, "de cima para baixo": cab(-2) + cima + baixo,
+                          "32 bits com máscaras": cab(2, 32, 3) + struct.pack("<III", 0xFF0000, 0xFF00, 0xFF) + (azul + b"\0") * 2 + (vermelho + b"\0") * 2,
+                          "paleta": cab(2, 8, 0, 2) + b"\xff\0\0\0" + b"\0\0\xff\0" + b"\0\0\0\0" + b"\1\1\0\0"}.items():
+            destino = self.tmp / "x.png"
+            self.assertTrue(area_transferencia.dib_para_png(dib, str(destino)), nome)
+            larg, alt, _, dados = self.pontos(destino.read_bytes())
+            self.assertEqual((larg, alt), (2, 2), nome)
+            if nome != "paleta":
+                passo = len(dados) // 2
+                self.assertEqual(dados[1:4], b"\xff\0\0", f"{nome}: em cima é vermelho")
+                self.assertEqual(dados[passo + 1] if dados[passo] == 0 else 0, 0, nome)
+
+    def test_dib_truncado_ou_estranho_nao_chega_no_gdi(self):
+        import struct
+        cab = lambda larg, alt, bits=24, cores=0: struct.pack("<IiiHHIIiiII", 40, larg, alt, 1, bits, 0, 0, 0, 0, cores, 0)  # noqa: E731
+        for ruim in (b"", b"x" * 39, cab(2, 2), cab(100000, 100000) + b"\0" * 64, cab(0, 5), cab(2, 2, 7) + b"\0" * 64, cab(1, 1, 8, 9999) + b"\0" * 64):
+            self.assertFalse(area_transferencia.dib_para_png(ruim, str(self.tmp / "n.png")))
+        self.assertFalse((self.tmp / "n.png").exists())
+
+
 class AreaTransferenciaRealTests(TesteIsolado):
     """Só LEEM a área de transferência real (nunca escrevem): valem com qualquer conteúdo."""
 
@@ -153,7 +196,7 @@ class AreaTransferenciaRealTests(TesteIsolado):
         r = area_transferencia.ler_arquivos()
         self.assertTrue(r is None or (isinstance(r, list) and all(isinstance(c, str) for c in r)))
 
-    def test_salvar_png_roda_o_powershell(self):
+    def test_salvar_png_real(self):
         import sys
         if sys.platform != "win32":
             self.skipTest("só no Windows")

@@ -45,7 +45,7 @@ if __name__ == "__main__" and sys.platform == "win32" and "--browser" not in sys
 
 import uvicorn  # noqa: E402
 
-from co import config, protocolo  # noqa: E402
+from co import anexos, chaves, config, protocolo  # noqa: E402
 from co.server import criar_app  # noqa: E402
 
 
@@ -178,12 +178,13 @@ def main() -> int:
         focar_principal=None if args.browser else focar_principal,
     )
     servidor = subir_servidor(app, porta)
+    threading.Thread(target=anexos.fechar_existente, daemon=True, name="fecha-anexos").start()
     # O handler do protocolo cais:// (co/protocolo.py) acha esta instância por aqui; apagado na saída.
     try:
-        protocolo.escrever_instancia(config.data_dir(), porta, token)
+        protocolo.escrever_instancia(config.data_dir(), porta, chaves.do_foco(token))  # nunca a principal num arquivo
     except Exception:
         pass
-    url = f"http://127.0.0.1:{porta}/?token={token}"
+    url = f"http://127.0.0.1:{porta}/?" + (f"entrada={app.state.codigo_de_entrada()}" if args.browser else f"token={token}")
 
     try:
         if args.browser:

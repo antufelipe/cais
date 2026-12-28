@@ -7,15 +7,20 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import subprocess
+import sys
 import time
+import unittest
 from pathlib import Path
+from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from tests.fakes import TOKEN, TesteApi
+from tests.fakes import TOKEN, TesteApi, escrever_jsonl, u
 from tests.openbot_falso import OpenBotFalso
 
-from co import membros, tunel
+from co import bordo, membros, tunel
 from co.ferramental import dialogo_na_tela, texto_da_tela
 from co.membros import Membros
 from co.openbot import Sala
@@ -138,6 +143,131 @@ class TokenTests(BaseMembros):
         self.assertTrue(ativ[0]["ok"])
 
 
+@unittest.skipUnless(sys.platform == "win32", "junção de pastas do Windows")
+class AtalhoNaPastaDoAgenteTests(BaseMembros):
+    """O agente manda na pasta dele: uma junção ali não pode levar o Cais a gravar ou apagar em outro lugar."""
+
+    def juncao(self, atalho: Path, alvo: Path) -> None:
+        atalho.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["cmd", "/c", "mklink", "/J", str(atalho), str(alvo)], check=True, capture_output=True)
+
+    def fora(self) -> Path:
+        d = self.tmp / "do-usuario"
+        (d / "sub").mkdir(parents=True)
+        for rel in ("SKILL.md", "importante.txt", "membro.json", "sub/x.txt"):
+            (d / rel).write_text("meu", encoding="utf-8")
+        return d
+
+    def intacto(self, d: Path) -> None:
+        self.assertEqual({str(p.relative_to(d)): p.read_text(encoding="utf-8") for p in d.rglob("*") if p.is_file()},
+                         {"SKILL.md": "meu", "importante.txt": "meu", "membro.json": "meu", os.path.join("sub", "x.txt"): "meu"})
+
+    def test_kit_recusa_em_qualquer_nivel_do_caminho(self):
+        for i, rel in enumerate((".cais", ".agents", ".agents/skills", ".claude/skills/cais")):
+            with self.subTest(rel):
+                d = self.tmp / f"alvo{i}"
+                d.mkdir()
+                (d / "x.txt").write_text("meu", encoding="utf-8")
+                aid = f"agent-{i + 1}000aaaa-1111-2222-3333-444455556666"
+                (self.agentes / aid).mkdir()
+                self.juncao(self.agentes / aid / rel, d)
+                r = self.cli.post("/api/membros/boas-vindas", json={"agente_id": aid, "nome": f"Bot {i}", "nivel": "leitura"})
+                self.assertEqual(r.status_code, 409, r.text)
+                self.assertIn("atalho", r.json()["detail"])
+                self.assertEqual([p.name for p in d.rglob("*")], ["x.txt"])
+        self.assertEqual(self.store._all("SELECT id FROM membros_externos"), [], "recusado: nenhum membro criado")
+
+    def test_atualizar_e_revogar_nao_seguem_a_juncao(self):
+        d = self.fora()
+        mid = self.kit()["membro"]["id"]
+        skill = self.pasta_ag / ".claude" / "skills" / "cais"
+        (skill / "SKILL.md").unlink()
+        skill.rmdir()
+        self.juncao(skill, d)
+        with self.assertRaises(membros.MembroErro):
+            membros.instalar_skill(self.pasta_ag)
+        with self.assertRaises(membros.MembroErro):
+            membros.remover_skill(self.pasta_ag)
+        self.intacto(d)
+        # a atualização da partida: pula este agente, não estoura e cuida dos outros
+        outro = "agent-9000aaaa-1111-2222-3333-444455556666"
+        (self.agentes / outro).mkdir()
+        mid2 = self.kit(aid=outro, nome="Bot Dois")["membro"]["id"]
+        velho = self.agentes / outro / ".agents" / "skills" / "cais" / "SKILL.md"
+        velho.write_text("velha", encoding="utf-8")
+        self.assertEqual(membros.atualizar_kits(Membros(self.store), self.agentes), [mid2])
+        self.assertIn("name: cais", velho.read_text(encoding="utf-8"))
+        self.intacto(d)
+        tok = self.token_do_arquivo()
+        self.assertLess(self.cli.post(f"/api/membros/{mid}/revogar", json={"remover_skill": True}).status_code, 300)
+        self.assertEqual(self.bot(tok).get("/api/membro/eu").status_code, 401, "o acesso cai mesmo assim")
+        self.intacto(d)
+
+    def test_kit_automatico_e_revogar_com_a_pasta_da_credencial_trocada(self):
+        d = self.fora()
+        self.cli.put("/api/preferencias/membros-kit", json={"modo": "automatico", "nivel_padrao": "conversa"})
+        self.juncao(self.pasta_ag / ".cais", d)
+        self.sala.ao_agentes([{"id": AID, "nome": "Bot Teste", "rotinas": []}])
+        self.assertIsNone(Membros(self.store).por_agente(AID), "fica com o botão, sem membro criado")
+        self.intacto(d)
+        (self.pasta_ag / ".cais").rmdir()
+        self.sala.ao_agentes([{"id": AID, "nome": "Bot Teste", "rotinas": []}])
+        m = Membros(self.store).por_agente(AID)
+        for p in (self.pasta_ag / ".cais").iterdir():
+            p.unlink()
+        (self.pasta_ag / ".cais").rmdir()
+        self.juncao(self.pasta_ag / ".cais", d)
+        self.assertEqual(self.cli.post(f"/api/membros/{m['id']}/revogar", json={"remover_skill": True}).status_code, 200)
+        self.intacto(d)
+
+    def test_link_fisico_nao_leva_o_kit_para_outro_arquivo(self):
+        d = self.fora()
+        skill = self.pasta_ag / ".claude" / "skills" / "cais"
+        skill.mkdir(parents=True)
+        (self.pasta_ag / ".cais").mkdir()
+        os.link(d / "SKILL.md", skill / "SKILL.md")
+        for i, nome in enumerate(("membro.json", "membro.json.tmp", "cais.cmd")):
+            os.link(d / ("membro.json" if i == 0 else "importante.txt"), self.pasta_ag / ".cais" / nome)
+        self.kit()
+        self.intacto(d)
+        self.assertTrue(membros.kit_em_dia(self.pasta_ag))
+        self.assertTrue(self.token_do_arquivo().startswith("cais_m_"))
+        self.assertEqual([p.name for p in self.pasta_ag.rglob("*") if re.search(r"\.[0-9a-f]{16}$", p.name)], [], "sem sobra")
+
+    def test_recusado_nada_muda(self):
+        self.kit()
+        tok = self.token_do_arquivo()
+        alvo = self.tmp / "pasta-alvo"
+        alvo.mkdir()
+        (self.pasta_ag / ".cais" / "cais.cmd").unlink()
+        self.juncao(self.pasta_ag / ".cais" / "cais.cmd", alvo)
+        r = self.cli.post("/api/membros/boas-vindas", json={"agente_id": AID, "nome": "Bot Teste", "nivel": "conversa"})
+        self.assertEqual(r.status_code, 409, r.text)
+        self.assertEqual(self.bot(tok).get("/api/membro/eu").json()["nivel"], "leitura", "a chave de antes continua valendo")
+
+    def test_gravacao_que_falha_deixa_membro_e_chave_como_estavam(self):
+        def aplicar():
+            return self.cli.post("/api/membros/boas-vindas", json={"agente_id": AID, "nome": "Bot Teste", "nivel": "conversa"}).status_code
+        (self.pasta_ag / ".cais" / "membro.json").mkdir(parents=True)  # uma pasta no lugar do arquivo
+        self.assertEqual((aplicar(), self.cli.get("/api/membros").json()["membros"]), (500, []))
+        (self.pasta_ag / ".cais" / "membro.json").rmdir()
+        self.kit()
+        tok = self.token_do_arquivo()
+        with mock.patch.object(membros.os, "replace", side_effect=PermissionError("em uso")):
+            with mock.patch.object(membros, "gravar_atalho"):
+                self.assertEqual(aplicar(), 500)
+        self.assertEqual(self.bot(tok).get("/api/membro/eu").json()["nivel"], "leitura", "a chave do arquivo continua valendo")
+
+    def test_arquivo_do_agente_na_pasta_da_skill_fica(self):
+        self.kit()
+        nota = self.pasta_ag / ".agents" / "skills" / "cais" / "minhas-notas.md"
+        nota.write_text("do agente", encoding="utf-8")
+        membros.instalar_skill(self.pasta_ag)
+        membros.remover_skill(self.pasta_ag)
+        self.assertEqual([p.name for p in nota.parent.iterdir()], ["minhas-notas.md"])
+        self.assertFalse((self.pasta_ag / ".claude" / "skills" / "cais").exists())
+
+
 class DeteccaoTests(BaseMembros):
     def lista(self, *ids):
         return [{"id": i, "nome": f"Nome {i[-4:]}", "rotinas": []} for i in ids]
@@ -225,6 +355,8 @@ class LeituraTests(BaseMembros):
         self.assertEqual(dialogo_na_tela(T("Yes,\x1b[1CI\x1b[1Ctrust\x1b[1Cthis\x1b[1Cfolder")), "confianca")
         self.assertEqual(dialogo_na_tela(T("❯ 1. Yes\n 2. No\nEsc to cancel")), "menu")
         self.assertIsNone(dialogo_na_tela(T("Do you want to proceed? I think so.")))
+        self.assertEqual(dialogo_na_tela(T("Cursor Agent v2026\x1b[2C Press any key to log in...")), "menu", "sem conta: a tecla abriria o navegador")
+        self.assertIsNone(dialogo_na_tela(T("Press any key to log in..." + " texto comum" * 100)), "já saiu da tela")
 
 
 class TunelBotTests(BaseMembros):
@@ -344,6 +476,28 @@ class ControleTests(BaseMembros):
         self.mid = self.kit(nivel="controle", projetos_controle=[self.hid])["membro"]["id"]
         self.botc = self.bot(self.token_do_arquivo())
 
+    def test_prova_declarada_nao_vale_como_teste(self):
+        corpo = {"comando": "pytest", "resultado": "ok", "log": "3 passed"}
+        url = f"/api/membro/abas/{self.a}/provas"
+        self.assertEqual(self.botc.post(url, json=corpo).status_code, 409, "sem conversa gravada")
+        sid = self.term.lancamento.session_id
+        caminho = Path(os.environ["CO_CLAUDE_PROJECTS"]) / "p" / f"{sid}.jsonl"
+        escrever_jsonl(caminho, [u("oi")])
+        self.store.atualizar_sessao(sid, transcript_path=str(caminho))
+        usadas = self.store._one("SELECT COUNT(*) AS n FROM membros_atividade WHERE escrita = 1")["n"]
+        r = self.botc.post(url, json=corpo)
+        self.assertEqual(r.status_code, 200, r.text)
+        self.assertEqual(self.store._one("SELECT COUNT(*) AS n FROM membros_atividade WHERE escrita = 1")["n"], usadas + 1, "conta no limite")
+        for _ in range(8):
+            bordo.registrar_prova(caminho, "x", "ok", "", por="Bot Teste")
+        acc = bordo.ler(caminho)
+        acc["edicao"] = {"ts": "2026-09-29T10:00:00Z", "passo": 0}
+        p = bordo.provas(acc)
+        self.assertTrue(p["sem_teste"], "só o teste que o agente rodou tira o aviso")
+        self.assertEqual((len(p["itens"]), {x["por"] for x in p["itens"]}, acc["provas"]), (bordo.PROVAS_EXTERNAS_MAX, {"Bot Teste"}, []))
+        self.cli.put(f"/api/membros/{self.mid}", json={"nivel": "leitura"})
+        self.assertEqual(self.botc.post(url, json=corpo).status_code, 403, "leitura não registra")
+
     def test_escreve_marcado_quando_livre(self):
         r = self.botc.post(f"/api/membro/abas/{self.a}/escrever", json={"texto": "rode os testes\nagora"})
         self.assertEqual(r.status_code, 200, r.text)
@@ -425,9 +579,8 @@ class ControleTests(BaseMembros):
     def test_tarefa_com_aspas_nao_vira_argumento(self):
         r = self.botc.post("/api/membro/abas", json={"projeto": "A", "cli": "claude", "tarefa": 'x" --dangerously "y\nz'})
         self.assertEqual(r.status_code, 200, r.text)
-        import base64
         lanc = self.app.state.terminais.lancados[-1]
-        linha = base64.b64decode(lanc.argv[lanc.argv.index("-EncodedCommand") + 1]).decode("utf-16-le")
+        linha = lanc.argv[lanc.argv.index("-Command") + 1]
         self.assertNotIn('" --dangerously', linha)
         self.assertNotIn("\nz", linha)
 
@@ -437,7 +590,6 @@ class ControleTests(BaseMembros):
         self.assertEqual(r.status_code, 200, r.text)
         lanc = self.app.state.terminais.lancados[-1]
         self.assertEqual(lanc.modo, "novo")
-        import base64
-        linha = base64.b64decode(lanc.argv[lanc.argv.index("-EncodedCommand") + 1]).decode("utf-16-le")
+        linha = lanc.argv[lanc.argv.index("-Command") + 1]
         self.assertIn("[OpenBot · Bot Teste] rode os testes", linha)
         self.assertEqual(self.botc.post("/api/membro/abas", json={"projeto": "Nao Existe"}).status_code, 404)

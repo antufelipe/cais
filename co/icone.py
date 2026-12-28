@@ -6,9 +6,10 @@ o app de abrir):
 
 - `definir_app_id()`: AppUserModelID próprio, chamado ANTES de criar a primeira janela.
 - `gravar_aumid_atalho(lnk)`: o mesmo AppUserModelID na propriedade System.AppUserModel.ID do
-  atalho (.lnk) que o Iniciar-Cais.ps1 -Atalho cria. Sem ela, o atalho fixado e a janela viram
-  dois botões na barra de tarefas (o atalho aponta para o powershell.exe, a janela tem o ID
-  Cais.App). Rodável como script: `python co/icone.py --atalho <caminho.lnk>`.
+  atalho (.lnk). Sem ela, o atalho fixado e a janela viram dois botões na barra de tarefas (o
+  atalho aponta para o pythonw.exe, a janela tem o ID Cais.App). Rodável como script:
+  `python co/icone.py --atalho <caminho.lnk>`.
+- `criar_atalho(...)`: o próprio atalho (`python cais.py --atalho`), sem passar por PowerShell.
 - `caminho_icone()`: assets/cais.ico, para `webview.start(icon=...)` (o backend winforms
   do pywebview 6.x usa `_state['icon']` em toda BrowserForm que cria).
 - `aplicar_icone(janela)`: reforço via Win32 (WM_SETICON pequeno e grande) numa janela já
@@ -137,6 +138,72 @@ def _com_property_store(caminho: str, modo: int):
     vt = ctypes.cast(ps, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
     chave = PROPERTYKEY(guid(_PKEY_AUMID[0]), _PKEY_AUMID[1])
     return ps, vt, chave, PROPVARIANT, PROPERTYKEY, ole32
+
+
+def pasta_da_area_de_trabalho() -> Path:
+    """A Área de Trabalho de verdade (pode estar no OneDrive ou em outra unidade)."""
+    try:
+        import winreg
+
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders") as k:
+            pasta = Path(winreg.ExpandEnvironmentStrings(winreg.QueryValueEx(k, "Desktop")[0]))
+        if pasta.is_dir():
+            return pasta
+    except (ImportError, OSError):
+        pass
+    return Path.home() / "Desktop"
+
+
+def criar_atalho(lnk: str | Path, alvo: str | Path, argumentos: str, pasta: str | Path, descricao: str,
+                 app_id: str = APP_ID) -> bool:
+    """Cria ou atualiza um atalho .lnk (IShellLinkW) com o ícone e o AppUserModelID do Cais. True se gravou; nunca levanta.
+    Vtable do IShellLinkW: 7 SetDescription, 9 SetWorkingDirectory, 11 SetArguments, 17 SetIconLocation, 20 SetPath.
+    IPersistFile: 6 Save."""
+    if not _windows():
+        return False
+    try:
+        import ctypes
+        import uuid
+
+        HR, vp, txt = ctypes.c_long, ctypes.c_void_p, ctypes.c_wchar_p
+        ole32 = ctypes.WinDLL("ole32")
+        ole32.CoInitializeEx.argtypes = [vp, ctypes.c_uint32]
+        ole32.CoCreateInstance.argtypes = [ctypes.c_char_p, vp, ctypes.c_uint32, ctypes.c_char_p, ctypes.POINTER(vp)]
+        ole32.CoCreateInstance.restype = HR
+        ole32.CoInitializeEx(None, 0x2)
+        iid = lambda g: uuid.UUID(g).bytes_le  # noqa: E731
+
+        def metodo(o, i, *tipos):
+            vt = ctypes.cast(o, ctypes.POINTER(ctypes.POINTER(vp))).contents
+            f = ctypes.WINFUNCTYPE(HR, vp, *tipos)(vt[i])
+
+            def chamar(*a):
+                hr = f(o, *a)
+                if hr < 0:
+                    raise OSError(f"atalho: 0x{hr & 0xFFFFFFFF:08X}")
+            return chamar
+
+        link, arq = vp(), vp()
+        if ole32.CoCreateInstance(iid("{00021401-0000-0000-C000-000000000046}"), None, 1,
+                                  iid("{000214F9-0000-0000-C000-000000000046}"), ctypes.byref(link)) < 0:
+            return False
+        try:
+            metodo(link, 20, txt)(str(alvo))
+            metodo(link, 11, txt)(argumentos)
+            metodo(link, 9, txt)(str(pasta))
+            metodo(link, 7, txt)(descricao)
+            if caminho_icone():
+                metodo(link, 17, txt, ctypes.c_int)(caminho_icone(), 0)
+            metodo(link, 0, ctypes.c_char_p, ctypes.POINTER(vp))(iid("{0000010B-0000-0000-C000-000000000046}"), ctypes.byref(arq))
+            metodo(arq, 6, txt, ctypes.c_int)(str(Path(lnk).resolve()), 1)
+        finally:
+            for o in (arq, link):
+                if o.value:
+                    vt = ctypes.cast(o, ctypes.POINTER(ctypes.POINTER(vp))).contents
+                    ctypes.WINFUNCTYPE(ctypes.c_ulong, vp)(vt[2])(o)
+        return gravar_aumid_atalho(lnk, app_id)
+    except Exception:
+        return False
 
 
 def gravar_aumid_atalho(lnk: str | Path, app_id: str = APP_ID) -> bool:
@@ -291,7 +358,7 @@ def registrar_icone(janela) -> None:
         pass
 
 
-if __name__ == "__main__":  # Iniciar-Cais.ps1 -Atalho: python co/icone.py --atalho <caminho.lnk>
+if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "--atalho":
         sys.exit(0 if gravar_aumid_atalho(sys.argv[2]) else 1)
     print("uso: python co/icone.py --atalho <caminho.lnk>", file=sys.stderr)

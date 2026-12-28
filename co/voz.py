@@ -215,7 +215,8 @@ class InstaladorPip:
         destino.parent.mkdir(parents=True, exist_ok=True)
         tmp = Path(tempfile.mkdtemp(prefix=destino.name + ".tmp-", dir=destino.parent))
         cmd = [*(self.comando or [python_do_app(), "-m", "pip"]), "install", "--target", str(tmp),
-               "--disable-pip-version-check", "--no-input", "--progress-bar", "off", *PACOTES]
+               "--disable-pip-version-check", "--no-input", "--progress-bar", "off",
+               "--only-binary", ":all:", *PACOTES]  # só pacote pronto: nenhum código de instalação de terceiros roda aqui
         env = dict(os.environ, PYTHONIOENCODING="utf-8", PIP_NO_INPUT="1", PYTHONUTF8="1")
         criacao = getattr(subprocess, "CREATE_NO_WINDOW", 0)
         cauda: list[str] = []
