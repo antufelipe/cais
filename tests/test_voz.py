@@ -114,6 +114,13 @@ def voz_falsa(base: Path, **kw) -> voz.Voz:
     return v
 
 
+def modelo_pequeno(caso) -> None:
+    """O modelo tem 147 MB: gravar um falso desse tamanho em cada teste passava do prazo em disco lento."""
+    p = mock.patch.object(voz, "MODELO_ARQUIVOS", ARQS_PEQUENOS)
+    p.start()
+    caso.addCleanup(p.stop)
+
+
 def _criar_modelo(d: Path) -> None:
     d.mkdir(parents=True, exist_ok=True)
     for nome, tam in voz.MODELO_ARQUIVOS:
@@ -158,6 +165,7 @@ class CustoZeroTests(TesteIsolado):
 class VozTests(TesteIsolado):
     def setUp(self) -> None:
         super().setUp()
+        modelo_pequeno(self)
         GravadorFalso.instancias.clear()
         self.base = self.tmp / "voz"
 
@@ -705,6 +713,7 @@ class IdsTests(unittest.TestCase):
 class RotasVozTests(TesteApi):
     def setUp(self) -> None:
         super().setUp()
+        modelo_pequeno(self)
         GravadorFalso.instancias.clear()
         self.app.state.voz = voz_falsa(self.tmp / "voz")
 
