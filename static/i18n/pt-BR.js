@@ -1966,6 +1966,8 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "tituloAutoDica": "Usa o seu Claude (modelo leve) para nomear cada conversa pelo assunto. Gasta um pouco da sua cota. Desligado, o nome é o primeiro pedido.",
   "tituloAutoLigado": "Conversas novas ganham título pelo assunto",
   "tituloAutoDesligado": "O nome da conversa será o primeiro pedido",
+  "versaoDoCais": "Versão {versao}",
+  "versaoDoCaisDica": "Copia o número da versão, para informar ao suporte ou à TI",
   "copiaConversas": "Guardar cópia das conversas",
   "copiaConversasDica": "O Claude Code apaga conversas antigas sozinho. Com isto ligado, o Cais guarda neste PC uma cópia de cada conversa do Claude que passa por ele e devolve a que sumir.",
   "copiaConversasLigada": "Cada conversa ganha uma cópia a partir da próxima resposta",

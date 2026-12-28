@@ -36,6 +36,7 @@ import json
 import re
 import os
 import sys
+import time
 from pathlib import Path
 from typing import Any
 
@@ -223,6 +224,8 @@ def _nome_hub(store: Store, hub_id: int | None) -> str | None:
 
 
 PREF_COPIA = "copia_conversas"  # guardar uma segunda cópia de cada conversa do Claude: "1" liga; o padrão é desligada
+ESPERA_RESPOSTA_S = 2.0  # quanto o fim do turno espera a última resposta chegar ao arquivo da conversa
+CAUDA_RESPOSTA = 512 * 1024
 
 
 def copia_ligada(store: Store) -> bool:
@@ -502,7 +505,43 @@ def processar(
     return None
 
 
-def _pesado(evento: dict[str, Any], store: Store, perm: Permissoes, hub_id: int | None) -> None:
+def _resposta_gravada(transcript: Path, resposta: str) -> bool:
+    """A última resposta do turno já está no arquivo? Só vale depois da última mensagem do usuário: "ok" se repete."""
+    try:
+        with open(transcript, "rb") as fh:
+            tamanho = os.fstat(fh.fileno()).st_size
+            fh.seek(max(0, tamanho - CAUDA_RESPOSTA))
+            linhas = fh.read(CAUDA_RESPOSTA).split(b"\n")
+    except OSError:
+        return False
+    achou = False
+    for linha in linhas:
+        try:
+            item = json.loads(linha)
+        except ValueError:  # a primeira pode vir cortada, e a última ainda estar sendo escrita
+            continue
+        if not isinstance(item, dict) or item.get("isSidechain") or item.get("isMeta"):
+            continue
+        if item.get("type") == "user":
+            achou = False
+        elif item.get("type") == "assistant":
+            conteudo = (item.get("message") or {}).get("content")
+            for bloco in conteudo if isinstance(conteudo, list) else ():
+                texto = str(bloco.get("text") or "").strip() if isinstance(bloco, dict) and bloco.get("type") == "text" else ""
+                achou = achou or bool(texto) and resposta.endswith(texto)
+    return achou
+
+
+def _esperar_resposta(transcript: Path, resposta: Any) -> None:
+    """O Claude Code avisa o fim do turno antes de gravar a última resposta: sem esperar, a cópia, o ponto da Linha do
+    tempo e a busca ficam sem ela. Tem prazo: passou dele, segue com o que há (o turno seguinte alcança)."""
+    resposta = resposta.strip() if isinstance(resposta, str) else ""
+    limite = time.monotonic() + ESPERA_RESPOSTA_S
+    while resposta and not _resposta_gravada(transcript, resposta) and time.monotonic() < limite:
+        time.sleep(0.05)
+
+
+def _pesado(evento: dict[str, Any], store: Store, perm: Permissoes, hub_id: int | None, *, esperar: bool = False) -> None:
     session_id = evento["session_id"]
     tipo = evento["hook_event_name"]
     transcript = evento.get("transcript_path")
@@ -514,6 +553,10 @@ def _pesado(evento: dict[str, Any], store: Store, perm: Permissoes, hub_id: int 
     longo = sessions.caminho_longo(Path(transcript))
     if sessions.arquivo_alheio(store, longo, sessao.get("hub_id") or hub_id):  # de novo, na hora de usar: a pasta pode ter mudado
         return
+    if esperar and tipo == "Stop":
+        _esperar_resposta(longo, evento.get("last_assistant_message"))
+        if sessions.arquivo_alheio(store, longo, sessao.get("hub_id") or hub_id):
+            return
     copiar = copia_ligada(store)
     if tipo != "Stop" and not copiar:
         return
@@ -547,7 +590,8 @@ def pos_processar(evento: dict[str, Any], store: Store, ctx: Contexto | None = N
         evento = normalizar_evento(evento, ctx.cli)
         if not sessions.id_valido(evento.get("session_id")) or evento.get("hook_event_name") not in ("Stop", "SessionEnd"):
             return
-        _pesado(evento, store, permissoes(ctx.cli), _hub_id(store, evento.get("cwd"), ctx))
+        # só aqui, fora do hook: esperar dentro dele seguraria o próprio Claude, que ainda vai gravar
+        _pesado(evento, store, permissoes(ctx.cli), _hub_id(store, evento.get("cwd"), ctx), esperar=True)
     except Exception:  # noqa: BLE001
         _log_excecao()
 

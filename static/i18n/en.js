@@ -1966,6 +1966,8 @@ CO_I18N.registrar("en", "English", {
   "tituloAutoDica": "Uses your Claude (light model) to name each conversation by its subject. Spends a little of your quota. Off, the name is the first request.",
   "tituloAutoLigado": "New conversations get a title by subject",
   "tituloAutoDesligado": "The conversation name will be the first request",
+  "versaoDoCais": "Version {versao}",
+  "versaoDoCaisDica": "Copies the version number, to give to support or IT",
   "copiaConversas": "Keep a copy of conversations",
   "copiaConversasDica": "Claude Code deletes old conversations by itself. With this on, Cais keeps on this PC a copy of each Claude conversation that goes through it, and puts back the ones that disappear.",
   "copiaConversasLigada": "Each conversation gets a copy from its next answer on",

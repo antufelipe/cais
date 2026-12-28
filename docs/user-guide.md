@@ -52,7 +52,7 @@ Nothing else is needed. `git` is **optional**: only Bordo's **Check against git*
 
 ## 4. Install and open
 
-- **Installer:** download `Cais-Setup-2.2.19.exe` from [GitHub Releases](https://github.com/antufelipe/cais/releases/latest) and run it. It installs for your user only (no admin), brings its own Python, and offers a desktop icon and the `cais://` registration. No Python install is needed.
+- **Installer:** download `Cais-Setup-2.2.20.exe` from [GitHub Releases](https://github.com/antufelipe/cais/releases/latest) and run it. It installs for your user only (no admin), brings its own Python, and offers a desktop icon and the `cais://` registration. No Python install is needed.
 - **From source:** clone the repository and follow [Building from source](building.md). For everyday use from source, double-click `Iniciar-Cais.cmd` in the repository root: the first time it creates `.venv` and installs the dependencies, then it just opens the app, with no console. It warns if it finds no known agent on the `PATH`.
 
 **Shortcut and toast click.** `.\Iniciar-Cais.cmd --atalho` creates a "Cais" desktop shortcut and registers the `cais://` protocol for your user only (`HKCU\Software\Classes\cais`, no admin): that's what makes a click on a Windows toast open the right tab. To undo: `.\Iniciar-Cais.cmd --remover-protocolo` (removes just that registration and doesn't open the app). If you move the app folder, run `--atalho` again.
@@ -92,7 +92,7 @@ Actions appear according to what the agent allows (all of them work for Claude C
 | **Archive** | menu → Archive; **Show archived** brings it back |
 | **Resume last** | button in the Project header |
 
-Every Claude Code conversation opened by the app gets a Timeline checkpoint per turn. Claude Code deletes old conversations by itself: to keep them, turn on **Preferences → Terminal → Keep a copy of conversations** (off by default). Then each conversation is also copied every turn, and the app restores the copy before resuming if the original is gone. The copy made at the end of a turn may still miss the last answer; it catches up on the next turn or when you close the tab. Turning it off stops the copies and keeps the ones already made.
+Every Claude Code conversation opened by the app gets a Timeline checkpoint per turn. Claude Code deletes old conversations by itself: to keep them, turn on **Preferences → Terminal → Keep a copy of conversations** (off by default). Then each conversation is also copied every turn, and the app restores the copy before resuming if the original is gone. Turning it off stops the copies and keeps the ones already made.
 
 ## 7. Topics
 

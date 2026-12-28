@@ -590,6 +590,10 @@ function itensPreferencias() {
     ...itensVozPreferencias(),
     ...itensTunelPreferencias(),
     ...(window.OpenBot ? window.OpenBot.itensPreferencias() : []),
+    ...(conexao.versao ? [{ separador: true }, {
+      rotulo: tx("versaoDoCais", { versao: conexao.versao }), icone: "copy", dica: tx("versaoDoCaisDica"),
+      acao: () => copiar(`Cais ${conexao.versao}`),
+    }] : []),
   ];
 }
 
@@ -12311,7 +12315,7 @@ document.addEventListener("visibilitychange", () => {
     }
   }
   // início do servidor: se mudar numa reconexão, ele reiniciou (backend antigo sem /api/saude: ignora)
-  api("GET", "/api/saude").then((s) => { if (s?.inicio) conexao.inicio = s.inicio; }).catch(() => {});
+  api("GET", "/api/saude").then((s) => { if (s?.inicio) conexao.inicio = s.inicio; conexao.versao = s?.versao || null; }).catch(() => {});
   idiomas.iniciado = true;
   // janela principal: Projeto selecionado e Bordo como estavam (o localStorage da janela nativa não sobrevive)
   if (!MODO_JANELA) await semearEstadoUi();

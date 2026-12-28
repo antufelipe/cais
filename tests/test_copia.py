@@ -2,9 +2,13 @@
 
 from __future__ import annotations
 
+import threading
+import time
+from unittest import mock
+
 from tests.fakes import TesteApi, a, escrever_jsonl, u
 
-from co import config, sessions
+from co import config, hook, sessions
 
 
 class CopiaTests(TesteApi):
@@ -75,3 +79,47 @@ class CopiaTests(TesteApi):
         self.t.unlink()
         self.assertEqual(self.cli.post(f"/api/hubs/{self.hid}/terminais", json={"modo": "resume", "session_id": "s1"}).status_code, 200)
         self.assertTrue(self.t.is_file())
+
+
+class UltimaRespostaTests(TesteApi):
+    """O Claude Code manda o Stop antes de gravar a última resposta (visto ao vivo na 2.2.19)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.t = sessions.transcript_esperado(str(self.pasta_hub), "s1")
+        escrever_jsonl(self.t, [u("um"), a("ok")])
+        self.hook("a1", "SessionStart", "s1", source="startup", transcript_path=str(self.t))
+        self.ctx = hook.Contexto(tid="a1", hub_id=self.hid)
+        self.stop = {"session_id": "s1", "hook_event_name": "Stop", "cwd": str(self.pasta_hub), "transcript_path": str(self.t)}
+
+    def fim(self, resposta) -> float:
+        t0 = time.monotonic()
+        hook.pos_processar({**self.stop, "last_assistant_message": resposta}, self.store, self.ctx)
+        return time.monotonic() - t0
+
+    def test_ponto_e_copia_esperam_a_resposta_que_chega_depois(self):
+        self.store.definir_preferencia(hook.PREF_COPIA, True)
+        escrever_jsonl(self.t, [u("um"), a("ok"), u("dois")])  # a resposta do turno anterior também era "ok"
+        depois = threading.Timer(0.3, escrever_jsonl, (self.t, [u("um"), a("ok"), u("dois"), a("ok")]))
+        depois.start()
+        self.assertGreater(self.fim("ok\n"), 0.2)
+        depois.join()
+        self.assertEqual(self.store.checkpoints("s1")[-1]["bytes"], self.t.stat().st_size)
+        self.assertEqual(next(config.espelhos_dir().rglob("s1.jsonl")).read_bytes(), self.t.read_bytes())
+
+    def test_ja_gravada_ou_sem_resposta_nao_espera(self):
+        with mock.patch.object(hook.time, "sleep") as dormiu:
+            for resposta in ("ok", None, "", 7):
+                self.fim(resposta)
+        dormiu.assert_not_called()
+
+    def test_resposta_que_nunca_chega_tem_prazo(self):
+        with mock.patch.object(hook, "ESPERA_RESPOSTA_S", 0.2):
+            self.assertLess(self.fim("outra"), 2)
+        self.assertEqual(len(self.store.checkpoints("s1")), 1)
+
+    def test_dentro_do_hook_nao_espera(self):
+        with mock.patch.object(hook.time, "sleep") as dormiu:
+            hook.processar({**self.stop, "last_assistant_message": "outra"}, self.store, self.ctx)
+        dormiu.assert_not_called()
+        self.assertEqual(len(self.store.checkpoints("s1")), 1)
