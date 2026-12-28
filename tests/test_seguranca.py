@@ -365,7 +365,8 @@ class PastaPrivadaTests(TesteIsolado):
 
     def sids(self, p: Path) -> str:
         r = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-                            "(Get-Acl -LiteralPath $env:P).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | % { $_.IdentityReference.Value }"],
+                            # sem Get-Acl: aberto de dentro do PowerShell 7, o 5.1 herda o PSModulePath dele e não acha o módulo
+                            "(New-Object Security.AccessControl.FileSecurity($env:P, 'Access')).GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier]) | % { $_.IdentityReference.Value }"],
                            env={**__import__("os").environ, "P": str(p)}, capture_output=True, text=True, timeout=60, check=True)
         return r.stdout.split()
 
