@@ -1,41 +1,55 @@
-# Tunnel between tabs
+# Tunnel
+
+The tunnel lets agents in different tabs send messages to each other, even when they are different agents. If the store agent needs to know how the payments API works, it asks the agent in the API tab, and you don't have to copy anything.
 
 ![The store agent asks the API agent through the tunnel and gets the answer](img/tunel.gif)
 
-## What it is
+## Use it
 
-The **tunnel** lets agents in different tabs exchange short messages, even across CLIs (Claude Code, Codex, Cursor, Gemini). Messages travel through **channels**. A tab group is already a channel, created automatically; you create other channels by linking tabs by hand.
+1. **Connect the tabs.** Put them in the same [group](tabs-and-groups.md) and they are connected. To connect tabs that aren't in a group, drag the ring on the left of the tab's card onto another terminal.
+2. **Ask the agent.** For example: "ask the API tab through the tunnel whether checkout accepts a coupon".
+3. **Follow the conversation.** **Ctrl+Shift+U** opens the Tunnel view, with each message and whether it was read. You can write to the tabs there too.
 
-## Why
+## When a message arrives
 
-When two agents work on parts that touch (the store front end and the payments API, for example), you stop being the messenger who copies a question from one terminal and pastes it into the other. In the GIF, the store agent asks the API whether checkout accepts a coupon, the question reaches the other tab by itself, the API answers and the answer comes back to the store.
+| Agent | How it gets the message |
+|---|---|
+| **Claude Code** | by itself: at the end of the turn if it is working, or right away if it is idle and nobody is typing |
+| **Codex, Cursor, Gemini** | when the agent checks the tunnel, or when you click **Deliver now** |
 
-## How to use it
+A number on the tab counts unread messages. Click it to deliver them or leave them for the agent.
 
-1. **Have a channel.**
-   - Put the tabs in a group ([Tabs and groups](tabs-and-groups.md)): the group's channel is born automatically, and its members follow the group.
-   - Or hold the **connector** (the ring to the left of the tab card) and drag the line over other terminals; release over one. **Esc** cancels; **Enter** on the connector opens **Connect to…**, a list to check tabs.
-2. **Ask the agent.** Say something like "ask the API tab through the tunnel whether…". The agent uses the tunnel tools of the MCP server `cais`: `pares()` (who is on my channels), `enviar(para, texto)` (to a peer or to "todos", everyone), `mensagens()` (read what arrived) and `aguardar()` (wait up to 120 s). The same server carries the [Tower](tower.md#topic-cards) tools.
-3. **Follow along.** **Ctrl+Shift+U** (or the **Tunnel** tab at the top of the right panel) opens the **Tunnel** view, next to [Bordo](bordo.md): the channel conversation, with each message's status (pending, delivered, **read**). In the same view you can write to the tabs yourself (Enter sends, Shift+Enter adds a line).
-4. **Queue.** A counter on the tab shows unread messages. A click opens the **Tunnel queue**, with **Deliver now** (types the message into the tab's terminal) and **Wait for the agent**.
+Cais doesn't deliver a message while the agent is asking you something, because the Enter would answer the question. If you just answered and Cais still refuses, use **Deliver anyway**.
 
-## How a message arrives
+### Cursor and Gemini
 
-- **Claude Code:** receives it by itself. If it is working, the message comes in at the end of the turn; if it is idle, Cais types the delivery line when the prompt box is empty and you are not typing. With a question on the screen (permission, menu, folder trust) or before the agent gives its first sign of life, it waits.
-- **Codex, Cursor, Gemini:** the message stays queued until the agent checks the tunnel, or until you click **Deliver now**.
-- **Deliver now** also refuses while a question is on the screen: the Enter would answer it for you. Answer it first; the message stays in the queue. Cais reads the end of the screen, so it can still see a question you just answered: in that case, use **Deliver anyway**.
+These two need to be registered once, in **Preferences › Tunnel**, because they read tools only from their global settings (`~/.cursor/mcp.json` and `~/.gemini/settings.json`). Cais makes a backup, keeps what is already there and offers **Remove**. The entry contains no key. For Claude Code and Codex, Cais doesn't change your settings.
 
-## Details and limits
+## Limits
 
-- Only open agent tabs join the tunnel; a loose tab only takes part in channels created by hand.
-- Loop guards between agents: up to 30 agent messages per minute per channel, 10 per minute from one agent to the same peer, at most 12 agent-to-agent replies in a row (a message from you resets the count) and 8 KB per message. A channel keeps its last 200 messages.
-- If the agent ignores the tunnel 3 times in a row, the turn ends normally and the queue stays.
-- **Pause tunnel** (in the Tunnel view) suspends the channel; **Remove the channel** erases its messages, and the tabs stay open.
-- `CO_TUNEL=0` turns the tunnel off; `CO_TUNEL_AUTO=0` stops the automatic typing into an idle Claude Code.
+They keep two agents from talking forever:
 
-## Privacy and security
+- 30 agent messages per minute in a channel, and 10 per minute from one agent to the same tab;
+- 12 agent replies in a row. A message from you starts the count again;
+- 8 KB per message, and the last 200 messages kept in each channel.
 
-- Everything stays on your machine. Messages go through the local Cais server (`127.0.0.1` only, with a token) and are stored in the database in the data folder. Nothing goes to the internet beyond what each agent already sends to its own provider when it reads the message.
-- For each **Claude Code** tab, Cais writes `<data>\tunel\mcp-<tab>.json` (passed with `--mcp-config`) and deletes it when the tab closes; only the `cais` server's tools are pre-approved in that session. In **Codex**, the configuration goes only on the tab's command line (`-c mcp_servers.cais.*`). None of your config files is changed for these two.
-- **Cursor Agent and Gemini CLI** only read MCP servers from global files (`~/.cursor/mcp.json`, `~/.gemini/settings.json`). Cais touches them only when you click **Register in Cursor Agent** / **Register in Gemini CLI** (Preferences › Tunnel). It keeps the other keys and servers, makes a timestamped backup before changing anything, refuses an invalid JSON without touching the file and offers **Remove**. The entry carries no token or secret: outside Cais, the tunnel server answers "not inside Cais" and does nothing.
-- The rules (channel membership, pause, limits) apply to agent messages; yours go straight through.
+**Pause tunnel** stops a channel. **Remove the channel** deletes its messages, and the tabs stay open.
+
+## Tools the agent uses
+
+Each agent tab gets a local MCP server called `cais`:
+
+| Tool | Use |
+|---|---|
+| `pares()` | see who is connected |
+| `enviar(para, texto)` | send to one tab, or to everyone with `todos` |
+| `mensagens()` | read what arrived |
+| `aguardar()` | wait for a message, up to 120 seconds |
+
+The same server has the [topic card](tower.md#topic-cards) tools. In Claude Code, these tools are allowed without asking.
+
+## Privacy
+
+Messages go through the Cais server, which only accepts connections from your computer, and are stored in the local database. What an agent reads is sent to its own provider, like the rest of the conversation.
+
+To turn the tunnel off, see [`CO_TUNEL`](configuration.md#environment-variables).

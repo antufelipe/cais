@@ -1,51 +1,54 @@
 # Cais documentation
 
-One page per feature: what it is, why it exists, how to use it and its limits. Installing, history, Topics and search are in the [User guide](user-guide.md); the project overview is in the [main README](../README.md).
+New here? Start with [Getting started](getting-started.md). It takes you from the installer to your first conversation.
 
-![Cais overview](img/visao-geral.gif)
+## Using Cais
 
-## Features
-
-| Page | In one line |
+| Page | What you find there |
 |---|---|
-| [Overview](overview.md) | one window for every agent conversation, each in a tab with a real terminal |
-| [Tab states](tab-states.md) | `WAIT`, `ACTIVE`, `AGENTS`, `READY`…: whoever needs you shows up first |
-| [Tower mode](tower.md) | every tab on one screen: what waits for you, a timeline, topic cards, and answering without switching tabs |
-| [Tabs, groups and grid](tabs-and-groups.md) | up to six terminals side by side, in groups with their own layout |
-| [Message box](composer.md) | the text box of Chat mode: history, @file, snippets, queue, send to several tabs |
-| [Command palette](command-palette.md) | Ctrl+K: any Project, tab, conversation or action by name |
-| [Bordo](bordo.md) | the side panel: now, subagents, recap, files, attachments, context and cost |
-| [Check against git](git-check.md) | read-only git, on demand: what the agent changed and what changed outside it |
-| [Tunnel between tabs](tunnel.md) | agents in different tabs messaging each other, without you as the messenger |
-| [OpenBot team](openbot.md) | Ctrl+Shift+O: the OpenBot agents as a team of little bots, with live state, requests and a chat |
-| [Detached window](detached-window.md) | a group in its own window, on a second monitor |
-| [Pick up where you left off](restore-session.md) | on launch, tabs, groups, active tab and Bordo come back by themselves |
-| [Voice commands](voice.md) | hold F9 and speak; local transcription, no LLM (Portuguese only) |
-| [Preferences, theme and language](preferences.md) | light or dark, English or Portuguese, sounds, voice and tunnel |
-| [Splash screen](splash.md) | the opening screen while the app starts |
-| [Notifications and sounds](notifications.md) | flash, badge, Windows toast and sound when you're not looking |
-| [`cais://` protocol](protocol.md) | a toast click takes you to the right tab; how to register and remove it |
+| [Getting started](getting-started.md) | install, add a project, open a conversation |
+| [Tabs, groups and windows](tabs-and-groups.md) | several terminals side by side, and a group on a second monitor |
+| [Tab states and alerts](tab-states.md) | what `WAIT`, `READY` and the others mean, and when Windows calls you |
+| [Tower](tower.md) | every tab on one screen, and answering from there |
+| [Bordo](bordo.md) | the side panel: files, tests, cost, and the check against git |
+| [Chat mode and message box](chat.md) | the conversation as a chat, snippets, and the message queue |
+| [Tunnel](tunnel.md) | agents in different tabs talking to each other |
+| [History, topics and search](history.md) | read, resume, duplicate, organize and find conversations |
+| [Voice commands](voice.md) | hold a key and speak (Portuguese only) |
+| [OpenBot team](openbot.md) | your OpenBot agents inside Cais |
+| [Keyboard shortcuts](shortcuts.md) | all shortcuts and the command palette |
+| [Troubleshooting](troubleshooting.md) | common problems and known limitations |
 
 ## Reference
 
-| Page | Contents |
+| Page | What you find there |
 |---|---|
-| [User guide](user-guide.md) | first steps, history, Topics, search, shortcuts, troubleshooting |
-| [Technical details](technical-details.md) | agents, data folder, hooks, title by subject, `CO_*` variables, limitations |
-| [Architecture](architecture.md) | how it works, security, internal names, API, database, modules, performance notes |
-| [Cais and security software](security-software.md) | what runs on the machine, network, files, what to do if an antivirus blocks it |
-| [Building from source](building.md) | requirements, setup, tests, optional launchers, packaging |
+| [Supported agents](agents.md) | what works with each agent |
+| [Settings and data](configuration.md) | preferences, data folder, environment variables |
+| [Cais and security software](security-software.md) | what runs, reads, writes and connects, for you and your IT team |
 
-In these pages, `<data>` is the Cais data folder: `%LOCALAPPDATA%\Cais`, or the folder in `CO_DATA_DIR`.
+## Development
 
-## About the captures
+| Page | What you find there |
+|---|---|
+| [Building from source](building.md) | setup, tests, installer |
+| [Architecture](architecture.md) | how the parts fit, security, hooks, database, modules |
+| [Implementation notes](implementation-notes.md) | how specific features behave inside, and known gaps |
+| [Local API](api.md) | routes of the local server |
+| [OpenBot integration internals](openbot-internals.md) | protocol, levels, tokens, routes |
 
-The GIFs were recorded with the real app, running from source, with fictional data (Projects `loja-online`, `api-pagamentos` and `app-mobile`) and the **Portuguese UI**, so state codes appear as `ATIVO`, `AGUARDA`, `SUBAG`, `PRONTO` (in English: `ACTIVE`, `WAIT`, `AGENTS`, `READY`).
+## Words used in these pages
 
-- **Demo agent.** The "Claude" tabs run a scripted agent, labeled "demo agent" on screen, not the real Claude Code. It sends real hooks, writes the conversation in the real format and edits real files in a fictional repository. So states, Bordo, Crew, tunnel and git come from the real server.
-- **Masked paths.** The beginning of paths was replaced in the page with `D:\dev` (Projects) and `D:\cais-dados` (data). The mouse cursor was drawn on top.
-- **Timing.** Waits were cut and playback sped up evenly to fit in 12 s or less. The [splash screen](splash.md) is in real time.
-- **Voice.** With no microphone during recording, the voice server's responses were simulated in the page; the screen, indicators, preview, command parser and the send to the tab are real.
-- **Detached window.** Shows browser mode (a pop-up window), not the native window.
-- **Pick up where you left off.** The "close" was a forced server shutdown, not a normal close.
-- Not captured: the `(N)` in the window title (the page has no title bar), Windows toasts and the `cais://` protocol.
+| Word | Meaning |
+|---|---|
+| **Project** | a name and a folder. Conversations belong to a Project. |
+| **Conversation** | one session with an agent. Claude Code calls it a *session*. |
+| **Tab** | an open terminal, with an agent or plain. |
+| **Topic** | a group of conversations about the same subject, inside a Project. |
+| **Departures** | the list of open tabs in the sidebar, most urgent first. |
+| **Bordo** | the panel to the right of the terminal. Portuguese for "on board". |
+| **`<data>`** | the Cais data folder: `%LOCALAPPDATA%\Cais`, unless you [changed it](configuration.md#environment-variables). |
+
+## About the images
+
+They show the real app with fictional projects and the Portuguese interface, where `WAIT`, `ACTIVE`, `AGENTS` and `READY` read `AGUARDA`, `ATIVO`, `SUBAG` and `PRONTO`. In the GIFs, a scripted demo agent stands in for Claude Code, the start of the paths was replaced, and waits were cut. The voice GIF simulates the transcription, because there was no microphone during the recording.

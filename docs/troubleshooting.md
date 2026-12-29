@@ -1,0 +1,36 @@
+# Troubleshooting
+
+## Agents
+
+| Problem | What to do |
+|---|---|
+| The agent appears as "not found" | Run `<agent> --version` in a new PowerShell. If it works, restart Cais. If Claude Code is somewhere else, set [`CO_CLAUDE_BIN`](configuration.md#environment-variables) |
+| The tab opens, but the agent doesn't start | Run the agent's command in that same terminal to see the error. For your own command, check **Custom command… › Edit** |
+| A Cursor or Gemini tab never shows "working" | That is expected: [they don't report it](agents.md) |
+| A Claude Code tab doesn't change state | If you typed `claude` by hand, use **Resume here**. Otherwise, check `<data>\hook.log` and try with `CO_HOOK_MODO=exec` |
+| "No conversation found" when resuming | The conversation belongs to another Claude Code account or folder. Check `CLAUDE_CONFIG_DIR` |
+
+## Window and terminal
+
+| Problem | What to do |
+|---|---|
+| The antivirus blocks Cais | Don't turn it off. Follow [these steps](security-software.md#if-it-was-blocked) |
+| The window is blank | Check that WebView2 is installed. From source, open with `--navegador` and look at the browser console (F12) |
+| "The server disconnected" | Cais reconnects by itself. If the server restarted, your tabs come back |
+| Nothing happens when you paste | The clipboard has no text or image. Copy it again as plain text |
+| An attachment went to another folder | Cais couldn't create `C:\Cais`. Choose a folder with `CO_ANEXOS_DIR` |
+| Clicking a notification doesn't open the tab | The `cais://` link isn't registered. See [how to register it](tab-states.md#click-a-notification-to-open-the-tab) |
+| The title stays as the start of your request | Titles take a few seconds. Check `<data>\titulo.log` |
+
+## Known limitations
+
+- Two copies of Cais on the same data folder get in each other's way. Use one at a time, or set another `CO_DATA_DIR`.
+- **Duplicate** from an earlier point copies only the main conversation, without its subagents and large outputs.
+- The summary written by `/compact` appears as if you had sent it.
+- A conversation running in the background (`claude --bg`) goes on after you close its tab or Cais. If Cais restarts meanwhile, the tunnel and topic cards only work again in a new or resumed conversation.
+- Claude Code installed with npm: Cais notices that it closed by the agent's own signals, without watching the process. The same goes for Cursor and Gemini.
+- Cost is an estimate from the agent, not your bill.
+
+## Still stuck?
+
+[Open an issue](https://github.com/antufelipe/cais/issues) with your Windows version, Cais version, agent and what happened. Issues are public, so remove names, paths and keys from anything you paste.

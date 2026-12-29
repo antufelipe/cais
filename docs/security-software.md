@@ -15,7 +15,7 @@ Cais opens many terminals and lets AI agents run commands in them. That is its j
 | `msedgewebview2.exe` | Cais | while the window is open | the Microsoft component that draws the window |
 | `python.exe …\co\tunel_mcp.py` | the agent | while the tab is connected to the tunnel | direct |
 | `pythonw.exe …\hook_entry.py` | the agent | when a conversation starts | direct |
-| `git.exe` | Cais | when you click **Check with git**, or type `@` to pick a file in the message box | read-only commands, no window |
+| `git.exe` | Cais | when you click **Check against git**, or type `@` to pick a file in the message box | read-only commands, no window |
 | `claude -p …` | Cais | automatic titles, on by default (**Preferences → Terminal → Name conversations** turns them off) | the request goes through standard input, no window |
 | `pythonw.exe …\co\protocolo.py` | Windows | when you click a notification or a `cais://` link, and in the installer | direct |
 | `python.exe …\co\cais_mcp.py` | an OpenBot agent | only if you gave that agent the welcome kit | direct, or through `.cais\cais.cmd` in its folder |
@@ -62,7 +62,11 @@ What Cais adds to Claude Code, in the command line of the tab and without changi
 | `%USERPROFILE%\.cursor\mcp.json`, `%USERPROFILE%\.gemini\settings.json` | the tunnel entry, only if you register it; the previous file is kept as a backup |
 | `.cais`, `.agents\skills\cais` and `.claude\skills\cais` in the folder of an OpenBot agent | the welcome kit, with a key that is only for that agent, only if you use the OpenBot integration. In the automatic mode (off by default) new agents get it without a click |
 
-Uninstalling removes the program, the shortcuts and the `cais://` link. Your data stays: `%LOCALAPPDATA%\Cais`, `C:\Cais\anexos`, the notification entry, the tunnel entries and the kits.
+Uninstalling removes the program, the shortcuts and the `cais://` link. Your data stays: `%LOCALAPPDATA%\Cais`, `C:\Cais\anexos`, the notification entry, the tunnel entries and the kits. To remove the notification entry too, run this in PowerShell:
+
+```powershell
+Remove-Item -Path "HKCU:\Software\Classes\AppUserModelId\Cais.App" -Recurse
+```
 
 ## What it reads outside its folders
 

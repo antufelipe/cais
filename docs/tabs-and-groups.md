@@ -1,27 +1,39 @@
-# Tabs, groups and grid
+# Tabs, groups and windows
+
+A **group** shows two to six tabs side by side. Use it to follow, for example, the front-end agent and the API agent at the same time.
 
 ![A 2×2 grid with four tabs, switching to 3 columns](img/abas-e-grupos.gif)
 
-## What it is
+## Create a group
 
-A **group** puts several tabs in a **grid** of panels, one terminal per panel. Layouts: **1 panel**, **Side by side**, **3 columns**, **2×2 grid** and **2×3 grid**. In the tab strip the group becomes a chip (`Group 1 ×4`) that sums up the worst state among its tabs. A loose tab is a group of one.
+- **Ctrl+\\** splits the screen and creates a group with two panels.
+- **Ctrl+Shift+\\** creates a 2×2 grid with your most urgent loose tabs.
+- Or drag a tab onto the middle of another tab.
 
-## Why
+The same shortcut ungroups. Ungrouping closes nothing.
 
-Follow two to six conversations at once without switching tabs: for example, the front-end agent and the API agent side by side. With twenty tabs open, each closed group takes a single chip and the strip stays readable.
+## Work in a group
 
-## How to use it
+| To | Do this |
+|---|---|
+| Change the layout | the group's **▾** menu › **Change layout**. Options: 1 panel, side by side, 3 columns, 2×2 and 2×3 |
+| Fill an empty panel | drag a tab onto it, or use **New conversation here ▾** |
+| Focus a panel | click it, or press **Ctrl+1** to **Ctrl+6** |
+| Go to another group | **Ctrl+Tab**, or **Alt+1** to **Alt+9** |
+| Rename the group | **F2** |
 
-- **Create a group:** **Ctrl+\\** splits to the right and creates a side-by-side group. **Ctrl+Shift+\\** creates a 2×2 grid with the most urgent loose tabs. The same shortcut again ungroups. You can also drag a tab onto the middle of another tab or a chip.
-- **Change the layout:** from the [command palette](command-palette.md) (**Ctrl+K** or **Go to…**, type "layout"), from the chip's **▾** menu (**Change layout ▸**) or from the layout button on the tab card.
-- **Move focus:** click a panel, or use **Ctrl+1 … Ctrl+6** for panel N. The focused panel gets a frame and its card is highlighted.
-- **Fill the grid:** drag a row from Departures or a tab onto an empty panel, or use **New conversation here ▾** in the panel.
-- **Move between groups:** **Ctrl+Tab** / **Ctrl+Shift+Tab**. **Alt+1 … 9** (or **Ctrl+Alt+1 … 9**) goes to group N in the strip.
-- **Group menu** (▾ on the chip or right-click): New conversation in this group, Rename (F2), Change layout, Open in new window, Ungroup and Close the group's tabs.
+In the tab strip, a group is a single chip that shows the most urgent state among its tabs. The tabs of a group can also talk to each other through the [tunnel](tunnel.md).
 
-## Details and limits
+## Use a second monitor
 
-- Each panel has a frame in the Project color. Color never means state: the state stays in the code, such as `WAIT`.
-- A group is also a [tunnel](tunnel.md) channel: the tabs in a group can talk to each other.
-- A group can move to its [own window](detached-window.md) and comes back with [restore](restore-session.md) when Cais reopens.
-- Ungrouping closes nothing: the tabs stay open, each one loose.
+**Ctrl+Shift+D** moves the group to its own window. The terminals keep running, without restarting. Press it again in that window, or click **Bring back** in the main one, to return.
+
+![Detaching the Checkout group into its own window and bringing it back](img/janela-destacada.gif)
+
+- The detached window counts and flashes only for its own tabs.
+- When Cais reopens, the group opens detached again.
+- [Tower](tower.md) is only available in the main window.
+
+## Good to know
+
+The frame around a panel uses the Project's color. It never means a state: for that, read the code on the tab, such as [`WAIT`](tab-states.md).

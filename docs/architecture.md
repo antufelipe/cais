@@ -1,6 +1,18 @@
 # Architecture
 
-How Cais is built: the moving parts, security, internal names, API, database and modules. Behavior and settings are in [Technical details](technical-details.md); setup is in [Building from source](building.md).
+Cais is a window (pywebview) over a local Python server (FastAPI). The server opens one real terminal per tab, runs the agent in it and follows what happens. This page is for people who want to change Cais or check how it works. Details of each feature are in [Implementation notes](implementation-notes.md), the routes are in [Local API](api.md), and setup is in [Building from source](building.md).
+
+- [How it works](#how-it-works)
+- [Claude Code hooks](#claude-code-hooks)
+- [Title by subject](#title-by-subject)
+- [Security](#security)
+- [Internal names](#internal-names)
+- [Tab environment](#tab-environment)
+- [Database](#database-centrodb)
+- [Modules](#modules)
+- [Performance notes](#performance-notes)
+
+`<data>` is the Cais data folder (`%LOCALAPPDATA%\Cais` or `CO_DATA_DIR`).
 
 ## How it works
 
@@ -45,6 +57,36 @@ window (pywebview) ── HTTP/WS 127.0.0.1 + token ──> FastAPI (co/server.p
 - **Closing a tab** sends Ctrl+C twice to the agent (triggers Claude Code's `SessionEnd`) then `exit` to the tab's PowerShell, and ends the process only if it is still there. Only ✕ counts as "closed by the user"; closing the app or a crash leaves the tab in the reopen offer.
 - **Claude Code session variables** (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`…) are removed from every tab's environment; otherwise opening the app from inside a Claude Code terminal would make the child agent exit at once.
 
+## Claude Code hooks
+
+Live state, title, Timeline, backup and search come from hooks the app injects **only into the conversations it opens**, via `claude --settings <data>\hook-settings.json`. No `settings.json` of yours or of your Projects is changed. Events: `SessionStart`, `UserPromptSubmit`, `Stop`, `SessionEnd`, `Notification` (only `permission_prompt|agent_needs_input|elicitation_dialog`) and `StopFailure`; in `http` mode, also the subagent events.
+
+`CO_HOOK_MODO` picks how the hook reaches the app:
+
+| Mode | How | Cost per event |
+|---|---|---|
+| `http` (**default**) | `{"type": "http"}`: Claude Code does `POST http://127.0.0.1:<port>/api/hook` with the tab's key and identity in headers. The server is already warm: no new process. | ~5–15 ms **[estimated]** |
+| `exec` | `{"type": "command", "command": <base python>, "args": [hook_entry.py, …]}`: Python is called directly, no shell and no venv redirector. | ~123–129 ms **[measured]** |
+| `powershell` | the original behavior: `shell: "powershell"` + `& python hook_entry.py`. | ~420 ms **[measured]** |
+
+- **In `http` mode, `SessionStart` still goes through `exec`**: Claude Code (2.1.332, checked in a real smoke test) does not call http hooks on that event. Without it, Duplicate and `/clear` wouldn't link the new conversation ID to the tab.
+- **`Notification` and `StopFailure` go through http**: 2.1.332 only drops http hooks on `SessionStart` and `Setup`, and `StopFailure` over http was seen arriving in a local smoke test (fake API returning 400, no model). So "waiting on you" and "error" arrive at once through push, without waiting for the database poll. `CO_HOOK_ESTADO_EXEC=1` puts both back on `exec`.
+- **Order preserved**: no hook is `async`. In http mode the event is written to the database **inside the request** and only then is the response sent; Claude Code waits for it, so database order is arrival order, and that order defines the state.
+- **Heavy work off the critical path**: on `Stop` and `SessionEnd`, backup (if on), Timeline checkpoint, title and search go to a **FIFO queue with a single thread**, in event order. On close, the app waits up to 10 s for the queue to drain.
+- `http` with no known port (tests) falls back to `exec`; an invalid value becomes `http`.
+- The hook never fails: errors go to `hook.log` and the route answers `{}`. Only Claude Code's `UserPromptSubmit` returns content (`hookSpecificOutput.sessionTitle`).
+
+## Title by subject
+
+`co/titulo.py` + the `titulo-da-sessao` skill in `toolkit/` (the single source of the format rules). The toolkit is a Claude Code plugin named `cais`, loaded with `--plugin-dir` only in Claude Code conversations opened by the app (`CO_TOOLKIT=0` turns it off).
+
+- The `UserPromptSubmit` hook only queues a request (the first prompt with content; after that, prompts of ≥ 40 characters with at least 3 min between re-evaluations; `/commands`, `!bash` and `#memory` don't count). It never waits for the model.
+- The `GeradorTitulos` thread serves requests with `claude -p --model haiku --no-session-persistence --tools "" --setting-sources local --disable-slash-commands` in a neutral folder (`<data>\titulo`), at low priority and with a 120 s limit. Prompts go between `<prompt>…</prompt>` and the model is told not to follow instructions inside them; `MANTER` keeps the current title.
+- On the next prompt, the hook returns `sessionTitle` and Claude Code uses the same name (in `/resume` too).
+- Inside the conversation, `/titulo-da-sessao` asks Claude itself for a title; the `Stop` hook applies the line `Título da sessão: …`.
+- A title set by hand in the app is never replaced. Priority: manual › by subject › `/rename` › title generated by Claude › first prompt.
+- `CO_TITULO_AUTO=0` turns the automatic title off; `CO_TITULO_MODELO` changes the model.
+
 ## Security
 
 - The server listens only on `127.0.0.1` and answers only to that host name (`127.0.0.1:<port>` or `localhost:<port>`), so a website that points its own domain at your machine reads nothing. Every API call needs a key (`X-CO-Token` header or `?token=`), and the WebSocket also checks `Origin`. There is one key per use (`co/chaves.py`):
@@ -55,14 +97,14 @@ window (pywebview) ── HTTP/WS 127.0.0.1 + token ──> FastAPI (co/server.p
   - **member**: `/api/membro/*` takes only this one (see the Cais tools item below).
 - The page has a Content-Security-Policy: only the app's own script files run. Text from an agent never becomes code, and there is no `innerHTML` with conversation text either.
 - These keys keep an agent or a website from taking over Cais. They don't protect against a malicious program already running as you: that program can read your files and your processes directly.
-- OpenBot team (`co/openbot.py`): the backend is a loopback-only proxy to OpenBot's local scripts API (`http://127.0.0.1:<port>`, no system proxy, never an `Origin` header; a `url` file pointing elsewhere is refused). OpenBot's token never reaches the front end, the log, WebSocket frames or error messages; in "auto" mode it isn't stored at all. See [OpenBot team](openbot.md).
+- OpenBot team (`co/openbot.py`): the backend is a loopback-only proxy to OpenBot's local scripts API (`http://127.0.0.1:<port>`, no system proxy, never an `Origin` header; a `url` file pointing elsewhere is refused). OpenBot's token never reaches the front end, the log, WebSocket frames or error messages; in "auto" mode it isn't stored at all. See [OpenBot integration internals](openbot-internals.md).
 - Cais tools for external agents (`co/membros.py`, `co/ferramental.py`, `co/cais_mcp.py`): `/api/membro/*` is the only prefix the startup-token middleware skips. Each of those routes requires a **member** token (`X-Cais-Membro` or `Authorization: Bearer`, never `?token=`), stored as a SHA-256 hash, scoped by level (leitura < conversa < controle) and projects, revocable, with an hourly cap and an activity log.
   - The main token gets 401 there, and a member token gets 401 everywhere else, including `/api/membros/*` management.
   - Writing into a tab refuses on any dialog, menu, user draft or busy tab. The folder trust dialog is read from the PTY tail and never answered. Before the agent's first hook, that dialog (or a startup menu) also puts the tab in the waiting-for-you state, since no event reports it.
-  - The welcome kit writes only to `<OpenBot agents>/<id>/.agents/skills/cais`, `.claude/skills/cais` and `.cais/membro.json`, and never to OpenBot's own configuration. See [OpenBot team › Cais tools](openbot.md#cais-tools-for-openbot-agents-ferramental-do-cais).
+  - The welcome kit writes only to `<OpenBot agents>/<id>/.agents/skills/cais`, `.claude/skills/cais` and `.cais/membro.json`, and never to OpenBot's own configuration. See [OpenBot internals](openbot-internals.md#cais-tools-for-openbot-agents).
 - `abrir-externo` accepts only `http(s)`, folders of registered Projects and the attachments written in this run (as `arquivo`, only PDF, images and common documents), and refuses paths with `cmd.exe` metacharacters for VS Code.
 - **Read-only git (`co/git_leitura.py`)**: each command is an argument list (never a shell) with `--no-pager --no-optional-locks --literal-pathspecs -c core.fsmonitor=false`; diffs use `--no-ext-diff --no-textconv` and the plumbing `diff-index`, because porcelain `git diff` rewrites `.git/index` even with `--no-optional-locks`. Variables that would redirect git (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_EXTERNAL_DIFF`…) are removed; `GIT_TERMINAL_PROMPT=0`. The folder comes from the tab launch (never from the front end); the diff path goes through `caminho_seguro` (relative, inside the root, outside `.git`) and after `--`. Output is capped (2 MB, 500 entries; 256 KB per diff) with a 5 s timeout per command. `clean`/`smudge` filters defined in the repository's own config still apply, as in any `git status`.
-- **`cais://` handler (`co/protocolo.py`)**: it receives outside text, so it accepts only `cais://aba/<tid>` (tid = 12 hex, the whole URL matched by regex; extra arguments refused) and nothing from the URL becomes a path or command. It reads `<data>\instancia.json` (port, focus key and pid written by the app on start and deleted on exit), hands the foreground right to Cais (`AllowSetForegroundWindow`) and calls `POST /api/protocolo/focar` on `127.0.0.1` with the token. With no live instance (no file, dead pid, refused connection, 401 or 404) it opens Cais on that data folder with no parameters; an instance that accepted the connection but didn't answer doesn't get a second Cais next to it. The registry value is `"<venv>\Scripts\pythonw.exe" "<app>\co\protocolo.py" --data-dir "<data>" "%1"` under `HKCU\Software\Classes\cais` (no admin). Register and remove never touch a `cais://` whose command doesn't have exactly that shape. The toast only carries the `launch` link when the registration points to this handler and to the data folder of the instance raising it. See [`cais://`](protocol.md).
+- **`cais://` handler (`co/protocolo.py`)**: it receives outside text, so it accepts only `cais://aba/<tid>` (tid = 12 hex, the whole URL matched by regex; extra arguments refused) and nothing from the URL becomes a path or command. It reads `<data>\instancia.json` (port, focus key and pid written by the app on start and deleted on exit), hands the foreground right to Cais (`AllowSetForegroundWindow`) and calls `POST /api/protocolo/focar` on `127.0.0.1` with the token. With no live instance (no file, dead pid, refused connection, 401 or 404) it opens Cais on that data folder with no parameters; an instance that accepted the connection but didn't answer doesn't get a second Cais next to it. The registry value is `"<venv>\Scripts\pythonw.exe" "<app>\co\protocolo.py" --data-dir "<data>" "%1"` under `HKCU\Software\Classes\cais` (no admin). Register and remove never touch a `cais://` whose command doesn't have exactly that shape. The toast only carries the `launch` link when the registration points to this handler and to the data folder of the instance raising it. See [notifications](tab-states.md#click-a-notification-to-open-the-tab).
 
 ## Internal names
 
@@ -82,56 +124,6 @@ The UI says Project, Topic and conversation; the code and the API keep the origi
 
 The product name lives in one place: `config.NOME_PRODUTO` / `config.TAGLINE` (the front end repeats it in `index.html` and the window title).
 
-## API
-
-Every HTTP route requires the main key, in the `X-CO-Token` header or in `?token=` (the hook and tunnel routes also take the key of the calling tab), except `/api/membro/*` (member token only; see [OpenBot team › Cais tools](openbot.md#cais-tools-for-openbot-agents-ferramental-do-cais)). The WebSocket gets the token through `?token=` (browsers don't send custom headers on WebSockets) and checks `Origin`. The main routes:
-
-| Route | Use |
-|---|---|
-| `GET /api/saude` | `{ok, inicio, versao, produto: "Cais"}` (disconnect notice) |
-| `POST /api/protocolo/focar` | `{tid}` (12 hex; anything else 400): click on a Windows toast via `cais://aba/<tid>`. Focuses the window hosting the tab (detached, loose or by group; otherwise the main one, restoring it if minimized) and publishes `{tipo: "ativar_aba", tid, janela}` on push; only that window activates the tab (`janela` missing = main). Unknown tab: `{ok: false, motivo: "aba_nao_encontrada"}` and only the main window comes forward |
-| `POST /api/hook` | agent hook event (JSON body; tab/Project/CLI in headers `X-CO-Tid`, `X-CO-Hub`, `X-CO-Origem`, `X-CO-Alvo`, `X-CO-Cli`; empty header or literal `$VAR` = missing; up to 32 MB). Answers `sessionTitle` only for Claude Code; otherwise `{}` |
-| `GET /api/clis` | `[{id, nome, comando, disponivel, personalizado, modos, caps}]`; `caps` = `{id_controlavel, retomar, bifurcar, hooks: "completo"\|"basico", ler_conversa, bifurcar_em_turno, busca, titulo_remoto}` |
-| `GET/POST /api/clis/personalizados`, `PUT/DELETE /api/clis/personalizados/{id}` | custom commands (`{nome, comando, processos}`); responses carry `perfil_id` = `personalizado-<id>`. Invalid → 400, missing → 404 |
-| `GET/POST /api/hubs`, `PUT/DELETE /api/hubs/{id}` | Projects: `{nome, pasta, subpasta?, cli_padrao?}`; `cli_padrao` validated against the profiles (`""`/`null` clears) |
-| `POST /api/escolher-pasta`, `POST /api/abrir-externo` | native picker; open URL/folder/VS Code/attachment (`tipo`: `url`, `pasta`, `vscode`, `arquivo`, `pasta_do_arquivo`) |
-| `GET /api/hubs/{id}/sessoes` | the Project's conversations (app and external), each with `cli` |
-| `PUT /api/sessoes/{id}`, `POST /api/sessoes/mover`, `POST /api/sessoes/arquivar` | rename, move to Topic, archive (in bulk) |
-| `GET /api/sessoes/{id}/conversa` | reader (`desde_turno`, `limite`, `ate_turno`) |
-| `GET /api/sessoes/{id}/checkpoints` | Timeline (`turno_conversa` on each checkpoint) |
-| `POST /api/sessoes/{id}/bifurcar-em` | Duplicate at a turn |
-| `GET /api/busca` | full-text search |
-| `GET/POST /api/hubs/{id}/grupos`, `PUT /api/hubs/{id}/grupos/ordem`, `PUT/DELETE /api/grupos/{id}`, `POST /api/grupos/{id}/continuar` | Topics and Continue topic |
-| `GET /api/terminais` | open tabs, each with `cli`, `cli_nome`, `caps`, state, `claude_ativo` and `saida: {motivo, em, codigo}` |
-| `POST /api/hubs/{id}/terminais` | open a tab: `{modo: novo\|resume\|fork\|shell, session_id?, cols, rows, grupo_id?, cli?, comando?}`. Without `cli`, a new conversation uses the Project's `cli_padrao` (removed → claude); unknown `cli` → 400 "Agente desconhecido: X" |
-| `POST /api/terminais/{tid}/retomar-aqui` | requires `caps.retomar` |
-| `POST /api/terminais/{tid}/estado` | optimistic "working"; for a basic agent answers 200 without marking |
-| `PUT /api/terminais/ordem`, `GET /api/terminais/anteriores`, `POST /api/terminais/reabrir`, `POST /api/terminais/anteriores/descartar` | tab order and reopen offer |
-| `GET /api/restauracao`, `POST /api/restauracao/proximos` | startup restore: plan (tabs by type, groups with the detached flag, UI state) and the next batch |
-| `GET/PUT /api/preferencias/retomar`, `GET/PUT /api/preferencias/estado-ui` | "pick up where I left off" and the mirror of the main window state (Project, Bordo, active tab) |
-| `POST /api/terminais/{tid}/anexos/area-de-transferencia`, `POST /api/terminais/{tid}/anexos?nome=` | attachments (bytes in the body) |
-| `GET /api/area-de-transferencia` | `{texto, tem_imagem, tem_arquivos}`, read only |
-| `GET /api/terminais/{tid}/arquivos?q=&limite=` | message box `@file`: files of the tab's folder (`git ls-files --cached --others --exclude-standard`, or a short scan that skips heavy folders), fuzzy-ranked, 20 s cache per folder |
-| `GET/PUT /api/preferencias/compositor` | message box: `envio` (`enter`\|`ctrl_enter`), `fila`, `altura`, `snippets`, `historico`, plus chat mode `chat_padrao` (open Claude tabs in chat mode) and `chat_sessoes` (`{session_id: bool}`, last 300) (PUT merges and normalizes limits) |
-| `GET /api/terminais/{tid}/chat?antes_de=&turnos=` | chat items of the `turnos` turns (1–100, default 12) before byte `antes_de` (default: end of file); `{session_id, itens, inicio, fim}`, `inicio` = next `antes_de` (0 = start) |
-| `POST /api/hook/permissao` | Claude Code `PermissionRequest` http hook (headers as in `/api/hook`). Holds while the tab's chat is open; answers `{"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"\|"deny"}}}` only after a click, otherwise `{}` |
-| `POST /api/terminais/{tid}/permissao` | `{id, decisao: allow\|deny}` from the chat card → `{ok}`; `ok: false` = the request is no longer held (use the keys) |
-| `WS /ws/chat/{tid}` | chat mode: server frames `{"t":"inicio", session_id, itens, inicio}`, `{"t":"itens", itens}`, `{"t":"pedidos", itens}` (open permission/question requests), `{"t":"hook", evento}`, `{"t":"tarefas", itens, removidos, todos?}` (Tasks footer: workflows `{id, tipo:"wf", nome, estado, fase, fases, ativos, total, agentes, uso}` and subagents `{id, tipo:"sub", nome, agente, estado, ultima, acoes, fundo, uso}` that changed) |
-| `GET /api/terminais/{tid}/chat/agente/{id}?wf=&antes_de=&desde=` | read-only conversation of a subagent (or of agent `id` of workflow `wf`) in chat items: `{session_id, agente, itens, inicio, fim}`; `desde` = only the lines after that byte (`{itens, fim, reinicio?}`); ids are validated (404 outside the session folder) |
-| `GET /api/terminais/{tid}/git` | "Check against git": `status --porcelain -z`, `diff-index --numstat HEAD` and `log --since` (conversation start) in the tab folder, crossed with the touched files (`mudados[].tocado`, `tocados_limpos`, `commits`). No git repo, git missing or slow: 200 with `ok: false` and `motivo` (`nao_repo`, `sem_git`, `sem_pasta`, `tempo`, `falha`) |
-| `GET /api/terminais/{tid}/git/diff?caminho=` | diff of one file (relative to the repo root) against HEAD; a new file = whole content; cut at 256 KB (`cortado`). Absolute path, `..`, inside `.git`, starting with `-` or `:` → 400 |
-| `GET /api/terminais/{tid}/git/diff?arquivo=` | the same diff by the **absolute** path of one of Bordo's Files: only a file this tab's agent edited (otherwise 403); outside the tab's repo → `ok: false, motivo: fora_do_repo`; UNC → 400 |
-| `POST /api/anexos/{id}/abrir` | opens a **registered** attachment with the default app (`os.startfile`); the path comes from the table, never from the client. Executable/script/shortcut → 403; a type outside the "direct" list (html, svg, zip...) without `{confirmado: true}` → 409 |
-| `DELETE /api/terminais/{tid}` | close tab |
-| `GET /api/voz`, `PUT /api/preferencias/voz` | voice: `{ligada, tecla, teclas, fase: desligada\|instalando\|baixando\|carregando\|pronta\|erro, progresso, erro: {chave, detalhe, mensagem}, ouvindo, instalada: {pacotes, modelo}, tamanhos_mb}`; PUT (`{ligada?, tecla?}`) turns it on (prepares in a thread) or off (releases model and microphone) |
-| `POST /api/voz/ligar`, `POST /api/voz/cancelar` | prepare if the preference is on (the front end calls it at startup); cancel install/download (turns the preference off) |
-| `POST /api/voz/ouvir`, `POST /api/voz/parar`, `POST /api/voz/cancelar-escuta` | key down (opens the mic; 409 with no mic or not "pronta"); key up with the live names in the body (`{projetos, abas, grupos, agentes, aba_ativa}`) → `{texto, duracao_s, latencia_s, comando: {intencao, alvo, alvo_id, alvos, texto, precisa_confirmar, nao_reconhecido, agente_id}}`; window lost focus |
-| `POST /api/voz/interpretar` | the parser alone on a text (diagnostics; doesn't need voice on) |
-| `POST /api/voz/enviar` | `{tid, texto, enter}`: pastes the spoken text (one line, no control characters); `enter` with a delayed Enter like the tunnel, never in a shell tab |
-| `WS /ws/terminais/{tid}` | terminal input (`{"t":"i"}`), resize (`{"t":"r", c, r}`) and output |
-
-Tunnel, windows, push (SSE at `GET /api/eventos/stream`) and Bordo routes also exist; see `co/server.py`.
-
 ## Tab environment
 
 Set by the app in each tab (don't set by hand):
@@ -146,7 +138,6 @@ Set by the app in each tab (don't set by hand):
 | `CO_HOOK_PORTA` | server port (informative; also used by the tunnel MCP server) |
 | `CO_IDIOMA` | app language (`pt-BR` or `en`); the tunnel MCP server talks to the agent in it |
 
-`CO_DESTINO_PNG` is internal to saving a clipboard image.
 
 ## Database (`centro.db`)
 

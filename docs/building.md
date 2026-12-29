@@ -5,7 +5,7 @@
 - Windows 10 or 11 with WebView2 (built into Windows 11 and Edge). Cais uses ConPTY (`pywinpty`) and only runs on Windows.
 - Python 3.12 or newer on the `PATH` (`python` or `py`).
 - At least one agent on the `PATH` to open conversations: `claude`, `codex`, `cursor-agent` or `gemini`. Without one, the app opens but agents show as "not found" (the Terminal still works).
-- `git` is optional: only [Check against git](git-check.md) uses it.
+- `git` is optional: only [Check against git](bordo.md#check-against-git) uses it.
 
 ## Set up and run
 
@@ -43,17 +43,19 @@ Two scripts at the repository root do the venv and `pip install` for you:
 
 | Script | Use | Options |
 |---|---|---|
-| `Iniciar-Cais.cmd` (double-click it; it runs `cais.py`) | everyday use, native window, no console and no PowerShell on the way; copies the database of an older install on first run | `--atalho` creates a "Cais" desktop shortcut and registers the [`cais://`](protocol.md) protocol (current user only, no admin) · `--remover-protocolo` removes that registration and exits · `--console` opens with a console to see errors · `--navegador` opens in the browser |
+| `Iniciar-Cais.cmd` (double-click it; it runs `cais.py`) | everyday use, native window, no console and no PowerShell on the way | `--atalho` creates a "Cais" desktop shortcut and registers the [`cais://`](tab-states.md#click-a-notification-to-open-the-tab) protocol (current user only, no admin) · `--remover-protocolo` removes that registration and exits · `--console` opens with a console to see errors · `--navegador` opens in the browser |
 | `iniciar.ps1` | development | `-Browser` opens in the browser · `-Port 8765` fixed port · `-Testes` runs the test suite and exits |
 
 `cais.py` sets the data folder to `%LOCALAPPDATA%\Cais` unless `CO_DATA_DIR` is set, and reinstalls dependencies only when `requirements.txt` changes. `iniciar.ps1` runs `pip install` on every start and lists the agents it found. `Iniciar-Cais.ps1` still works and does the same as the `.cmd`.
+
+On the first run, `Iniciar-Cais.cmd` also copies the database of an old "Centro de Operações" install (`%LOCALAPPDATA%\CentroOperacoes\centro.db`), if there is one. The original stays untouched.
 
 If PowerShell blocks `iniciar.ps1`, run once `Set-ExecutionPolicy -Scope CurrentUser RemoteSigned`.
 
 ## Where to look next
 
 - [Architecture](architecture.md): how the pieces fit, internal names, API, database and modules.
-- [Technical details](technical-details.md): environment variables and limitations.
+- [Local API](api.md) and [environment variables](configuration.md#environment-variables).
 - The product name lives in one place: `config.NOME_PRODUTO` / `config.TAGLINE` (the front end repeats it in `index.html` and the window title).
 
 ## Packaging the installer
