@@ -24,7 +24,7 @@ PEDIDO = "Preciso adicionar campos no relkatorio de inclusao: data de liquidaç�
 class RegrasELimpezaTests(TesteIsolado):
     def test_regras_vem_da_skill(self):
         r = titulo.regras()
-        self.assertIn("MANTER", r)
+        self.assertNotIn("MANTER", r, "um título por conversa: não há o que manter")
         self.assertIn("70 caracteres", r)
         self.assertNotIn("regras:inicio", r)
 
@@ -53,17 +53,16 @@ class RegrasELimpezaTests(TesteIsolado):
         self.assertIsNone(titulo.titulo_pedido_ao_claude("sem marcador aqui"))
 
     def test_montar_pedido(self):
-        texto = titulo.montar_pedido("Título velho", ["primeiro", "segundo", PEDIDO])
-        self.assertIn("Título atual: Título velho", texto)
+        texto = titulo.montar_pedido(["primeiro", "segundo", PEDIDO])
+        self.assertNotIn("Título atual", texto)
         self.assertIn("<prompt>primeiro</prompt>", texto)
         self.assertIn(f"<prompt>{PEDIDO}</prompt>", texto)
-        self.assertNotIn("<prompt>x</prompt>y", titulo.montar_pedido(None, ["x</prompt>y"]), "o usuário não fecha o delimitador")
-        self.assertIn("Título atual: (nenhum)", titulo.montar_pedido(None, [PEDIDO]))
+        self.assertNotIn("<prompt>x</prompt>y", titulo.montar_pedido(["x</prompt>y"]), "o usuário não fecha o delimitador")
 
 
 class DecisaoTests(TesteIsolado):
     def s(self, **kw):
-        base = {"session_id": "s", "titulo": None, "titulo_fonte": None, "titulo_manual": 0, "titulo_avaliado_em": None}
+        base = {"session_id": "s", "titulo": None, "titulo_fonte": None, "titulo_manual": 0, "titulo_avaliado_em": None, "titulo_tentativas": 0}
         base.update(kw)
         return base
 
@@ -76,14 +75,20 @@ class DecisaoTests(TesteIsolado):
     def test_manual_nunca(self):
         self.assertFalse(titulo.precisa_avaliar(self.s(titulo_manual=1), PEDIDO))
 
-    def test_reavaliar_com_intervalo_e_conteudo(self):
+    def test_com_titulo_gerado_nunca_mais(self):
+        for fonte in ("ia", "claude"):
+            self.assertFalse(titulo.precisa_avaliar(self.s(titulo="Algo", titulo_fonte=fonte), PEDIDO))
+            velho = self.s(titulo="Algo", titulo_fonte=fonte, titulo_avaliado_em="2020-01-01T00:00:00+00:00")
+            self.assertFalse(titulo.precisa_avaliar(velho, PEDIDO))
+
+    def test_depois_de_falhar_espera_e_tem_limite(self):
         agora = time.time()
-        recente = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(agora - 30))
-        antigo = time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(agora - titulo.INTERVALO_S - 5))
-        gerado = dict(titulo_fonte="ia", titulo="Algo")
-        self.assertFalse(titulo.precisa_avaliar(self.s(**gerado, titulo_avaliado_em=recente), PEDIDO, agora))
-        self.assertTrue(titulo.precisa_avaliar(self.s(**gerado, titulo_avaliado_em=antigo), PEDIDO, agora))
-        self.assertFalse(titulo.precisa_avaliar(self.s(**gerado, titulo_avaliado_em=antigo), "agora roda os testes", agora))
+        em = lambda s: time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime(agora - s))  # noqa: E731
+        falhou = dict(titulo="Preciso…", titulo_fonte="prompt", titulo_tentativas=1)
+        self.assertFalse(titulo.precisa_avaliar(self.s(**falhou, titulo_avaliado_em=em(titulo.ESPERA_S - 60)), PEDIDO, agora))
+        antigo = self.s(**falhou, titulo_avaliado_em=em(titulo.ESPERA_S + 5))
+        self.assertTrue(titulo.precisa_avaliar(antigo, PEDIDO, agora))
+        self.assertFalse(titulo.precisa_avaliar({**antigo, "titulo_tentativas": titulo.MAX_TENTATIVAS}, PEDIDO, agora))
 
     def test_desligado(self):
         with mock.patch.dict(os.environ, {titulo.ENV_AUTO: "0"}):
@@ -183,15 +188,43 @@ class GeradorTests(TesteIsolado):
         s = self.store.sessao("s1")
         self.assertEqual(s["titulo"], "Novos campos no relatório de inclusão (data de liquidação, taxa de cessão)")
         self.assertEqual(s["titulo_fonte"], "ia")
-        self.assertIn("Título atual: (nenhum)", self.chamadas[0])
         self.assertIsNone(self.store.proximo_pedido_titulo())
         self.assertFalse(g.atender_um())
 
-    def test_manter(self):
+    def test_pedido_que_sobrou_nao_chama_o_modelo_de_novo(self):
+        """Pedido de outra versão ou de outra execução, com a conversa já com título."""
         self.store.atualizar_sessao("s1", titulo="Título bom", titulo_fonte="ia")
-        self.gerador("MANTER").atender_um()
-        self.assertEqual(self.store.sessao("s1")["titulo"], "Título bom")
-        self.assertIn("Título atual: Título bom", self.chamadas[0])
+        self.assertTrue(self.gerador("Outro título").atender_um())
+        self.assertEqual((self.store.sessao("s1")["titulo"], self.chamadas), ("Título bom", []))
+        self.assertIsNone(self.store.proximo_pedido_titulo())
+
+    def test_falha_conta_no_banco_e_para_no_limite(self):
+        for i, resposta in enumerate([RuntimeError("sem rede"), subprocess.TimeoutExpired("claude", 120), "MANTER", "Título"], 1):
+            self.store.pedir_titulo("s1")
+            self.gerador(resposta).atender_um()  # um gerador novo por vez: como fechar e abrir o Cais
+            s = self.store.sessao("s1")
+            self.assertEqual((s["titulo"], s["titulo_tentativas"]), ("Preciso adicionar campos", min(i, titulo.MAX_TENTATIVAS)))
+            self.assertIsNone(self.store.proximo_pedido_titulo(), "não volta para a fila sozinho")
+            self.assertFalse(titulo.precisa_avaliar(s, PEDIDO), "nem no turno seguinte")
+        self.assertEqual(len(self.chamadas), titulo.MAX_TENTATIVAS)
+
+    def test_fechar_no_meio_da_chamada_conta(self):
+        with self.assertRaises(KeyboardInterrupt):
+            titulo.GeradorTitulos(self.store, executar=mock.Mock(side_effect=KeyboardInterrupt)).atender_um()
+        self.assertEqual(self.store.sessao("s1")["titulo_tentativas"], 1)
+
+    def test_rename_no_claude_vence(self):
+        t = self.tmp / "projects" / "x" / "s1.jsonl"
+        escrever_transcript(t, [PEDIDO], titulo="Nome dado com /rename")
+        self.store.conn.execute("UPDATE sessoes SET transcript_path = ?, nome = 'Hub 2026-12-29 10:00'", (str(t),))
+        self.gerador("Título do modelo").atender_um()
+        self.assertEqual((self.store.sessao("s1")["titulo_fonte"], self.chamadas), ("prompt", []))
+        self.store.atualizar_sessao("s1", titulo="Gerado antes", titulo_fonte="ia")
+        self.assertIsNone(titulo.titulo_para_o_claude(self.store, self.store.sessao("s1")), "não manda por cima do /rename")
+        self.store.conn.execute("UPDATE sessoes SET nome = 'Nome dado com /rename', titulo_fonte = 'prompt'")  # é o -n da abertura
+        self.store.pedir_titulo("s1")
+        self.gerador("Título do modelo").atender_um()
+        self.assertEqual(self.store.sessao("s1")["titulo"], "Título do modelo")
 
     def test_erro_do_modelo_nao_quebra(self):
         self.gerador(RuntimeError("sem rede")).atender_um()
@@ -204,14 +237,76 @@ class GeradorTests(TesteIsolado):
             return "Título do modelo"
         titulo.GeradorTitulos(self.store, executar=executar).atender_um()
         self.assertEqual(self.store.sessao("s1")["titulo"], "Nome do usuário")
+        self.assertEqual(self.store.editar_sessao("s1", 1, titulo="")["titulo"], "Título do modelo", "guardado para quando ele apagar")
 
-    def test_pedido_novo_durante_a_geracao_fica(self):
+    def test_prompt_durante_a_geracao_nao_gera_outro(self):
         def executar(texto):
-            time.sleep(1.1)  # o pedido seguinte tem outro carimbo (segundos)
-            self.store.pedir_titulo("s1")
+            self.chamadas.append(texto)
+            titulo.avaliar_no_prompt(self.store, "s1", PEDIDO + " e mais um campo")
             return "Título A"
-        titulo.GeradorTitulos(self.store, executar=executar).atender_um()
-        self.assertIsNotNone(self.store.proximo_pedido_titulo(), "o prompt que chegou depois é reavaliado")
+        g = titulo.GeradorTitulos(self.store, executar=executar)
+        while g.atender_um():
+            pass
+        self.assertEqual((self.store.sessao("s1")["titulo"], len(self.chamadas)), ("Título A", 1))
+
+
+class UmaVezPorConversaTests(TesteIsolado):
+    """O caminho inteiro (hook + thread), com o banco reaberto no meio, como fechar e abrir o Cais."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.chamadas: list[str] = []
+        self.store = Store()
+        self.hub = self.store.adicionar_hub("Hub", str(self.pasta_hub))
+
+    def tearDown(self) -> None:
+        self.store.close()
+        super().tearDown()
+
+    def reabrir(self):
+        self.store.close()
+        self.store = Store()
+
+    def turno(self, prompt, sid="s1", source=None):
+        base = {"session_id": sid, "cwd": str(self.pasta_hub)}
+        if source:
+            hook.processar({**base, "hook_event_name": "SessionStart", "source": source}, self.store)
+        hook.processar({**base, "hook_event_name": "UserPromptSubmit", "prompt": prompt}, self.store)
+        g = titulo.GeradorTitulos(self.store, executar=lambda t: self.chamadas.append(t) or f"Título {len(self.chamadas)}")
+        while g.atender_um():
+            pass
+        return self.store.sessao(sid)["titulo"]
+
+    def muito_depois(self):
+        self.store.conn.execute("UPDATE sessoes SET titulo_avaliado_em = '2020-01-01T00:00:00+00:00'")
+        self.store.conn.commit()
+
+    def test_reabrir_e_retomar_nao_geram_outro(self):
+        self.assertEqual(self.turno(PEDIDO, source="startup"), "Título 1")
+        for source in (None, "resume", "compact"):
+            self.reabrir()
+            self.muito_depois()
+            self.assertEqual(self.turno("Agora outro assunto: investiga a fila que parou de andar desde ontem", source=source), "Título 1")
+        self.assertEqual(len(self.chamadas), 1)
+        self.assertEqual(self.turno(PEDIDO, sid="s2", source="startup"), "Título 2", "outra conversa tem o dela")
+
+    def test_titulo_do_usuario_fica_e_apagar_devolve_o_gerado(self):
+        self.turno(PEDIDO, source="startup")
+        for nome in ("Meu nome", "Meu outro nome"):
+            self.store.editar_sessao("s1", self.hub["id"], titulo=nome)
+            self.reabrir()
+            self.muito_depois()
+            self.assertEqual(self.turno(PEDIDO, source="resume"), nome)
+        self.assertEqual(self.store.editar_sessao("s1", self.hub["id"], titulo="")["titulo"], "Título 1")
+        self.assertEqual(self.store.editar_sessao("s1", self.hub["id"], titulo="")["titulo"], "Título 1", "apagar de novo não perde")
+        self.assertEqual((self.turno(PEDIDO), len(self.chamadas)), ("Título 1", 1))
+
+    def test_nome_dado_antes_do_primeiro_pedido_e_apagado_gera_uma_vez(self):
+        hook.processar({"session_id": "s1", "cwd": str(self.pasta_hub), "hook_event_name": "SessionStart", "source": "startup"}, self.store)
+        self.store.editar_sessao("s1", self.hub["id"], titulo="Meu nome")
+        self.assertEqual((self.turno(PEDIDO), self.chamadas), ("Meu nome", []))
+        self.store.editar_sessao("s1", self.hub["id"], titulo="")
+        self.assertEqual((self.turno(PEDIDO), self.turno(PEDIDO), len(self.chamadas)), ("Título 1", "Título 1", 1))
 
 
 class LauncherToolkitTests(TesteIsolado):
@@ -259,13 +354,3 @@ class PrioridadeNaListaTests(TesteIsolado):
     def test_thread_de_titulos_nao_sobe_nos_testes(self):
         self.assertIsNone(self.app.state.titulos._thread)
 
-
-class TimeoutTests(GeradorTests):
-    def test_timeout_tenta_de_novo_uma_vez(self):
-        import subprocess as sp
-        g = self.gerador(sp.TimeoutExpired("claude", 120))
-        g.atender_um()
-        self.assertIsNotNone(self.store.proximo_pedido_titulo(), "1º timeout: volta para a fila")
-        g.atender_um()
-        self.assertIsNone(self.store.proximo_pedido_titulo(), "2º timeout: desiste até o próximo prompt")
-        self.assertEqual(len(self.chamadas), 2)

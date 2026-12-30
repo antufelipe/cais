@@ -2019,7 +2019,7 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "fecharFilaGuardada": { "one": "{n} mensagem na fila fica guardada e volta, sem ser enviada, se você retomar.", "other": "{n} mensagens na fila ficam guardadas e voltam, sem serem enviadas, se você retomar." },
   "fecharFilaPerdida": { "one": "{n} mensagem na fila será perdida.", "other": "{n} mensagens na fila serão perdidas." },
   "tituloAuto": "Dar título às conversas",
-  "tituloAutoDica": "Usa o seu Claude (modelo leve) para nomear cada conversa pelo assunto. Gasta um pouco da sua cota. Desligado, o nome é o primeiro pedido.",
+  "tituloAutoDica": "Usa o seu Claude (modelo leve) para nomear cada conversa pelo assunto, uma vez. Gasta um pouco da sua cota. Desligado, o nome é o primeiro pedido.",
   "tituloAutoLigado": "Conversas novas ganham título pelo assunto",
   "tituloAutoDesligado": "O nome da conversa será o primeiro pedido",
   "versaoDoCais": "Versão {versao}",

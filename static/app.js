@@ -2209,6 +2209,7 @@ async function carregarSessoes({ skeleton = false, manual = false } = {}) {
     if (manual) btn.classList.remove("girando");
   }
   renderSessoes({ forcar: skeleton, soSeMudou: !manual && !skeleton });
+  acompanharLeitor();
 }
 
 function sessaoAbertaAqui(sid) {
@@ -6795,7 +6796,7 @@ async function abrirLeitor(sid, hubId, { turno = null, ateTurno = null, termo = 
   const req = ++leitor.req;
   Object.assign(leitor, {
     sid, hubId, titulo: s?.titulo || "", turnos: new Map(), total: null, fonte: null, ate: ateTurno ?? null,
-    min: null, max: null, fim: false, carregando: false, semProgresso: false, erro: null,
+    min: null, max: null, fim: false, carregando: false, semProgresso: false, erro: null, marca: marcaDoLeitor(s),
   });
   leitor.busca = { termo: "", marcas: [], atual: -1, req: leitor.busca.req + 1 };
   $("#lt-q").value = termo || "";
@@ -6877,6 +6878,20 @@ function pintarCabecalhoLeitor() {
   aviso.hidden = !partes.length;
 }
 
+/** Muda no começo e no fim de cada turno (não a cada evento: reler uma conversa longa custa caro no servidor). */
+const marcaDoLeitor = (s) => (s ? `${s.n_prompts ?? 0}|${s.n_checkpoints ?? 0}` : null);
+
+/** A conversa aberta no leitor continuou em outra aba: busca o fim de novo, sem mexer na posição da leitura. */
+function acompanharLeitor() {
+  const marca = leitor.aberto && !leitor.ate ? marcaDoLeitor(acharSessao(leitor.sid)) : null;
+  // com busca aberta, trocar a mensagem apagaria as marcas: fica para a próxima atualização da lista
+  if (!marca || marca === leitor.marca || leitor.carregando || leitor.erro || leitor.busca.termo) return;
+  leitor.marca = marca;
+  if (!leitor.fim) return; // ainda há páginas por carregar: elas já vêm atualizadas
+  leitor.fim = leitor.semProgresso = false;
+  carregarPaginaLeitor(leitor.max ?? 1).catch(() => {});
+}
+
 /** Busca uma página; devolve false em erro (o estado vazio já foi pintado). */
 async function carregarPaginaLeitor(desde, req = leitor.req, { frente = true } = {}) {
   const q = new URLSearchParams({ hub_id: String(leitor.hubId), desde_turno: String(Math.max(1, desde)), limite: String(LEITOR_PAGINA) });
@@ -6917,8 +6932,9 @@ async function carregarPaginaLeitor(desde, req = leitor.req, { frente = true } =
   const prepend = leitor.min != null && [...porTurno.keys()].some((t) => t < leitor.min);
   const altura = corpo.scrollHeight, topo = corpo.scrollTop;
   for (const [t, msgs] of [...porTurno].sort((a, b) => a[0] - b[0])) {
+    const igual = leitor.turnos.has(t) && JSON.stringify(leitor.turnos.get(t)) === JSON.stringify(msgs);
     leitor.turnos.set(t, msgs);
-    renderTurnoLeitor(t);
+    if (!igual) renderTurnoLeitor(t); // igual fica como está: seleção e detalhes abertos continuam
     leitor.min = leitor.min == null ? t : Math.min(leitor.min, t);
     leitor.max = leitor.max == null ? t : Math.max(leitor.max, t);
   }
@@ -12228,7 +12244,7 @@ function ligarPush() {
     window.Torre?.aoPush(m);
     window.TorrePainel?.aoPush();
     if (m.tipo === "bots") window.BotsAba?.aoPush(m); // e segue: a sincronização das abas traz quem está em cada uma
-    if (["aba_aberta", "aba_fechada", "ola", "ressincronizar"].includes(m.tipo)
+    if (["aba_aberta", "aba_fechada", "fim_do_turno", "ola", "ressincronizar"].includes(m.tipo)
       || (m.tipo === "evento" && ["SessionStart", "SessionEnd", "Stop", "UserPromptSubmit"].includes(m.evento))) push.sessoes = true;
     sincronizarPeloPush();
   };

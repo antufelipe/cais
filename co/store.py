@@ -301,6 +301,9 @@ COLUNAS_NOVAS = {
         ("titulo_fonte", "TEXT"),
         ("titulo_avaliado_em", "TEXT"),
         ("titulo_enviado", "TEXT"),
+        # uma geração por conversa: quantas vezes o modelo foi chamado e o título gerado que o do usuário cobriu
+        ("titulo_tentativas", "INTEGER NOT NULL DEFAULT 0"),
+        ("titulo_gerado", "TEXT"),
         ("cli", "TEXT NOT NULL DEFAULT 'claude'"),  # perfil de CLI (co.clis) que gerou a conversa
         # cwd em que a conversa nasceu (SessionStart): num workspace o transcript fica no slug dele,
         # e retomar/duplicar precisa reabrir na mesma pasta
@@ -329,6 +332,7 @@ COLUNAS_NOVAS = {
 }
 
 CLI_PADRAO = "claude"
+FONTES_GERADAS = ("ia", "claude")  # titulo_fonte de um título pelo assunto (co/titulo.py)
 # Tipo de Projeto (= co/workspaces.TIPOS). Literais: o hook importa o store e não pode pagar
 # por co/workspaces (hashlib, shutil).
 TIPO_PASTA = "pasta"
@@ -969,7 +973,7 @@ class Store:
             "titulo", "transcript_path", "espelho_path", "encerrada_em",
             "motivo_fim", "ultimo_evento_em", "nome", "pai_session_id", "hub_id",
             "iniciada_em", "grupo_id", "arquivada", "ordem_grupo", "titulo_manual",
-            "titulo_fonte", "titulo_avaliado_em", "titulo_enviado", "cli", "pasta_cwd", "titulo_chave",
+            "titulo_fonte", "titulo_avaliado_em", "titulo_enviado", "titulo_tentativas", "titulo_gerado", "cli", "pasta_cwd", "titulo_chave",
         }
         campos = {k: v for k, v in campos.items() if k in permitidos}
         if not campos:
@@ -1081,9 +1085,19 @@ class Store:
             self.validar_grupo(campos["grupo_id"], hub_id)
         self._validar_sessao(session_id, hub_id)
         if "titulo" in campos:
-            # Título do usuário vence qualquer automático; vazio devolve ao automático.
+            # Título do usuário vence qualquer automático; vazio devolve ao automático: o já gerado volta, sem gerar outro.
             campos["titulo"] = (campos["titulo"] or "").strip() or None
             campos["titulo_manual"] = int(campos["titulo"] is not None)
+            atual = self.sessao(session_id) or {}
+            gerado = atual.get("titulo_gerado")
+            if not atual.get("titulo_manual") and atual.get("titulo_fonte") in FONTES_GERADAS:
+                gerado = atual.get("titulo")
+            if campos["titulo_manual"]:
+                campos["titulo_gerado"] = gerado
+            else:
+                campos["titulo"] = gerado
+                if not gerado:
+                    campos["titulo_fonte"] = None
         if "arquivada" in campos:
             campos["arquivada"] = int(bool(campos["arquivada"]))
         self.atualizar_sessao(session_id, hub_id=hub_id, **campos)

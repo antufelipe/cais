@@ -16,7 +16,7 @@ Cais opens many terminals and lets AI agents run commands in them. That is its j
 | `python.exe …\co\tunel_mcp.py` | the agent | while the tab is connected to the tunnel | direct |
 | `pythonw.exe …\hook_entry.py` | the agent | when a conversation starts | direct |
 | `git.exe` | Cais | when you click **Check against git**, or type `@` to pick a file in the message box | read-only commands, no window |
-| `claude -p …` | Cais | automatic titles, on by default (**Preferences → Terminal → Name conversations** turns them off) | the request goes through standard input, no window |
+| `claude -p …` | Cais | automatic titles, once per conversation (up to 3 tries if it fails), on by default (**Preferences → Terminal → Name conversations** turns them off) | the request goes through standard input, no window |
 | `pythonw.exe …\co\protocolo.py` | Windows | when you click a notification or a `cais://` link, and in the installer | direct |
 | `python.exe …\co\cais_mcp.py` | an OpenBot agent | only if you gave that agent the welcome kit | direct, or through `.cais\cais.cmd` in its folder |
 | your browser, Explorer, VS Code (through its `code.cmd`) or the default app | Cais | when you click a link, a folder or a file | the address or path you clicked |
@@ -44,7 +44,7 @@ What Cais adds to Claude Code, in the command line of the tab and without changi
 
 - The local server listens only on `127.0.0.1`, on a port that changes at each start, and every API call needs a key ([details](architecture.md#security)).
 - Cais itself has no telemetry and no update check. Its own code connects to the internet only when you turn voice on (packages from pypi.org, model from huggingface.co).
-- **Automatic titles use your Claude Code**: Cais runs `claude -p` with the new prompt (up to 1,500 characters) and up to four earlier ones, and Claude Code sends that to the service your account uses. It is on by default and can be turned off in **Preferences → Terminal → Name conversations**.
+- **Automatic titles use your Claude Code**: Cais runs `claude -p` once per conversation (up to 3 tries if it fails) with the new prompt (up to 1,500 characters) and up to four earlier ones, and Claude Code sends that to the service your account uses. It is on by default and can be turned off in **Preferences → Terminal → Name conversations**.
 - What the agents send is up to each agent. They send what you write, and the files they read, to their own providers.
 - The window is Microsoft WebView2, which may make connections of its own.
 

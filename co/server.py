@@ -219,8 +219,9 @@ class FilaPosHook:
     A thread só nasce no primeiro evento (testes que não usam o hook não criam threads).
     """
 
-    def __init__(self, store_de: Callable[[], Store]) -> None:
+    def __init__(self, store_de: Callable[[], Store], ao_fim: Callable[["hook.Contexto"], None] = lambda ctx: None) -> None:
         self._store_de = store_de
+        self._ao_fim = ao_fim  # ponto, título e busca prontos: a tela já pode buscar
         self.fila: queue.Queue = queue.Queue()
         self._thread: threading.Thread | None = None
         self._trava = threading.Lock()
@@ -237,6 +238,7 @@ class FilaPosHook:
             evento, ctx = self.fila.get()
             try:
                 hook.pos_processar(evento, self._store_de(), ctx)
+                self._ao_fim(ctx)
             except Exception:  # noqa: BLE001 — pos_processar já não levanta; a thread não pode morrer
                 pass
             finally:
@@ -636,7 +638,7 @@ def criar_app(
     app.state.marcas: dict[str, dict[str, Any]] = {}  # tid → {visto_*, dispensado_*}
     app.state.marcas_trava = threading.Lock()
     app.state.cauda_cache: dict[str, tuple[tuple[int, int], float | bool]] = {}  # transcript → ((size, mtime_ns), Esc?)
-    app.state.pos_hook = FilaPosHook(lambda: app.state.store)
+    app.state.pos_hook = FilaPosHook(lambda: app.state.store, lambda ctx: app.state.push.publicar("fim_do_turno", ctx.tid))
     # Modo Chat (co/chat.py): barramento próprio (conteúdo da conversa não vai para o push de todas as janelas),
     # quantos WebSockets de chat cada aba tem abertos (o hook só segura a permissão com o chat à vista) e os
     # pedidos de permissão do hook HTTP PermissionRequest.

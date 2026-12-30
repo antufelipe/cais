@@ -20,7 +20,7 @@
 | Nothing happens when you paste | The clipboard has no text or image. Copy it again as plain text |
 | An attachment went to another folder | Cais couldn't create `C:\Cais`. Choose a folder with `CO_ANEXOS_DIR` |
 | Clicking a notification doesn't open the tab | The `cais://` link isn't registered. See [how to register it](tab-states.md#click-a-notification-to-open-the-tab) |
-| The title stays as the start of your request | Titles take a few seconds. Check `<data>\titulo.log` |
+| The title stays as the start of your request | Titles take a few seconds. If it failed, Cais tries again 30 minutes later, up to 3 times: check `<data>\titulo.log`, or name it with **F2** |
 
 ## Known limitations
 

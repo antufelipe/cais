@@ -118,6 +118,18 @@ class UltimaRespostaTests(TesteApi):
             self.assertLess(self.fim("outra"), 2)
         self.assertEqual(len(self.store.checkpoints("s1")), 1)
 
+    def test_a_tela_so_e_avisada_com_o_ponto_ja_salvo(self):
+        """O leitor aberto e a lista buscam nesse aviso: antes do ponto, ficariam sem a última resposta."""
+        vistos = []
+        def publicar(tipo, tid=None, **extra):
+            if tipo == "fim_do_turno":
+                vistos.append((tid, len(self.store.checkpoints("s1"))))
+        with mock.patch.object(self.app.state.push, "publicar", publicar):
+            r = self.cli.post("/api/hook", json={**self.stop, "last_assistant_message": "ok"}, headers={"X-CO-Tid": "a1"})
+            self.assertEqual(r.status_code, 200)
+            self.assertTrue(self.app.state.pos_hook.esperar(10))
+        self.assertEqual(vistos, [("a1", 1)])
+
     def test_dentro_do_hook_nao_espera(self):
         with mock.patch.object(hook.time, "sleep") as dormiu:
             hook.processar({**self.stop, "last_assistant_message": "outra"}, self.store, self.ctx)

@@ -19,7 +19,9 @@ Each row shows, when available, the branch, model, lines changed and estimated c
 
 ## Automatic titles
 
-A few seconds after your first request, the conversation gets a short title about its subject. If the subject changes, so does the title. Claude Code shows the same name in `/resume`. A title you typed is never replaced.
+A few seconds after your first request, the conversation gets a short title about its subject. Cais does this once per conversation: the title stays the same if the subject changes, if you close Cais or if you resume later. Claude Code shows the same name in `/resume`. A title you gave, with **F2** or with `/rename` before the automatic one, is never replaced.
+
+If naming fails (no connection, for example), Cais tries again when you send another request at least 30 minutes later, up to 3 times per conversation.
 
 Titles come from your own Claude Code, with its light model, and use a little of your quota. To turn them off: **Preferences › Terminal › Name conversations**. To ask for a new one right away, type `/titulo-da-sessao` in the conversation.
 

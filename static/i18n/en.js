@@ -2019,7 +2019,7 @@ CO_I18N.registrar("en", "English", {
   "fecharFilaGuardada": { "one": "{n} queued message is kept and comes back, unsent, if you resume.", "other": "{n} queued messages are kept and come back, unsent, if you resume." },
   "fecharFilaPerdida": { "one": "{n} queued message will be lost.", "other": "{n} queued messages will be lost." },
   "tituloAuto": "Name conversations",
-  "tituloAutoDica": "Uses your Claude (light model) to name each conversation by its subject. Spends a little of your quota. Off, the name is the first request.",
+  "tituloAutoDica": "Uses your Claude (light model) to name each conversation by its subject, once. Spends a little of your quota. Off, the name is the first request.",
   "tituloAutoLigado": "New conversations get a title by subject",
   "tituloAutoDesligado": "The conversation name will be the first request",
   "versaoDoCais": "Version {versao}",

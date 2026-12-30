@@ -125,8 +125,8 @@ class FuncoesTests(unittest.TestCase):
         self.assertIn("## Instructions for this conversation", texto)
 
     def test_pedido_de_titulo(self):
-        self.assertNotIn("English", titulo.montar_pedido(None, ["corrigir o relatório"]))
-        self.assertIn("English", titulo.montar_pedido(None, ["fix the report"], "en"))
+        self.assertNotIn("English", titulo.montar_pedido(["corrigir o relatório"]))
+        self.assertIn("English", titulo.montar_pedido(["fix the report"], "en"))
 
 
 class RotasTests(TesteIsolado):
