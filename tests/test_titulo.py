@@ -237,7 +237,6 @@ class GeradorTests(TesteIsolado):
             return "Título do modelo"
         titulo.GeradorTitulos(self.store, executar=executar).atender_um()
         self.assertEqual(self.store.sessao("s1")["titulo"], "Nome do usuário")
-        self.assertEqual(self.store.editar_sessao("s1", 1, titulo="")["titulo"], "Título do modelo", "guardado para quando ele apagar")
 
     def test_prompt_durante_a_geracao_nao_gera_outro(self):
         def executar(texto):
@@ -300,6 +299,28 @@ class UmaVezPorConversaTests(TesteIsolado):
         self.assertEqual(self.store.editar_sessao("s1", self.hub["id"], titulo="")["titulo"], "Título 1")
         self.assertEqual(self.store.editar_sessao("s1", self.hub["id"], titulo="")["titulo"], "Título 1", "apagar de novo não perde")
         self.assertEqual((self.turno(PEDIDO), len(self.chamadas)), ("Título 1", 1))
+
+    def test_nome_dado_durante_a_geracao_e_apagado_nao_gera_outro(self):
+        def executar(texto):
+            self.chamadas.append(texto)
+            if len(self.chamadas) == 1:
+                self.store.editar_sessao("s1", self.hub["id"], titulo="Meu nome")
+            return f"Gerado {len(self.chamadas)}"
+
+        def turno(prompt):
+            hook.processar({"session_id": "s1", "cwd": str(self.pasta_hub), "hook_event_name": "UserPromptSubmit", "prompt": prompt}, self.store)
+            g = titulo.GeradorTitulos(self.store, executar=executar)
+            while g.atender_um():
+                pass
+            return self.store.sessao("s1")["titulo"]
+
+        self.assertEqual(turno(PEDIDO), "Meu nome")
+        self.assertFalse(titulo.falta_titulo({**self.store.sessao("s1"), "titulo_manual": 0}), "já houve uma geração, mesmo coberta")
+        s = self.store.editar_sessao("s1", self.hub["id"], titulo="")
+        self.assertEqual((s["titulo"], s["titulo_fonte"]), ("Gerado 1", "ia"))
+        self.reabrir()
+        self.muito_depois()
+        self.assertEqual((turno(PEDIDO + " e outro campo"), len(self.chamadas)), ("Gerado 1", 1))
 
     def test_nome_dado_antes_do_primeiro_pedido_e_apagado_gera_uma_vez(self):
         hook.processar({"session_id": "s1", "cwd": str(self.pasta_hub), "hook_event_name": "SessionStart", "source": "startup"}, self.store)

@@ -6884,7 +6884,7 @@ const marcaDoLeitor = (s) => (s ? `${s.n_prompts ?? 0}|${s.n_checkpoints ?? 0}` 
 /** A conversa aberta no leitor continuou em outra aba: busca o fim de novo, sem mexer na posição da leitura. */
 function acompanharLeitor() {
   const marca = leitor.aberto && !leitor.ate ? marcaDoLeitor(acharSessao(leitor.sid)) : null;
-  // com busca aberta, trocar a mensagem apagaria as marcas: fica para a próxima atualização da lista
+  // com busca aberta, trocar a mensagem apagaria as marcas; com página em curso, as duas se cruzariam. O fim de cada uma chama de novo
   if (!marca || marca === leitor.marca || leitor.carregando || leitor.erro || leitor.busca.termo) return;
   leitor.marca = marca;
   if (!leitor.fim) return; // ainda há páginas por carregar: elas já vêm atualizadas
@@ -6947,6 +6947,7 @@ async function carregarPaginaLeitor(desde, req = leitor.req, { frente = true } =
   if (!leitor.turnos.size) pintarVazioLeitor();
   pintarCabecalhoLeitor();
   pintarSentinela();
+  acompanharLeitor(); // o aviso que chegou durante a página. Só depois de sucesso, e só se a conversa mudou de novo: não repete erro nem entra em laço
   return true;
 }
 
@@ -7182,7 +7183,7 @@ async function buscarNoLeitor(q, { aPartirDoTurno = null } = {}) {
   const req = ++b.req;
   limparMarcasLeitor();
   b.termo = termos.join(" ");
-  if (!termos.length) { pintarContagemBusca(); return; }
+  if (!termos.length) { b.carregando = false; pintarContagemBusca(); acompanharLeitor(); return; }
   b.carregando = true;
   pintarContagemBusca();
   const ok = await carregarTudoLeitor(); // a busca vale para a conversa inteira

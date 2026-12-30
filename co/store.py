@@ -1098,6 +1098,8 @@ class Store:
                 campos["titulo"] = gerado
                 if not gerado:
                     campos["titulo_fonte"] = None
+                elif atual.get("titulo_fonte") not in FONTES_GERADAS:  # o nome do usuário chegou durante a geração
+                    campos["titulo_fonte"] = "ia"
         if "arquivada" in campos:
             campos["arquivada"] = int(bool(campos["arquivada"]))
         self.atualizar_sessao(session_id, hub_id=hub_id, **campos)

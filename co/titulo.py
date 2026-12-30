@@ -98,8 +98,8 @@ def eh_pedido_de_assunto(prompt: str | None) -> bool:
 
 
 def falta_titulo(sessao: dict[str, Any]) -> bool:
-    """A conversa ainda não tem título (do usuário ou gerado) e restam tentativas."""
-    return (not sessao.get("titulo_manual") and sessao.get("titulo_fonte") not in FONTES_GERADAS
+    """Nenhum título foi gerado nem dado pelo usuário, e restam tentativas."""
+    return (not sessao.get("titulo_manual") and sessao.get("titulo_fonte") not in FONTES_GERADAS and not sessao.get("titulo_gerado")
             and (sessao.get("titulo_tentativas") or 0) < MAX_TENTATIVAS)
 
 
