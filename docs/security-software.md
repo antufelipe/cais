@@ -4,6 +4,8 @@ For anyone whose antivirus or EDR (SentinelOne, Defender for Endpoint, CrowdStri
 
 Cais opens many terminals and lets AI agents run commands in them. That is its job, and from the outside it looks like something a security product should watch. This page says exactly what Cais does on the machine, so nobody has to guess.
 
+It describes Cais on Windows. For a Mac, see [Cais on macOS](macos.md#security).
+
 ## What runs
 
 | Process | Started by | When | Command line |

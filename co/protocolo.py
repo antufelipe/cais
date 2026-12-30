@@ -89,9 +89,11 @@ def escrever_instancia(data_dir: str | Path, porta: int, token: str, pid: int | 
     destino = caminho_instancia(data_dir)
     destino.parent.mkdir(parents=True, exist_ok=True)
     tmp = destino.with_name(destino.name + f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps({"porta": int(porta), "token": str(token),
-                               "pid": int(os.getpid() if pid is None else pid),
-                               "app": str(Path(__file__).resolve().parent.parent)}), encoding="utf-8")
+    from . import privado  # aqui dentro: como handler, este arquivo roda sem o pacote (e não chega aqui)
+
+    privado.escrever(tmp, json.dumps({"porta": int(porta), "token": str(token),
+                                      "pid": int(os.getpid() if pid is None else pid),
+                                      "app": str(Path(__file__).resolve().parent.parent)}))
     os.replace(tmp, destino)
     return destino
 

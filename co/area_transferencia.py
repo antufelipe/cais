@@ -18,6 +18,8 @@ import time
 import uuid
 from typing import Any
 
+from . import mac
+
 CF_BITMAP = 2
 CF_DIB = 8
 CF_UNICODETEXT = 13
@@ -47,6 +49,8 @@ def _api():
 
 def ler() -> dict[str, Any]:
     """`{"texto": str|None, "tem_imagem": bool, "tem_arquivos": bool}` (ou `erro`)."""
+    if sys.platform == "darwin":
+        return mac.ler_area()
     api = _api()
     if api is None:
         return {"texto": None, "tem_imagem": False, "tem_arquivos": False, "erro": "indisponivel"}
@@ -79,6 +83,8 @@ def ler() -> dict[str, Any]:
 
 def ler_arquivos() -> list[str] | None:
     """Caminhos copiados no Explorer (CF_HDROP), na ordem; None se não houver/indisponível."""
+    if sys.platform == "darwin":
+        return mac.arquivos_copiados()
     api = _api()
     if api is None:
         return None
@@ -187,5 +193,7 @@ def dib_para_png(dib: bytes, destino: str) -> bool:
 
 def salvar_imagem_png(destino: str) -> bool:
     """Grava a imagem da área de transferência em `destino` (PNG). False se não havia imagem."""
+    if sys.platform == "darwin":
+        return mac.salvar_imagem_png(destino)
     dib = ler_dib()
     return bool(dib) and dib_para_png(dib, destino)

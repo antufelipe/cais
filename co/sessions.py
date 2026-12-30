@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 import threading
+import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterator
 
-from . import config
+from . import caminhos, config
 from .i18n import M
 
 TITULO_MAX = 80
@@ -24,6 +26,8 @@ def slug_da_pasta(pasta: str) -> str:
     (ex.: C:\\a\\Meu.Hub -> C--a-Meu-Hub).
     """
     absoluto = os.path.realpath(os.path.abspath(pasta))
+    if sys.platform == "darwin":  # "ã" pode vir como "a" + til, e viraria dois caracteres no nome
+        absoluto = unicodedata.normalize("NFC", absoluto)
     return re.sub(r"[^A-Za-z0-9]", "-", absoluto)
 
 
@@ -503,13 +507,13 @@ def transcript_confiavel(caminho: Any, session_id: str) -> bool:
             t = t[4:]
         # relativo (até "C:x" e "\\x") valeria a partir da pasta em que o app está: não é caminho de conversa
         completo = t.startswith(("\\\\", "//")) or (re.match(r"[A-Za-z]:[\\/]", t) if os.name == "nt" else os.path.isabs(t))
-        return os.path.normcase(os.path.abspath(t)) if completo else ""
+        return caminhos.chave(os.path.abspath(t)) if completo else ""
     alvo, raiz = norma(caminho), norma(config.claude_projects_dir())
     if not alvo:
         return False
     pasta = os.path.dirname(os.path.dirname(alvo))
     lugar = pasta == raiz or (os.path.basename(pasta) == "projects" and not alvo.startswith(("\\\\", "//")))
-    return (lugar and os.path.basename(alvo) == os.path.normcase(f"{session_id}.jsonl")
+    return (lugar and os.path.basename(alvo) == caminhos.chave(f"{session_id}.jsonl")
             and not os.path.islink(caminho_longo(Path(caminho))))
 
 
@@ -522,14 +526,14 @@ def arquivo_alheio(store: Any, caminho: Path, hub_id: int | None) -> bool:
             return True
         if not (pasta.is_symlink() or pasta.is_junction()):
             return False
-        real = set(Path(os.path.normcase(os.path.realpath(pasta))).parts)  # qualquer trecho: a conversa de um subagente fica mais abaixo
+        real = set(Path(caminhos.chave(os.path.realpath(pasta))).parts)  # qualquer trecho: a conversa de um subagente fica mais abaixo
     except FileNotFoundError:
         return False
     except OSError:
         return True
     donos = {h["id"] for h in store.listar_hubs()
              for p in (h.get("pasta"), *(x["pasta"] for x in store.pastas_workspace(h["id"])))
-             if p and os.path.normcase(slug_da_pasta(p)) in real}
+             if p and caminhos.chave(slug_da_pasta(p)) in real}
     return bool(donos) and hub_id not in donos
 
 
@@ -897,7 +901,7 @@ def _arquivos_vazio() -> dict[str, Any]:
 
 
 def _chave_arquivo(caminho: str) -> str:
-    return os.path.normcase(os.path.normpath(caminho))
+    return caminhos.chave(os.path.normpath(caminho))
 
 
 def aplicar_linha_arquivos(acc: dict[str, Any], d: Any) -> None:
@@ -1051,13 +1055,15 @@ def arquivos_tocados(transcript: Path, base: str | None = None) -> list[dict[str
 def formatar_arquivos(arquivos: Any, base: str | None = None) -> list[dict[str, Any]]:
     """Itens do acumulador → lista para o front: relativo ao Projeto, pasta/nome, mais recente primeiro."""
     itens = [dict(v, ferramentas=list(v["ferramentas"])) for v in arquivos]
-    base_norm = _chave_arquivo(base) if base else None
+    base = os.path.normpath(base) if base else None
+    bases = caminhos.chaves_da_pasta(base) if base else []
     for it in itens:
-        rel = _relativo(it["caminho"], base) if base else it["caminho"]
-        dentro = bool(base_norm) and (
-            _chave_arquivo(it["caminho"]) == base_norm
-            or _chave_arquivo(it["caminho"]).startswith(base_norm.rstrip("\\/") + os.sep)
-        )
+        alvo = _chave_arquivo(it["caminho"])
+        raiz = caminhos.raiz_de(alvo, bases)
+        dentro = raiz is not None
+        rel = _relativo(it["caminho"], base) if dentro else it["caminho"]
+        if dentro and rel == it["caminho"]:  # outra caixa, outra forma do acento ou a pasta de verdade de um link: conta as partes
+            rel = "/".join(Path(it["caminho"]).parts[len(Path(raiz).parts):]) or "."
         it["relativo"] = rel if dentro else it["caminho"].replace("\\", "/")
         it["dentro_do_projeto"] = dentro
         pasta, _, nome = it["relativo"].rpartition("/")

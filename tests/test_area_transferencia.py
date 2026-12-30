@@ -32,7 +32,8 @@ class AreaTransferenciaTests(TesteIsolado):
             self.assertEqual(self.cli.get("/api/area-de-transferencia").json(), lido)
 
     def test_fora_do_windows_indisponivel(self):
-        with mock.patch.object(area_transferencia, "_api", return_value=None):
+        # o Mac tem leitura própria (tests/test_mac.py): sem fingir outro sistema, este teste leria a área de transferência da pessoa
+        with mock.patch.object(area_transferencia.sys, "platform", "linux"), mock.patch.object(area_transferencia, "_api", return_value=None):
             self.assertEqual(area_transferencia.ler()["erro"], "indisponivel")
 
     @unittest.skipUnless(sys.platform == "win32", "só no Windows")

@@ -6,7 +6,7 @@ import os
 import unittest
 from unittest import mock
 
-from tests.base import TesteIsolado
+from tests.base import TesteIsolado, WINDOWS
 from tests.fakes import TesteApi, a, escrever_jsonl, u
 
 from co import repo, sessions
@@ -151,7 +151,8 @@ class AbrirArquivoNoVsCodeTests(TesteApi):
         self.assertEqual(self.post("co/a.py").status_code, 400, "relativo")
         perigoso = sub / "a&b.py"
         perigoso.write_text("x", encoding="utf-8")
-        self.assertEqual(self.post(str(perigoso)).status_code, 400, "metacaractere do cmd.exe")
+        if WINDOWS:
+            self.assertEqual(self.post(str(perigoso)).status_code, 400, "metacaractere do cmd.exe")
         self.assertEqual(self.abertos_fora, [("vscode_arquivo", os.path.abspath(str(dentro)))])
 
     def test_repo_abre_com_dash_g(self):

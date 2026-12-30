@@ -9,7 +9,7 @@ import os
 import threading
 from datetime import datetime
 
-from . import config
+from . import config, privado
 
 ARQUIVO = "terminais.log"
 MAX_BYTES = 256 * 1024
@@ -25,7 +25,7 @@ def anotar(evento: str, tid: str, pid: int | None, **campos: object) -> None:
         with _trava:
             if arq.is_file() and arq.stat().st_size > MAX_BYTES:
                 os.replace(arq, arq.with_suffix(".log.1"))
-            with arq.open("a", encoding="utf-8") as f:
+            with open(arq, "a", encoding="utf-8", opener=privado.abridor) as f:
                 f.write(linha + "\n")
     except Exception:  # noqa: BLE001
         pass

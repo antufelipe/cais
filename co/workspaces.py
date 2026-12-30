@@ -22,6 +22,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
+from . import caminhos
 from .i18n import M, t
 
 TIPO_PASTA = "pasta"
@@ -88,7 +89,7 @@ def reservados() -> set[str]:
 
 
 def _chave_pasta(pasta: str) -> str:
-    return os.path.normcase(os.path.abspath(pasta))
+    return caminhos.chave(os.path.abspath(pasta))
 
 
 def _texto(valor: Any) -> str:
@@ -265,7 +266,7 @@ def importar_code_workspace(arquivo: str) -> dict[str, Any]:
     for f in folders:
         if not isinstance(f, dict) or not isinstance(f.get("path"), str) or not f["path"].strip():
             continue
-        rel = os.path.expandvars(os.path.expanduser(f["path"].strip()))
+        rel = os.path.expandvars(os.path.expanduser(_barras(f["path"].strip())))
         pasta = os.path.abspath(rel if os.path.isabs(rel) else os.path.join(base, rel))
         chave = _chave_pasta(pasta)
         if chave in vistas:
@@ -402,6 +403,10 @@ def catalogo_pasta(pasta: str | Path) -> dict[str, Any]:
 # ---- .mcp.json: caminhos relativos → absolutos na pasta de origem -----------
 
 
+def _barras(relativo: str) -> str:
+    """Arquivo escrito no Windows e aberto no macOS: `..\\web` é `../web`. No Windows as duas barras já valem."""
+    return relativo if os.name == "nt" else relativo.replace("\\", "/")
+
 def _eh_relativo_explicito(valor: str) -> bool:
     return valor.startswith(("./", "../", ".\\", "..\\"))
 
@@ -412,7 +417,7 @@ def _absolutizar(valor: Any, origem: Path, so_explicito: bool = False) -> Any:
     if valor.startswith(("-", "@", "$", "%")):
         return valor
     if _eh_relativo_explicito(valor) or valor in (".", ".."):
-        return os.path.normpath(os.path.join(str(origem), valor))
+        return os.path.normpath(os.path.join(str(origem), _barras(valor)))
     if so_explicito:
         return valor
     candidato = origem / valor
@@ -442,7 +447,7 @@ def reescrever_mcp(dados: dict[str, Any], origem: str | Path) -> dict[str, Any]:
         if isinstance(cfg.get("args"), list):
             cfg["args"] = [_absolutizar(a, origem) for a in cfg["args"]]
         if isinstance(cfg.get("cwd"), str) and cfg["cwd"] and not os.path.isabs(cfg["cwd"]):
-            cfg["cwd"] = os.path.normpath(os.path.join(str(origem), cfg["cwd"]))
+            cfg["cwd"] = os.path.normpath(os.path.join(str(origem), _barras(cfg["cwd"])))
     return saida
 
 

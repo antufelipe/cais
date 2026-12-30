@@ -295,6 +295,8 @@ def _carregar_hicons() -> tuple[int, int] | None:
 
 def _hwnd_da_janela(janela) -> int | None:
     """HWND da janela pywebview: handle do form winforms ou, na falta, busca pelo título."""
+    if not _windows():
+        return id(janela) if janela is not None else None  # só um número que não muda, para o selo e o aviso separarem as janelas
     nativo = getattr(janela, "native", None)
     handle = getattr(nativo, "Handle", None)
     if handle is not None:

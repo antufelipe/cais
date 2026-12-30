@@ -112,7 +112,7 @@ class RotasAnexosTests(TesteApi):
         caminho = Path(d["arquivos"][0]["caminho"])
         self.assertEqual(caminho.read_bytes(), b"PK\x03\x04dados")
         self.assertEqual(caminho.parent.parent.name, "A", "pasta do hub")
-        self.assertEqual(d["texto"], f"{caminho} ")
+        self.assertEqual(d["texto"], f'"{caminho}" ' if " " in str(caminho) else f"{caminho} ")
         # "Mostrar na pasta" liberado só para o que o app gravou
         self.assertEqual(self.cli.post("/api/abrir-externo", json={"tipo": "pasta_do_arquivo", "alvo": str(caminho)}).status_code, 200)
         outro = self.tmp / "outro.txt"
@@ -133,7 +133,7 @@ class RotasAnexosTests(TesteApi):
                 mock.patch.object(area_transferencia, "salvar_imagem_png", side_effect=salvar):
             d = self.cli.post(f"/api/terminais/{self.tid}/anexos/area-de-transferencia").json()
         self.assertTrue(d["ok"])
-        self.assertTrue(d["texto"].strip().endswith(".png"))
+        self.assertTrue(d["texto"].strip().strip('"').endswith(".png"))
 
     def test_terminal_inexistente(self):
         self.assertEqual(self.cli.post("/api/terminais/nao-existe/anexos?nome=a", content=b"x").status_code, 404)

@@ -13,7 +13,7 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from tests.base import TesteIsolado
+from tests.base import TesteIsolado, WINDOWS
 from tests.fakes import TesteApi, escrever_jsonl, u
 
 from co import bordo, git_leitura, sessions
@@ -134,7 +134,7 @@ class LeituraTests(TesteIsolado):
         sub.mkdir()
         _git(sub, "init", "-q")
         r = str(self.repo)
-        ruins = [".git./config", ".git /config", ".git:x/config", "a.py:fluxo", "sub/.git/config"]
+        ruins = [".git./config", ".git /config", ".git:x/config", "a.py:fluxo", "sub/.git/config"] if WINDOWS else [".git/config", "sub/.git/config"]
         if os.path.exists(os.path.join(r, "GIT~1")):  # só existe com nomes 8.3 ligados no volume
             ruins += ["GIT~1/config", "GIT~1/HEAD", "git~1/config"]
         if os.path.exists(os.path.join(r, "sub", "GIT~1")):
@@ -286,7 +286,7 @@ class RotaGitTests(TesteApi):
         _repo(self.pasta_hub)
         tid = self.abrir()["tid"]
         for ruim in ["--output=saida.txt", "../fora", str(self.pasta_hub / "a.py"), ":(top)a.py", ".git/config",
-                     ".git./config", ".git /config"] + (["GIT~1/config"] if (self.pasta_hub / "GIT~1").exists() else []):
+                     *([".git./config", ".git /config"] if WINDOWS else [])] + (["GIT~1/config"] if (self.pasta_hub / "GIT~1").exists() else []):
             r = self.cli.get(f"/api/terminais/{tid}/git/diff", params={"caminho": ruim})
             self.assertEqual(r.status_code, 400, ruim)
         self.assertFalse((self.pasta_hub / "saida.txt").exists())

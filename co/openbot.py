@@ -29,6 +29,7 @@ import logging
 import os
 import re
 import secrets
+import sys
 import threading
 import time
 import urllib.error
@@ -41,7 +42,7 @@ from typing import Any, Callable
 from fastapi import HTTPException, WebSocket
 from pydantic import BaseModel
 
-from . import agui, push
+from . import agui, privado, push
 
 log = logging.getLogger("cais.openbot")
 
@@ -69,6 +70,9 @@ def pasta_automation_padrao() -> Path:
     alt = os.environ.get("OPENBOT_AUTOMATION_DIR")
     if alt:
         return Path(alt)
+    if sys.platform == "darwin" and not os.environ.get("APPDATA"):
+        # suposição (a pasta que os apps Electron usam): não conferida num Mac; OPENBOT_AUTOMATION_DIR corrige
+        return Path.home() / "Library" / "Application Support" / "OpenBot" / "automation"
     appdata = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
     return Path(appdata) / "OpenBot" / "automation"
 
@@ -630,10 +634,10 @@ class Sala:
         itens = self.historicos.get(aid, [])[-HISTORICO_MAX:]
         self.historicos[aid] = itens
         try:
-            self.pasta.mkdir(parents=True, exist_ok=True)
+            privado.pasta(self.pasta)
             alvo = self._arquivo(aid)
             tmp = alvo.with_suffix(".tmp")
-            with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+            with open(tmp, "w", encoding="utf-8", newline="\n", opener=privado.abridor) as fh:
                 for it in itens:
                     fh.write(json.dumps(it, ensure_ascii=False) + "\n")
             os.replace(tmp, alvo)

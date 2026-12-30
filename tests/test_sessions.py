@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from tests.base import TesteIsolado
+from tests.base import TesteIsolado, so_windows
 
 from co import sessions
 
@@ -23,6 +23,7 @@ def escrever_transcript(path: Path, prompts: list[str], titulo: str | None = Non
 
 
 class SessionsTests(TesteIsolado):
+    @so_windows("caminho com letra de unidade")
     def test_slug(self):
         self.assertEqual(sessions.slug_da_pasta(r"C:\Users\x\Meu.Hub.Ia"), "C--Users-x-Meu-Hub-Ia")
 

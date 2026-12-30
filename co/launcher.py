@@ -1,4 +1,4 @@
-"""Monta a linha do PowerShell embutido que dispara o agente de IA na pasta do projeto.
+"""Monta a linha do shell embutido (PowerShell; zsh no macOS) que dispara o agente de IA na pasta do projeto.
 
 O que muda de um CLI para outro (comando, modos, nomes de processo) fica no perfil
 (co/clis). Aqui ficam o PowerShell da aba, o marcador de fim, o ambiente e o
@@ -19,7 +19,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from . import clis, config, segundo_plano
+from . import clis, config, privado, segundo_plano, shell_posix
 from .i18n import M
 from . import workspaces
 from .hook import ENV_ALVO, ENV_HUB, ENV_ORIGEM, ENV_TID, EVENTOS_SUBAGENTE, MATCHER_SUBAGENTE
@@ -72,10 +72,23 @@ FUNCAO_FIM = "__co_fim"
 DEFINICAO_FIM = (
     f"function global:{FUNCAO_FIM} {{ [Console]::Write([char]27 + ']{OSC_FIM}' + $LASTEXITCODE + [char]7) }}"
 )
+DEFINICAO_FIM_ZSH = shell_posix.definicao_fim(FUNCAO_FIM, OSC_FIM)
+
+
+def posix() -> bool:
+    """A aba roda o zsh (macOS, Linux) em vez do PowerShell."""
+    return sys.platform != "win32"
+
+
+def op_chamada() -> list[str]:
+    """O que vem antes do executável: `&` no PowerShell, nada no zsh."""
+    return [] if posix() else ["&"]
 
 
 def ps_quote(valor: str) -> str:
-    """Literal PowerShell entre aspas simples, escapando aspas e crases."""
+    """Literal do shell da aba. PowerShell: entre aspas simples, escapando aspas e crases. zsh: co/shell_posix.aspas."""
+    if posix():
+        return shell_posix.aspas(valor)
     s = str(valor)
     # o PowerShell fecha aspas simples tamb\u00e9m com \u2018 \u2019 \u201a \u201b (U+2018\u2013U+201B): todas viram '' (literal)
     for q in ("'", '"', "\u2018", "\u2019", "\u201a", "\u201b", "\u201c", "\u201d", "\u201e", "`"):
@@ -111,6 +124,8 @@ def resolver_modo_hook(modo: str | None = None, porta: int | None = None) -> str
     if valor not in MODOS_HOOK:
         valor = MODO_HOOK_PADRAO
     if valor == "http" and not porta:
+        valor = "exec"
+    if valor == "powershell" and posix():
         valor = "exec"
     return valor
 
@@ -223,7 +238,7 @@ def escrever_hook_settings(
     dd = Path(data_dir) if data_dir else None
     novo = json.dumps(hook_settings(python, dd, porta, modo), indent=2, ensure_ascii=False)
     if not path.exists() or path.read_text(encoding="utf-8") != novo:
-        path.write_text(novo, encoding="utf-8")
+        privado.escrever(path, novo)
     return path
 
 
@@ -328,7 +343,12 @@ def linha_claude(
 
 def comando_da_aba(linha: str) -> str:
     """Linha do claude + marcador de fim (a função fica definida para o "retomar aqui")."""
-    return f"{DEFINICAO_FIM}; {linha}; {FUNCAO_FIM}"
+    return f"{DEFINICAO_FIM_ZSH if posix() else DEFINICAO_FIM}; {com_marcador(linha)}"
+
+
+def com_marcador(linha: str) -> str:
+    """No zsh, um Ctrl+C que derruba o agente cancela o resto da linha: `always` roda assim mesmo, com o código de saída certo."""
+    return f"{{ {linha} }} always {{ {FUNCAO_FIM} }}" if posix() else f"{linha}; {FUNCAO_FIM}"
 
 
 def linha_retomar(
@@ -340,7 +360,7 @@ def linha_retomar(
     `workspace`: o contexto de co/workspaces.contexto_lancamento (--add-dir, --plugin-dir, mapa).
     `tunel`: o contexto de `contexto_tunel` (o mesmo da abertura da aba)."""
     settings = settings or config.hook_settings_path()
-    return f"{linha_claude('resume', session_id, None, settings, workspace=workspace, tunel=tunel, anexar=anexar)}; {FUNCAO_FIM}"
+    return com_marcador(linha_claude("resume", session_id, None, settings, workspace=workspace, tunel=tunel, anexar=anexar))
 
 
 # ---- túnel entre abas (co/tunel_mcp.py) ------------------------------------------
@@ -399,9 +419,9 @@ def contexto_tunel(
     python = python or python_tunel()
     env = {ENV_TID: tid, ENV_HOOK_PORTA: str(int(porta)), ENV_HOOK_TOKEN: token, ENV_IDIOMA: idioma or "pt-BR"}
     caminho = caminho_mcp_tunel(tid, data_dir)
-    caminho.parent.mkdir(parents=True, exist_ok=True)
+    privado.pasta(caminho.parent)
     dados = {"mcpServers": {NOME_MCP_TUNEL: {"type": "stdio", **entrada_mcp_tunel(python, env)}}}
-    caminho.write_text(json.dumps(dados, indent=2, ensure_ascii=False), encoding="utf-8")
+    privado.escrever(caminho, json.dumps(dados, indent=2, ensure_ascii=False))  # leva a chave da aba
     return {
         "python": python,
         "script": str(TUNEL_SCRIPT),
@@ -586,7 +606,7 @@ def montar(
         nome = " ".join(f"{nome_projeto(hub)} {(agora or datetime.now()).strftime('%Y-%m-%d %H:%M')}"
                         .replace('"', "'").split())
 
-    argv = [powershell_bin(), "-NoLogo", "-NoExit"]
+    argv = shell_posix.argv() if posix() else [powershell_bin(), "-NoLogo", "-NoExit"]
     linha = comando = fundo = None
     ws = contexto_workspace(hub, idioma) if modo != "shell" else None
     tun = None
@@ -606,9 +626,13 @@ def montar(
         # em claro, e não em -EncodedCommand (base64): o Python monta a linha com as aspas que o powershell.exe desfaz igual, e
         # quem audita a máquina (Gerenciador de Tarefas, antivírus corporativo) lê o que a aba roda. Sem segredo aqui: o
         # token vai no ambiente
-        argv += ["-Command", comando]
+        if not posix():
+            argv += ["-Command", comando]
 
     env = ambiente_limpo()
+    if posix():
+        env.pop(shell_posix.ENV_COMANDO, None)
+        env.update(shell_posix.ambiente(env, comando, config.data_dir()))
     env[ENV_TID] = tid
     env[ENV_HUB] = str(hub["id"])
     env[ENV_ORIGEM] = modo

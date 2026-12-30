@@ -12,7 +12,7 @@ Cais is a window (pywebview) over a local Python server (FastAPI). The server op
 - [Modules](#modules)
 - [Performance notes](#performance-notes)
 
-`<data>` is the Cais data folder (`%LOCALAPPDATA%\Cais` or `CO_DATA_DIR`).
+`<data>` is the Cais data folder (`%LOCALAPPDATA%\Cais`, `~/Library/Application Support/Cais` on macOS, or `CO_DATA_DIR`). The diagram and the terms below are the Windows ones; on macOS (experimental) the terminal is a Unix PTY with zsh (`co/pty_posix.py`, `co/shell_posix.py`), and the [module list](#modules) says which file does what there.
 
 ## How it works
 
@@ -177,7 +177,10 @@ New columns and tables come through idempotent migrations (`ALTER TABLE … ADD 
 | `co/launcher.py` | the tab's PowerShell line, end marker, environment, `hook-settings.json` (http/exec/powershell modes), toolkit and tunnel wiring |
 | `co/pty_bridge.py` | ConPTY terminals, replay buffer, end marker and process watcher |
 | `co/sinais_pty.py` | Codex turn state read from the PTY output (OSC 0 title, OSC 9 notifications) |
-| `co/processos.py` | Windows process tree (ctypes/Toolhelp32) |
+| `co/processos.py` | process tree (ctypes/Toolhelp32 on Windows, `ps` on macOS) |
+| `co/pty_posix.py`, `co/shell_posix.py` | macOS: the terminal (ptyprocess), and zsh with the person's own startup files plus the end marker |
+| `co/mac.py` | macOS: clipboard, Dock, notifications, quitting and finding git |
+| `co/caminhos.py` | compares paths the way the disk of each system does (case, accents, links) |
 | `co/hook.py` + `hook_entry.py` | hook: `processar`, `pos_processar`, event normalization, per-profile permissions |
 | `co/estado.py` | hook event → tab state |
 | `co/store.py` | SQLite and migrations |
@@ -213,7 +216,7 @@ New columns and tables come through idempotent migrations (`ALTER TABLE … ADD 
 | `co/icone.py` | window/taskbar icon, AppUserModelID and the desktop shortcut |
 | `co/toast.py` | the WinRT notification called from the app itself, with no PowerShell |
 | `co/chaves.py` | one local API key per use: main, tab and focus |
-| `co/privado.py` | makes the attachments folder readable only by the user |
+| `co/privado.py` | makes the attachments folder readable only by the user; on macOS, also the database, keys and hook files |
 | `co/diario.py` | `terminais.log`: when each terminal process opened and closed |
 | `co/protocolo.py` | `cais://` protocol: `instancia.json`, handler and HKCU registration |
 | `co/voz.py` | voice: on-demand install (`pip --target`), model download, capture (sounddevice) and transcription (faster-whisper), imported only with voice on |

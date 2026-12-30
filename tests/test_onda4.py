@@ -10,7 +10,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.base import TesteIsolado
+from tests.base import TesteIsolado, so_powershell, so_windows
 from tests.fakes import TesteApi, escrever_jsonl, u, a
 
 from co import config, estado, launcher, processos, sessions
@@ -151,6 +151,7 @@ class ProcessosTests(unittest.TestCase):
         self.assertEqual(sorted(processos.descendentes(10, procs)), [(11, "claude.exe"), (12, "node.exe")])
         self.assertEqual(processos.pids_com_nome(10, {"claude.exe"}, procs), {11})
 
+    @so_windows("nomes com .exe; os outros em test_unix.ProcessosTests")
     def test_nomes_do_claude(self):
         with mock.patch.object(processos.shutil, "which", return_value=r"C:\u\.local\bin\claude.EXE"):
             self.assertEqual(processos.nomes_do_claude("claude"), {"claude.exe"})
@@ -213,6 +214,7 @@ class ClaudeSaiuApiTests(TesteApi):
             self.assertFalse(self.app.state.terminais.vigiar())
         snap.assert_not_called()
 
+    @so_powershell
     def test_retomar_aqui(self):
         t = self.abrir()
         tid, sid = t["tid"], t["session_id"]

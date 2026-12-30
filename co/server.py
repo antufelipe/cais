@@ -32,7 +32,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import __version__, anexos, area_transferencia, bordo, chat, compositor, titulo, busca, chaves, clis, config, contexto, estado, git_leitura, hook, i18n, launcher, protocolo, push, repo, sessions, tunel, tunel_registro, voz, workspaces
+from . import __version__, anexos, area_transferencia, bordo, caminhos, chat, compositor, titulo, busca, chaves, clis, config, contexto, estado, git_leitura, hook, i18n, launcher, protocolo, push, repo, sessions, tunel, tunel_registro, voz, workspaces
 from . import chat_tarefas
 from . import fila as fila_mod
 from . import torre
@@ -1046,10 +1046,10 @@ def criar_app(
             return
         caminho = os.path.abspath(informado)
         gravado = (s or {}).get("transcript_path")
-        if gravado and os.path.normcase(os.path.abspath(gravado)) == os.path.normcase(caminho):
+        if gravado and caminhos.chave(os.path.abspath(gravado)) == caminhos.chave(caminho):
             evento["transcript_path"] = gravado
             return
-        slugs = {os.path.normcase(sessions.slug_da_pasta(x)) for x in pastas if x}
+        slugs = {caminhos.chave(sessions.slug_da_pasta(x)) for x in pastas if x}
         pasta = os.path.dirname(caminho)
         try:
             ligado = os.stat(sessions.caminho_longo(Path(caminho))).st_nlink > 1
@@ -1058,7 +1058,7 @@ def criar_app(
         except OSError:
             return
         # a pasta de verdade também: um atalho para qualquer outra só vale se veio do SessionStart
-        if not ligado and all(os.path.normcase(os.path.basename(x)) in slugs for x in (pasta, os.path.realpath(pasta))):
+        if not ligado and all(caminhos.chave(os.path.basename(x)) in slugs for x in (pasta, os.path.realpath(pasta))):
             evento["transcript_path"] = caminho
 
     @app.post("/api/hook")
@@ -1835,7 +1835,7 @@ def criar_app(
                 raise HTTPException(400, M("externo.arquivo_absoluto"))
             alvo = os.path.abspath(alvo)
             registrado = body.tipo == "pasta_do_arquivo" and st().anexo_registrado(alvo)
-            if os.path.normcase(alvo) not in app.state.pdfs_gerados and not registrado:
+            if caminhos.chave(alvo) not in app.state.pdfs_gerados and not registrado:
                 raise HTTPException(403, M("externo.so_anexos"))
             if not os.path.isfile(alvo):
                 raise HTTPException(404, M("externo.arquivo_sumiu", alvo=alvo))
@@ -2660,13 +2660,13 @@ def criar_app(
         cada vizinha fica memorizado por CONVERSA_VIZINHA_S (sem banco nem stat a cada ciclo).
         """
         saida: dict[str, list[dict[str, Any]]] = {}
-        cwd = os.path.normcase(os.path.normpath(str(term.lancamento.cwd or ""))) if term.lancamento.cwd else None
-        proprio_k = os.path.normcase(str(proprio))
+        cwd = caminhos.chave(os.path.normpath(str(term.lancamento.cwd or ""))) if term.lancamento.cwd else None
+        proprio_k = caminhos.chave(str(proprio))
         for o in app.state.terminais.listar():
             if o.tid == term.tid or o.lancamento.modo == "shell":
                 continue
             mesmo_projeto = term.hub_id is not None and o.hub_id == term.hub_id
-            o_cwd = os.path.normcase(os.path.normpath(str(o.lancamento.cwd))) if o.lancamento.cwd else None
+            o_cwd = caminhos.chave(os.path.normpath(str(o.lancamento.cwd))) if o.lancamento.cwd else None
             if not (mesmo_projeto or (cwd and o_cwd == cwd)):
                 continue
             o_sid = o.lancamento.session_id
@@ -2684,7 +2684,7 @@ def criar_app(
                 if len(conversa_vizinha) >= 256:
                     conversa_vizinha.clear()
                 conversa_vizinha[o_sid] = (agora, caminho)
-            if caminho is None or os.path.normcase(str(caminho)) == proprio_k:
+            if caminho is None or caminhos.chave(str(caminho)) == proprio_k:
                 continue
             acc = bordo.espiar(caminho)
             if not acc:
@@ -2987,9 +2987,9 @@ def criar_app(
             return hub["pasta"]
         pc = (st().sessao(session_id) or {}).get("pasta_cwd")
         if pc:
-            alvo = os.path.normcase(os.path.abspath(pc))
+            alvo = caminhos.chave(os.path.abspath(pc))
             for p in st().pastas_workspace(hub["id"]):
-                if os.path.normcase(os.path.abspath(p["pasta"])) == alvo:
+                if alvo in caminhos.chaves_da_pasta(os.path.abspath(p["pasta"])):
                     return p["pasta"]
         return hub["pasta"]
 
@@ -3572,9 +3572,9 @@ def criar_app(
         """Workspace: a pasta (alias) em que a aba abriu; fora dele (ou pasta que saiu do workspace) = padrão."""
         if not pasta or not _eh_workspace(hub):
             return None
-        alvo = os.path.normcase(os.path.abspath(pasta))
+        alvo = caminhos.chave(os.path.abspath(pasta))
         for p in st().pastas_workspace(hub["id"]):
-            if os.path.normcase(os.path.abspath(p["pasta"])) == alvo:
+            if caminhos.chave(os.path.abspath(p["pasta"])) == alvo:
                 return p["alias"]
         return None
 
@@ -4035,7 +4035,7 @@ def criar_app(
     def _resposta_anexos(tid: str, r: dict[str, Any], idioma: str) -> dict[str, Any]:
         for a in r["arquivos"]:
             if a["tipo"] in ("arquivo", "imagem"):
-                app.state.pdfs_gerados.add(os.path.normcase(a["caminho"]))  # "Mostrar na pasta"
+                app.state.pdfs_gerados.add(caminhos.chave(a["caminho"]))  # "Mostrar na pasta"
         term = app.state.terminais.obter(tid)
         if term is not None and r["arquivos"]:
             # registro por aba e por conversa: o Bordo lista, mostra a miniatura e cola de novo

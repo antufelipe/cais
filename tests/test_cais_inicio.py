@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest import mock
 
 import cais
+from tests.base import WINDOWS, so_windows
 from tests.fakes import TesteIsolado
 
 
@@ -53,7 +54,7 @@ class InicioTests(TesteIsolado):
     def test_instala_uma_vez_e_de_novo_quando_requirements_muda(self):
         self.assertEqual(self.main(), 0)
         self.assertEqual([a[1:4] for a in self.rodados], [["-m", "pip", "install"]])
-        self.assertEqual(self.abertos[-1][0], [str(cais.PYW), str(self.raiz / "cais.py")])
+        self.assertEqual(self.abertos[-1][0], [str(cais.PYW if WINDOWS else cais.PY), str(self.raiz / ("cais.py" if WINDOWS else "app.py"))])
         self.main()
         self.assertEqual(len(self.rodados), 1)
         cais.REQUISITOS.write_text("y\n", encoding="utf-8")
@@ -67,6 +68,7 @@ class InicioTests(TesteIsolado):
         self.assertFalse(cais.ambiente_pronto())
         self.assertEqual(self.abertos, [])
 
+    @so_windows("console separado; no macOS a preparação aparece no Terminal")
     def test_pelo_atalho_sem_ambiente_abre_um_console_visivel(self):
         with mock.patch.object(cais.sys, "stdout", None):
             self.assertEqual(cais.main([]), 0)
@@ -101,6 +103,7 @@ class InicioTests(TesteIsolado):
         self.assertTrue(op.atalho and op.console and op.navegador)
         self.assertTrue(cais.argumentos(["-RemoverProtocolo"]).remover_protocolo)
 
+    @so_windows("atalho .lnk; no macOS é o Cais.app, em test_mac")
     def test_atalho_aponta_direto_para_o_pythonw(self):
         from co import icone, protocolo
         feitos = []

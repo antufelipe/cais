@@ -16,7 +16,7 @@ from pathlib import Path
 from datetime import datetime
 from unittest import mock
 
-from tests.base import TesteIsolado
+from tests.base import TesteIsolado, so_powershell
 from tests.fakes import TOKEN, GerenciadorFalso, TesteApi
 
 from co import ferramental, launcher, server, tunel, tunel_mcp
@@ -912,6 +912,7 @@ class LinhaDeLancamentoTests(TesteIsolado):
         self.assertIn("--append-system-prompt 'Mapa do workspace. Túnel ativo.' --settings", linha)
         self.assertLess(linha.index("--add-dir"), linha.index("--mcp-config"))
 
+    @so_powershell
     def test_codex_recebe_mcp_servers_por_c(self):
         lanc = launcher.montar(self.hub(), "novo", cli="codex", hook_porta=8123, hook_token="tk")
         linha = lanc.linha
@@ -939,6 +940,7 @@ class LinhaDeLancamentoTests(TesteIsolado):
         self.assertEqual(cfg["command"], tunel["python"])
         self.assertEqual(cfg["args"], [tunel["script"]])
 
+    @so_powershell
     def test_nome_da_conversa_sem_aspas_duplas(self):
         hub = {**self.hub(), "nome": 'Loja "A"\nnova'}
         lanc = launcher.montar(hub, "novo", hook_token="tk", agora=datetime(2026, 1, 2, 3, 4))

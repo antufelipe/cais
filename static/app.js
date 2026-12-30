@@ -1098,7 +1098,7 @@ function criarNivelMenu(itens, nivel, pos, titulo, pai, busca) {
       // selo à direita (ex.: nº de intenções abertas; tom "erro" para repositório sem acesso)
       item.selo ? el("span", { class: "menu-selo" + (item.selo.tom ? ` tom-${item.selo.tom}` : ""), title: item.selo.dica || undefined },
         item.selo.icone ? icone(item.selo.icone) : null, item.selo.texto ?? "") : null,
-      item.atalho ? el("kbd", {}, item.atalho) : null,
+      item.atalho ? el("kbd", {}, CO_MAC.tecla(item.atalho)) : null,
       item.interruptor
         ? el("span", { class: "menu-interruptor", "aria-hidden": "true" }, el("span", { class: "interruptor-trilho" }), el("span", { class: "menu-estado" }, item.marcado ? tx("ligado") : tx("desligado")))
         : item.caixa ? icone("check", "ic menu-marca")
@@ -1195,7 +1195,7 @@ function teclaMenu(ev, menu, nivel) {
     else ev.stopPropagation(); // as letras não disparam o "pular para o item" nem atalhos globais
     return;
   }
-  if (campo && ev.key.length === 1 && !ev.ctrlKey && !ev.altKey && ev.key !== " ") {
+  if (campo && ev.key.length === 1 && !ev.ctrlKey && !ev.altKey && !CO_MAC.comando(ev) && ev.key !== " ") {
     // digitar com o foco num item continua a busca (a letra cai no campo)
     ev.stopPropagation();
     campo.focus({ preventScroll: true });
@@ -1234,7 +1234,7 @@ function teclaMenu(ev, menu, nivel) {
       if (document.activeElement?.classList.contains("menu-item")) ativarItemMenu(document.activeElement, nivel);
       break;
     default:
-      if (ev.key.length === 1 && !ev.ctrlKey && !ev.altKey) {
+      if (ev.key.length === 1 && !ev.ctrlKey && !ev.altKey && !CO_MAC.comando(ev)) {
         const letra = normalizar(ev.key);
         const ordem = itens.slice(atual + 1).concat(itens.slice(0, atual + 1));
         const alvo = ordem.find((b) => normalizar($(".menu-rotulo", b).textContent).startsWith(letra));
@@ -3535,7 +3535,7 @@ $("#sel-limpar").addEventListener("click", () => limparSelecao());
         if (ev.shiftKey) {
           if (estado.ancora == null || !linhaDoSid(estado.ancora)) estado.ancora = ehCab ? prox.dataset.sid : tr.dataset.sid;
           selecionarIntervalo(prox.dataset.sid, false);
-        } else if (!ev.ctrlKey) estado.ancora = prox.dataset.sid;
+        } else if (!CO_MAC.comando(ev)) estado.ancora = prox.dataset.sid;
         return;
       }
       case "Home": ev.preventDefault(); return focar(itens()[0]);
@@ -4647,16 +4647,26 @@ function atalhoNoTerminal(ev) {
   // Alt+Shift+←/→ move a aba ativa mesmo com o foco no terminal
   if (ev.altKey && ev.shiftKey && !ev.ctrlKey && !ev.metaKey && (ev.key === "ArrowLeft" || ev.key === "ArrowRight")) return true;
   // Alt+1…9 / Alt+0: ir para a aba N / Início (não Ctrl+Alt+dígito, que é AltGr no ABNT2)
-  if (ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && /^Digit[0-9]$/.test(ev.code)) return true;
+  if (ehAltDigito(ev)) return true;
   // Ctrl+Alt+1…9: grupo N — só Ctrl+Alt de verdade; AltGr (que o Windows manda como Ctrl+Alt) fica com o terminal
   if (ehCtrlAltDigito(ev)) return true;
-  if (!ev.ctrlKey || ev.altKey || ev.metaKey) return false;
-  if (ev.key === "Tab") return true;                           // Ctrl+Tab / Ctrl+Shift+Tab
+  if (ehCtrlTab(ev)) return true;                              // Ctrl+Tab / Ctrl+Shift+Tab
+  if (!CO_MAC.soComando(ev) || ev.altKey) return false;
+  if (CO_MAC.eh && /^[twk]$/i.test(ev.key)) return true;       // macOS: Cmd+T/W/K não são do terminal
   if (ehBarraInvertida(ev)) return true;                       // Ctrl+\ e Ctrl+Shift+\ (grade)
   if (!ev.shiftKey && emGrade() && /^Digit[1-6]$/.test(ev.code)) return true; // Ctrl+1…6: painel da grade
   if (ev.shiftKey && /^[twkfaedumol]$/i.test(ev.key)) return true; // Ctrl+Shift+T/W/K/F/A/E/D/U/M/O/L (O: Equipe OpenBot; L: Torre)
   return false;
 }
+
+/** Alt+1…9 / Alt+0. No macOS, só Ctrl+Option+0: Option+dígito escreve caracteres. */
+function ehAltDigito(ev) {
+  if (!ev.altKey || ev.metaKey || ev.shiftKey) return false;
+  return CO_MAC.eh ? ev.ctrlKey && ev.code === "Digit0" : !ev.ctrlKey && /^Digit[0-9]$/.test(ev.code);
+}
+
+/** Ctrl+Tab e Ctrl+Shift+Tab, iguais nos dois sistemas (Cmd+Tab troca de programa no macOS). */
+function ehCtrlTab(ev) { return ev.ctrlKey && !ev.altKey && !ev.metaKey && ev.key === "Tab"; }
 
 /** Ctrl+Alt+dígito sem AltGr (no ABNT2 o AltGr+2 escreve "²" e chega como Ctrl+Alt). */
 function ehCtrlAltDigito(ev) {
@@ -4664,8 +4674,9 @@ function ehCtrlAltDigito(ev) {
     && !(ev.getModifierState && ev.getModifierState("AltGraph"));
 }
 
-/** Ctrl+V, Ctrl+Shift+V e Shift+Insert: colar no terminal. */
+/** Ctrl+V, Ctrl+Shift+V e Shift+Insert: colar no terminal. No macOS o Cmd+V chega como evento `paste` (colarDoEvento). */
 function teclaDeColar(ev) {
+  if (CO_MAC.eh) return false;
   if (ev.altKey || ev.metaKey) return false;
   if (ev.ctrlKey && (ev.key === "v" || ev.key === "V" || ev.code === "KeyV")) return true;
   return ev.shiftKey && !ev.ctrlKey && ev.key === "Insert";
@@ -4694,6 +4705,23 @@ async function colarNoTerminal(t) {
   } else {
     toast(tx("nadaColarAreaTransferenciaEsta"));
   }
+  t.term.focus();
+}
+
+/**
+ * macOS: o Cmd+V (e o Colar do menu Editar) traz o conteúdo no próprio evento, sem o app precisar ler a área de transferência, o que
+ * faria o sistema pedir permissão. Arquivos copiados no Finder e prints viram anexo; imagem que veio junto com texto (planilha, editor de
+ * texto) é colada como texto, como no Windows.
+ */
+async function colarDoEvento(t, ev) {
+  ev.preventDefault();
+  ev.stopPropagation();
+  const arquivos = [...(ev.clipboardData?.files || [])];
+  const texto = ev.clipboardData?.getData("text/plain") || "";
+  const soNomes = texto.split(/[\r\n]+/).every((x) => !x || arquivos.some((f) => x === f.name || x.endsWith(`/${f.name}`)));
+  if (arquivos.length && soNomes) await anexarArquivosSoltos(t, arquivos);
+  else if (texto) t.term.paste(texto);
+  else toast(tx("nadaColarAreaTransferenciaEsta"));
   t.term.focus();
 }
 
@@ -4800,7 +4828,7 @@ function montarTerminal(info, nova = false) {
     minimumContrastRatio: 4.5,
     // ConPTY do Windows: reflow e quebra de linha do jeito que o PTY manda (sem buildNumber o
     // navegador não sabe a build; o xterm então trata como ConPTY moderno, com reflow)
-    windowsPty: { backend: "conpty" },
+    ...(CO_MAC.eh ? {} : { windowsPty: { backend: "conpty" } }),
     allowProposedApi: true,
     theme: temaTerminal(),
     // links que o agente manda prontos (OSC 8): sem isto o xterm usa confirm() + window.open() vazio, e na janela
@@ -4827,14 +4855,16 @@ function montarTerminal(info, nova = false) {
       if (ev.type === "keydown") { ev.preventDefault(); colarNoTerminal(t); }
       return false;
     }
-    // Ctrl+C com seleção copia; sem seleção vai para o processo (interrompe).
-    if (ev.type === "keydown" && ev.ctrlKey && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "c" && term.hasSelection()) {
+    // Ctrl+C com seleção copia; sem seleção vai para o processo (interrompe). No macOS quem copia é o Cmd+C.
+    if (ev.type === "keydown" && CO_MAC.soComando(ev) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "c" && term.hasSelection()) {
       navigator.clipboard.writeText(term.getSelection()).catch(() => {});
       term.clearSelection();
       return false;
     }
     return true;
   });
+
+  if (CO_MAC.eh) area.addEventListener("paste", (ev) => colarDoEvento(t, ev), true);
 
   // URLs no terminal abrem no navegador padrão (nunca navegam esta janela)
   term.registerLinkProvider({
@@ -6592,7 +6622,7 @@ campoBusca.addEventListener("keydown", (ev) => {
     clearTimeout(pesquisa.timer);
     const x = hits[pesquisa.ativo];
     if (!x) return executarBusca();
-    if (ev.ctrlKey) verNoHistorico(x.session_id, x.hub_id);
+    if (CO_MAC.comando(ev)) verNoHistorico(x.session_id, x.hub_id);
     else if (ev.shiftKey) acaoPrimaria(x.session_id, x.hub_id);
     else lerResultado(x);
   }
@@ -7655,7 +7685,7 @@ $("#form-continuar").addEventListener("submit", async (ev) => {
 });
 $("#form-continuar").addEventListener("keydown", (ev) => {
   // Ctrl+Enter envia a partir do textarea
-  if (ev.key === "Enter" && ev.ctrlKey) { ev.preventDefault(); $("#form-continuar").requestSubmit(); }
+  if (ev.key === "Enter" && CO_MAC.comando(ev)) { ev.preventDefault(); $("#form-continuar").requestSubmit(); }
 });
 $("#dlg-continuar").addEventListener("close", () => { continuarCtx = null; });
 
@@ -7777,7 +7807,7 @@ document.addEventListener("keydown", (ev) => {
   }
   // Ctrl+Alt+1…9 e Alt+1…9: item N da faixa (grupo ou aba solta); Alt+0: Início.
   // Ctrl+Alt sem AltGr (ehCtrlAltDigito); Alt+N é o caminho que nunca colide com o AltGr do ABNT2.
-  const altDigito = ev.altKey && !ev.ctrlKey && !ev.metaKey && !ev.shiftKey && /^Digit[0-9]$/.test(ev.code);
+  const altDigito = ehAltDigito(ev);
   if (altDigito || ehCtrlAltDigito(ev)) {
     if (dialogo || (emCampo && !noTerminal)) return;
     const n = Number(ev.code.slice(5));
@@ -7786,7 +7816,7 @@ document.addEventListener("keydown", (ev) => {
     if (alvo) { ev.preventDefault(); fecharMenuContexto(false); irParaEntrada(alvo); }
     return;
   }
-  if (!ev.ctrlKey || ev.altKey || ev.metaKey) return;
+  if ((!CO_MAC.soComando(ev) || ev.altKey) && !ehCtrlTab(ev)) return;
   if (dialogo) return; // diálogo tem o teclado
   const tecla = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
 
@@ -7878,7 +7908,7 @@ document.addEventListener("keydown", (ev) => {
     fecharMenuContexto(false);
     return window.Torre.alternar();
   }
-  if (noTerminal && !ev.shiftKey) return; // Ctrl+T/W/K sem Shift ficam com o terminal
+  if (noTerminal && !ev.shiftKey && !CO_MAC.eh) return; // Ctrl+T/W/K sem Shift ficam com o terminal
   if (ev.shiftKey && !noTerminal && !["t", "w", "k"].includes(tecla)) return;
 
   if (tecla === "t") {
@@ -11306,7 +11336,7 @@ function renderPaleta({ manterAtivo = false } = {}) {
       el("span", { class: "paleta-rot" }, x.rotulo),
       x.sub ? el("span", { class: "paleta-sub" }, x.sub) : null,
       x.quando ? el("span", { class: "paleta-quando" }, tempoCurto(x.quando)) : null,
-      x.atalho ? el("kbd", {}, x.atalho) : null);
+      x.atalho ? el("kbd", {}, CO_MAC.tecla(x.atalho)) : null);
     op.addEventListener("pointermove", () => { if (paleta.ativo !== i) marcarPaleta(i, false); });
     op.addEventListener("click", () => executarPaleta(i));
     nos.push(op);

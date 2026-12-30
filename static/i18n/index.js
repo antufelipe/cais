@@ -71,12 +71,15 @@
     return undefined;
   }
 
+  /** No macOS: Cmd, Finder, /Users (static/mac.js). Nos outros, o texto como está. */
+  function noSistema(chave, valor, codigo) { return window.CO_MAC ? window.CO_MAC.texto(chave, valor, codigo) : valor; }
+
   /** Valor cru da chave no idioma atual, com fallback pt-BR e por fim a própria chave. Devolve [valor, idioma]. */
   function resolver(chave) {
     var v = bruto(chave, atual);
-    if (v !== undefined) return [v, atual];
+    if (v !== undefined) return [noSistema(chave, v, atual), atual];
     v = bruto(chave, PADRAO);
-    if (v !== undefined) return [v, PADRAO];
+    if (v !== undefined) return [noSistema(chave, v, PADRAO), PADRAO];
     return [chave, PADRAO];
   }
 

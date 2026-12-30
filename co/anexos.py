@@ -5,6 +5,7 @@ O Claude no terminal não recebe arquivo pela área de transferência. O app faz
 como um print) e arquivos soltos na aba vão para uma pasta no disco e o caminho entra
 no prompt — o Claude lê pelo caminho (imagem por caminho ele anexa como imagem).
 
+No macOS e no Linux a pasta é sempre `<dados do app>/anexos`, só do usuário (0700).
 Pasta: `CO_ANEXOS_DIR` > `<unidade do sistema>\\Cais\\anexos` (o pedido foi
 "uma pasta no disco C") > `<dados do app>\\anexos` se a primeira não puder ser criada.
 Dentro: `<hub>\\<AAAA-MM-DD>\\<HHMMSS>-<nome>`. Nomes sem espaços nem acentos estranhos
@@ -27,6 +28,7 @@ from .i18n import M
 ENV_PASTA = "CO_ANEXOS_DIR"
 MAX_BYTES = 500 * 1024 * 1024  # por arquivo
 MAX_NOME = 80
+_WINDOWS = os.name == "nt"
 
 
 def _so_minha(p: Path) -> bool:
@@ -42,6 +44,8 @@ def _pasta_do_disco() -> Path:
 def fechar_existente() -> bool:
     """Na abertura do app: a pasta que veio de uma versão anterior tem anexos guardados e segue aberta às outras contas até ser
     fechada aqui, sem esperar o próximo anexo. Não cria nada."""
+    if not _WINDOWS:
+        return False
     p = _pasta_do_disco()
     return not os.environ.get(ENV_PASTA) and p.is_dir() and _so_minha(p)
 
@@ -51,11 +55,14 @@ def pasta_base() -> Path:
     if preferida:
         candidatas = [Path(preferida)]  # escolhida pelo usuário: as permissões são dele
     else:
-        candidatas = [_pasta_do_disco()]
+        candidatas = [_pasta_do_disco()] if _WINDOWS else []
     candidatas.append(config.data_dir() / "anexos")
     for p in candidatas:
         try:
-            p.mkdir(parents=True, exist_ok=True)
+            if preferida and p == candidatas[0]:
+                p.mkdir(parents=True, exist_ok=True)
+            else:
+                privado.pasta(p)
         except OSError:
             continue
         if preferida or p == candidatas[-1] or _so_minha(p):
@@ -180,6 +187,13 @@ ABRIR_RECUSAR = frozenset({
     ".isp", ".its", ".job", ".plg", ".prf", ".prg", ".theme", ".themepack", ".xnk", ".website", ".partial",
     ".pyc", ".pyo", ".pyzw", ".vsto", ".jnlp", ".ps2", ".psc2", ".ps2xml", ".diagpkg", ".diagcfg",
 })
+# O que o macOS executa ou instala ao abrir. Lá também recusa qualquer arquivo com permissão de execução que não seja documento comum:
+# sem extensão, o Finder o roda no Terminal.
+ABRIR_RECUSAR_MAC = frozenset({
+    ".app", ".command", ".tool", ".pkg", ".mpkg", ".dmg", ".sparseimage", ".sparsebundle", ".xip", ".scpt", ".scptd", ".applescript",
+    ".terminal", ".workflow", ".action", ".shortcut", ".prefpane", ".kext", ".saver", ".webloc", ".inetloc", ".fileloc", ".afploc",
+    ".mobileconfig", ".plugin", ".bundle", ".qlgenerator", ".service", ".osax", ".zsh", ".csh", ".ksh", ".fish", ".dylib",
+})
 
 
 def _extensao_real(caminho: str) -> str | None:
@@ -200,6 +214,9 @@ def nivel_abrir(caminho: str) -> str:
             return "recusar"
         exts.append(e)
     if any(e in ABRIR_RECUSAR or e in pathext for e in exts):
+        return "recusar"
+    if not _WINDOWS and (any(e in ABRIR_RECUSAR_MAC for e in exts)
+                         or (os.access(caminho, os.X_OK) and not all(e in ABRIR_DIRETO for e in exts))):
         return "recusar"
     if all(e in ABRIR_DIRETO for e in exts):
         return "direto"

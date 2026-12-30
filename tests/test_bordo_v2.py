@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import unittest
 from pathlib import Path
 from unittest import mock
 
-from tests.base import TesteIsolado
+from tests.base import TesteIsolado, WINDOWS, so_windows
 from tests.fakes import TesteApi, escrever_jsonl, u
 from tests.test_bordo import resultado, uso_ferramenta
 from tests.test_git_leitura import _isolar_git, _repo
@@ -50,14 +51,14 @@ class ContagemLinhasTests(TesteIsolado):
             uso_ferramenta("w1", "Write", file_path=novo, content="1\n2\n"), {**resultado("w1"), "toolUseResult": {"type": "create"}},
         ])
         acc = bordo.ler(self.t)
-        a = acc["arquivos"][os.path.normcase(os.path.normpath(arq))]
+        a = acc["arquivos"][sessions._chave_arquivo(arq)]
         self.assertEqual((a["adicionadas"], a["removidas"], a["linhas_aprox"]), (2, 1, False), "o Edit com erro não conta")
-        n = acc["arquivos"][os.path.normcase(os.path.normpath(novo))]
+        n = acc["arquivos"][sessions._chave_arquivo(novo)]
         self.assertEqual((n["adicionadas"], n["removidas"], n["linhas_aprox"]), (2, 0, False), "Write que criou: tudo é +")
         self.assertNotIn("old_string", str(acc["pendentes"]), "o pendente guarda só os números, não o texto")
         # Write por cima de um arquivo já editado: o que saiu não está no transcript
         escrever_jsonl(self.t, [uso_ferramenta("w2", "Write", file_path=arq, content="tudo\nnovo\n"), resultado("w2")], anexar=True)
-        a = bordo.ler(self.t)["arquivos"][os.path.normcase(os.path.normpath(arq))]
+        a = bordo.ler(self.t)["arquivos"][sessions._chave_arquivo(arq)]
         self.assertEqual((a["adicionadas"], a["removidas"], a["linhas_aprox"]), (4, 1, True))
 
     def test_write_como_primeira_operacao_so_e_exato_se_criou(self):
@@ -75,10 +76,10 @@ class ContagemLinhasTests(TesteIsolado):
                                      {"type": "tool_result", "tool_use_id": "x9", "content": "ok"}]}},
         ])
         arqs = bordo.ler(self.t)["arquivos"]
-        r = arqs[os.path.normcase(os.path.normpath(reescrito))]
+        r = arqs[sessions._chave_arquivo(reescrito)]
         self.assertEqual((r["adicionadas"], r["removidas"], r["linhas_aprox"], r["criado"]), (2, 0, True, False), "reescreveu: ~ e não é novo")
-        self.assertTrue(arqs[os.path.normcase(os.path.normpath(sem_info))]["linhas_aprox"], "sem garantia de que é novo: ~")
-        self.assertTrue(arqs[os.path.normcase(os.path.normpath(dois))]["linhas_aprox"])
+        self.assertTrue(arqs[sessions._chave_arquivo(sem_info)]["linhas_aprox"], "sem garantia de que é novo: ~")
+        self.assertTrue(arqs[sessions._chave_arquivo(dois)]["linhas_aprox"])
 
     def test_replace_all_vira_estimativa(self):
         arq = os.path.join(self.base, "r.py")
@@ -91,7 +92,7 @@ class ContagemLinhasTests(TesteIsolado):
         ])
         acc = bordo.ler(self.t)
         for p in (arq, multi):
-            self.assertTrue(acc["arquivos"][os.path.normcase(os.path.normpath(p))]["linhas_aprox"], p)
+            self.assertTrue(acc["arquivos"][sessions._chave_arquivo(p)]["linhas_aprox"], p)
 
     def test_estado_da_versao_anterior_e_relido(self):
         arq = os.path.join(self.base, "a.py")
@@ -99,7 +100,7 @@ class ContagemLinhasTests(TesteIsolado):
         with mock.patch.object(bordo, "VERSAO", bordo.VERSAO - 1):
             bordo.ler(self.t)  # grava como a versão antiga
         bordo.esquecer_memoria()
-        a = bordo.ler(self.t)["arquivos"][os.path.normcase(os.path.normpath(arq))]
+        a = bordo.ler(self.t)["arquivos"][sessions._chave_arquivo(arq)]
         self.assertEqual(a["adicionadas"], 1, "estado de outra versão é ignorado: relê do zero com a contagem")
 
 
@@ -114,8 +115,15 @@ class EspiarTests(TesteIsolado):
         self.assertIsNone(bordo.espiar(self.t), "sem passe nenhum: nada")
         bordo.ler(self.t)
         bordo.esquecer_memoria()  # só o estado gravado no centro.db
+        real = os.stat
+
+        def sem_stat(p, *a, **k):  # fora do Windows abrir o banco também consulta a pasta de dados: ali só o transcript é proibido
+            if WINDOWS or str(p) == str(self.t):
+                raise AssertionError("stat no transcript")
+            return real(p, *a, **k)
+
         with mock.patch.object(bordo, "_avancar", side_effect=AssertionError("leu o transcript")), \
-                mock.patch("co.bordo.os.stat", side_effect=AssertionError("stat no transcript")), \
+                mock.patch("co.bordo.os.stat", side_effect=sem_stat), \
                 mock.patch.object(bordo, "_ler_em_segundo_plano", side_effect=AssertionError("thread")):
             acc = bordo.espiar(self.t)
             self.assertEqual(len(acc["arquivos"]), 1)
@@ -237,8 +245,8 @@ class DiffPeloArquivoTests(TesteApi):
                 raise AssertionError("realpath em UNC")
             return real(p, *a, **k)
 
-        with mock.patch("os.path.realpath", side_effect=sem_unc):
-            self.assertEqual(self._diff(r"\\servidor\share\x.py").status_code, 400, "UNC: nem chega ao realpath")
+        with mock.patch("os.path.realpath", side_effect=sem_unc) if WINDOWS else contextlib.nullcontext():
+            self.assertEqual(self._diff(r"\\servidor\share\x.py").status_code, 400 if WINDOWS else 403, "UNC: nem chega ao realpath")
 
     def test_bordo_continua_sem_git_no_ciclo(self):
         with mock.patch("co.git_leitura.rodar", side_effect=AssertionError("git no ciclo do Bordo")):
@@ -269,6 +277,7 @@ class NivelAbrirTests(TesteIsolado):
 
 
 class AbridorRealTests(TesteIsolado):
+    @so_windows("os.startfile; no macOS é o open, em test_mac")
     def test_arquivo_vai_para_o_app_padrao(self):
         from co import repo
 

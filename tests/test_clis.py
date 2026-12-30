@@ -6,7 +6,7 @@ import os
 from datetime import datetime
 from unittest import mock
 
-from tests.base import TesteIsolado
+from tests.base import TesteIsolado, so_powershell, so_windows
 
 from co import clis, launcher, processos
 from co.clis import base as clis_base
@@ -59,6 +59,7 @@ class RegistroTests(TesteIsolado):
             clis.perfil_personalizado({"comando": " "})
         self.assertNotIsInstance(ctx.exception, clis.CLIDesconhecido)
 
+    @so_windows("nomes com .exe; os outros em test_unix.ProcessosTests")
     def test_personalizados_por_lista_ou_store(self):
         linhas = [{"id": 3, "nome": "Aider", "comando": "aider --model x", "processos": "aider"},
                   {"id": 4, "nome": "", "comando": "", "processos": ""}]  # quebrada: ignorada
@@ -78,6 +79,7 @@ class RegistroTests(TesteIsolado):
 
 
 class NomesDeProcessoTests(TesteIsolado):
+    @so_windows("nomes com .exe; os outros em test_unix.ProcessosTests")
     def test_por_perfil(self):
         self.assertEqual(clis.obter("codex").nomes_processo(), {"codex.exe"})
         self.assertIsNone(clis.obter("cursor-agent").nomes_processo(), "node: vigia desligado")
@@ -90,6 +92,7 @@ class NomesDeProcessoTests(TesteIsolado):
         with mock.patch.object(processos.shutil, "which", return_value=r"C:\b\meucli.EXE"):
             self.assertEqual(g.nomes_processo(), {"meucli.exe"})
 
+    @so_windows("nomes com .exe; os outros em test_unix.ProcessosTests")
     def test_normalizar_nomes(self):
         self.assertEqual(processos.normalizar_nomes("codex.exe, Outro; 'c:\\x\\y.exe'"), {"codex.exe", "outro.exe", "y.exe"})
         self.assertIsNone(processos.normalizar_nomes(""))
@@ -100,6 +103,7 @@ class LauncherGenericoTests(TesteIsolado):
     def hub(self):
         return {"id": 7, "nome": "Projeto X", "pasta": str(self.pasta_hub)}
 
+    @so_powershell
     def test_codex_novo(self):
         lanc = launcher.montar(self.hub(), "novo", cli="codex", agora=datetime(2026, 9, 29, 18, 5))
         self.assertEqual(lanc.linha, "& 'codex' '--no-alt-screen' '-c' 'tui.notifications=true' "
@@ -127,12 +131,14 @@ class LauncherGenericoTests(TesteIsolado):
         self.assertIsNone(s.linha)
         self.assertEqual(s.cli, "gemini")
 
+    @so_powershell
     def test_prompt(self):
         lanc = launcher.montar(self.hub(), "novo", cli="cursor-agent", prompt='-faz "isso"\nagora')
         self.assertEqual(lanc.linha, "& 'cursor-agent' 'faz ''isso'' agora'")
         with self.assertRaises(ValueError):
             launcher.montar(self.hub(), "novo", cli="gemini", prompt="oi")
 
+    @so_powershell
     def test_comando_personalizado(self):
         cfg = {"id": 5, "nome": "Aider", "comando": "aider --model \"gpt x\"", "processos": ""}
         lanc = launcher.montar(self.hub(), "novo", cli="personalizado-5", comando_personalizado=cfg)
@@ -179,6 +185,7 @@ class VigiaPorPerfilTests(TesteIsolado):
             self.assertFalse(g.vigiar())
         snap.assert_not_called()
 
+    @so_windows("nomes com .exe; os outros em test_unix.ProcessosTests")
     def test_lancamento_sem_nomes_resolve_pelo_cli(self):
         g = GerenciadorTerminais()
         t = self.term("x", 1, "codex")

@@ -14,7 +14,7 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from tests.base import TesteIsolado
+from tests.base import DISCO_IGNORA_CAIXA, TesteIsolado, linha_da_aba, so_windows
 from tests.fakes import TesteApi, escrever_jsonl
 
 from co import busca, repo, sessions
@@ -140,6 +140,7 @@ class ConversaTests(TesteApi):
         c = self.get("s1", desde_turno=2, limite=1).json()
         self.assertEqual(c["turnos"][0]["texto"], "segundo pedido")
 
+    @so_windows("caminhos com barra invertida na conversa")
     def test_resumo_de_ferramentas(self):
         base = r"C:\repo"
         casos = [
@@ -201,7 +202,7 @@ class BifurcarEmTests(TesteApi):
         self.assertNotEqual(novo, "pai")
         self.assertEqual((term["modo"], term["vivo"]), ("resume", True))
         self.assertTrue(term["titulo"].startswith("A · Duplicar: Título do pai (turno 2)"), term["titulo"])
-        linha = self.app.state.terminais.lancados[-1].argv[-1]
+        linha = linha_da_aba(self.app.state.terminais.lancados[-1])
         self.assertIn(f"--resume '{novo}'", linha)
         self.assertNotIn("--fork-session", linha)
 
@@ -304,7 +305,8 @@ class PrecisaDeVoceTests(TesteApi):
 
 class HubPastaTests(TesteApi):
     def test_pasta_duplicada_409(self):
-        variantes = [str(self.pasta_hub).upper(), str(self.pasta_hub) + os.sep, str(self.pasta_hub / "sub" / "..")]
+        maiuscula = str(self.pasta_hub).upper() if DISCO_IGNORA_CAIXA else str(self.pasta_hub)
+        variantes = [maiuscula, str(self.pasta_hub) + os.sep, str(self.pasta_hub / "sub" / "..")]
         (self.pasta_hub / "sub").mkdir()
         for pasta in variantes:
             with self.subTest(pasta=pasta):
@@ -319,7 +321,7 @@ class HubPastaTests(TesteApi):
         hb = self.cli.post("/api/hubs", json={"nome": "B", "pasta": str(pasta_b)}).json()["id"]
         r = self.cli.put(f"/api/hubs/{hb}", json={"nome": "B", "pasta": str(self.pasta_hub)})
         self.assertEqual((r.status_code, r.json()["hub_existente"]["id"]), (409, self.hid))
-        r = self.cli.put(f"/api/hubs/{self.hid}", json={"nome": "A2", "pasta": str(self.pasta_hub).upper()})
+        r = self.cli.put(f"/api/hubs/{self.hid}", json={"nome": "A2", "pasta": maiuscula})
         self.assertEqual(r.status_code, 200, "o próprio hub pode manter a pasta")
         self.assertEqual(self.cli.post("/api/hubs", json={"nome": "B", "pasta": str(self.tmp)}).status_code, 400, "nome repetido")
 
@@ -441,7 +443,7 @@ class AbrirExternoSaudeTests(TesteApi):
         self.assertIn("Acesso negado", r.json()["detail"])
 
     def test_vscode_ausente_de_verdade(self):
-        with mock.patch.object(repo.shutil, "which", return_value=None):
+        with mock.patch.object(repo.shutil, "which", return_value=None), mock.patch.object(repo, "CODE_NO_MAC", str(self.tmp / "sem-code")):
             with self.assertRaisesRegex(FileNotFoundError, "VS Code \\(code\\) não encontrado no PATH"):
                 repo.abrir("vscode", str(self.pasta_hub))
 

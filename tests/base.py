@@ -27,6 +27,23 @@ os.environ["OPENBOT_AGENTS_DIR"] = str(Path(_DADOS_PROCESSO) / "openbot-agents")
 atexit.register(shutil.rmtree, _DADOS_PROCESSO, True)
 
 
+WINDOWS = sys.platform == "win32"
+DISCO_IGNORA_CAIXA = sys.platform in ("win32", "darwin")
+
+
+def so_windows(motivo: str):
+    """Marca o teste do que só existe no Windows. O motivo diz onde o equivalente é testado, ou por que não há."""
+    return unittest.skipUnless(WINDOWS, f"só Windows: {motivo}")
+
+
+so_powershell = so_windows("texto exato da linha do PowerShell; a do zsh está em test_unix.LinhaTests e AbaTests")
+
+
+def linha_da_aba(lanc) -> str:
+    """O que a aba roda: no Windows, o último argumento do PowerShell; fora dele, a variável que o zsh lê."""
+    return lanc.argv[-1] if WINDOWS else lanc.env.get("CO_CMD_INICIAL") or lanc.argv[-1]
+
+
 class TesteIsolado(unittest.TestCase):
     def setUp(self) -> None:
         self._tmp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)

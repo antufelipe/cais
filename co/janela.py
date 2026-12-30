@@ -7,6 +7,7 @@ mesmo com a janela maximizada, e o Windows traz de volta para a tela o que ficou
 from __future__ import annotations
 
 import json
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -72,6 +73,8 @@ def repor(janela: Any, arquivo: Path) -> bool:
 
 
 def lembrar(janela: Any, arquivo: Path) -> None:
+    if sys.platform != "win32":
+        return  # no macOS a janela abre sempre no tamanho padrão
     """Liga as duas pontas numa janela recém-criada."""
     try:
         janela.events.shown += lambda: repor(janela, arquivo)

@@ -2,6 +2,8 @@
 
 New here? Start with [Getting started](getting-started.md). It takes you from the installer to your first conversation.
 
+These pages describe Cais on Windows. On a Mac, read [Cais on macOS](macos.md) first: it lists the differences.
+
 ## Using Cais
 
 | Page | What you find there |
@@ -25,6 +27,7 @@ New here? Start with [Getting started](getting-started.md). It takes you from th
 |---|---|
 | [Supported agents](agents.md) | what works with each agent |
 | [Settings and data](configuration.md) | preferences, data folder, environment variables |
+| [Cais on macOS](macos.md) | experimental: how to install, what works and what doesn't |
 | [Cais and security software](security-software.md) | what runs, reads, writes and connects, for you and your IT team |
 
 ## Development
@@ -47,7 +50,7 @@ New here? Start with [Getting started](getting-started.md). It takes you from th
 | **Topic** | a group of conversations about the same subject, inside a Project. |
 | **Departures** | the list of open tabs in the sidebar, most urgent first. |
 | **Bordo** | the panel to the right of the terminal. Portuguese for "on board". |
-| **`<data>`** | the Cais data folder: `%LOCALAPPDATA%\Cais`, unless you [changed it](configuration.md#environment-variables). |
+| **`<data>`** | the Cais data folder: `%LOCALAPPDATA%\Cais` on Windows and `~/Library/Application Support/Cais` on macOS, unless you [changed it](configuration.md#environment-variables). |
 
 ## About the images
 

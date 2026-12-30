@@ -4,6 +4,8 @@
 
 ![Ctrl+K: finding a tab and a conversation by name](img/paleta.gif)
 
+These are the Windows shortcuts. On a Mac, use Cmd instead of Ctrl, with [a few exceptions](macos.md#what-is-different-from-windows).
+
 The complete list is also in the app, under **Shortcuts** at the bottom of the sidebar.
 
 ## Move around

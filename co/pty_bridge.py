@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+import sys
 import threading
 import time
 import uuid
@@ -28,7 +29,10 @@ from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from winpty import PtyProcess
+if sys.platform == "win32":
+    from winpty import PtyProcess
+else:  # macOS e Linux: a mesma interface sobre o pty do Unix
+    from .pty_posix import PtyProcess
 
 from . import clis, diario, launcher, processos, segundo_plano, sinais_pty
 from .launcher import Lancamento
@@ -305,12 +309,13 @@ class Terminal:
                 self.proc.write("\x03")
                 limite = time.time() + ESPERA_SAIDA_CLAUDE
                 while time.time() < limite and self.proc.isalive():
-                    if self.claude_sumiu_em or "PS " in self.cauda_buffer(400):
-                        break  # voltou ao prompt do PowerShell: o agente saiu
+                    if self.claude_sumiu_em or (not launcher.posix() and "PS " in self.cauda_buffer(400)):
+                        break  # voltou ao prompt do PowerShell (no zsh não há texto fixo: vale o marcador): o agente saiu
                     time.sleep(0.2)
                 # Só com a saída confirmada (marcador ou vigia; o "PS " pode ser texto do agente): o shell sai por conta
                 # própria, sem ser derrubado.
-                if self.claude_sumiu_em and self.proc.isalive():
+                # Fora do Windows não: quem fecha a aba é o terminate, que ainda vê o que ela deixou rodando ao fundo.
+                if self.claude_sumiu_em and self.proc.isalive() and not launcher.posix():
                     self.proc.write("exit\r")
                     limite = time.time() + ESPERA_SAIDA_SHELL
                     while time.time() < limite and self.proc.isalive():

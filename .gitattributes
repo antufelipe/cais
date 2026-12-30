@@ -1,0 +1,2 @@
+# Arquivos que o macOS executa: fim de linha LF em qualquer máquina
+*.command text eol=lf

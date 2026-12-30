@@ -534,7 +534,7 @@ const Compositor = (() => {
     if (ev.key === " " && ev.ctrlKey) { ev.preventDefault(); abrirSnippets(t); return; }
     const enviarTecla = prefs.envio === "enter"
       ? ev.key === "Enter" && !ev.shiftKey && !ev.ctrlKey && !ev.altKey
-      : ev.key === "Enter" && ev.ctrlKey;
+      : ev.key === "Enter" && CO_MAC.comando(ev);
     if (ev.key === "Enter" && ev.altKey) { ev.preventDefault(); enviar(t, { agora: true }); return; } // fura a fila
     if (enviarTecla && !ev.isComposing) { ev.preventDefault(); enviar(t, { agora: false }); return; }
     if (ev.key === "ArrowUp" && !ev.shiftKey && !ev.altKey && ta.selectionStart === ta.selectionEnd

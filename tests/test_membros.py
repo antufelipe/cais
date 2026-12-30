@@ -17,6 +17,7 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
+from tests.base import linha_da_aba
 from tests.fakes import TOKEN, TesteApi, escrever_jsonl, u
 from tests.openbot_falso import OpenBotFalso
 
@@ -580,7 +581,7 @@ class ControleTests(BaseMembros):
         r = self.botc.post("/api/membro/abas", json={"projeto": "A", "cli": "claude", "tarefa": 'x" --dangerously "y\nz'})
         self.assertEqual(r.status_code, 200, r.text)
         lanc = self.app.state.terminais.lancados[-1]
-        linha = lanc.argv[lanc.argv.index("-Command") + 1]
+        linha = linha_da_aba(lanc)
         self.assertNotIn('" --dangerously', linha)
         self.assertNotIn("\nz", linha)
 
@@ -590,6 +591,6 @@ class ControleTests(BaseMembros):
         self.assertEqual(r.status_code, 200, r.text)
         lanc = self.app.state.terminais.lancados[-1]
         self.assertEqual(lanc.modo, "novo")
-        linha = lanc.argv[lanc.argv.index("-Command") + 1]
+        linha = linha_da_aba(lanc)
         self.assertIn("[OpenBot · Bot Teste] rode os testes", linha)
         self.assertEqual(self.botc.post("/api/membro/abas", json={"projeto": "Nao Existe"}).status_code, 404)

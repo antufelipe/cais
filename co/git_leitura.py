@@ -20,7 +20,7 @@ import time
 from datetime import datetime, timezone
 from typing import Any
 
-from co import processos
+from co import caminhos, mac, processos
 
 TIMEOUT_S = 5.0  # por comando
 TIMEOUT_TOTAL_S = 10.0  # uma conferência inteira (seis comandos) nunca passa disto
@@ -49,7 +49,7 @@ class ErroGit(Exception):
 
 def _executavel() -> str:
     git = shutil.which("git")
-    if not git:
+    if not git or not mac.git_de_verdade(git):
         raise ErroGit("sem_git")
     return git
 
@@ -243,7 +243,8 @@ def _real(caminho: str) -> str:
     """Com letra de drive passa pelo realpath: o git devolve o caminho longo e o transcript pode trazer o
     nome curto 8.3 (C:\\Users\\RUNNER~1\\...). UNC fica de fora (o realpath abriria conexão de rede)."""
     p = os.path.normpath(caminho)
-    if len(p) > 2 and p[1] == ":" and p[0].isalpha():
+    # fora do Windows o realpath não sai da máquina, e o git devolve a pasta com os links resolvidos (no macOS, /tmp é /private/tmp)
+    if os.path.isabs(p) if os.name != "nt" else len(p) > 2 and p[1] == ":" and p[0].isalpha():
         try:
             p = os.path.realpath(p)
         except (OSError, ValueError):
@@ -252,7 +253,7 @@ def _real(caminho: str) -> str:
 
 
 def _chave(caminho: str) -> str:
-    return os.path.normcase(_real(caminho))
+    return caminhos.chave(_real(caminho))
 
 
 def conferir(pasta: str, tocados: list[str] | None = None, *, sessao_desde: datetime | None = None,
@@ -342,10 +343,10 @@ def caminho_seguro(r: str, caminho: Any) -> str:
     bruto = os.path.join(base, *partes)
     alvo = os.path.realpath(bruto)
     try:
-        dentro = os.path.commonpath([os.path.normcase(base), os.path.normcase(alvo)]) == os.path.normcase(base)
+        dentro = os.path.commonpath([caminhos.chave(base), caminhos.chave(alvo)]) == caminhos.chave(base)
     except ValueError:  # outro drive
         dentro = False
-    if not dentro or os.path.normcase(alvo) == os.path.normcase(base):
+    if not dentro or caminhos.chave(alvo) == caminhos.chave(base):
         raise ErroGit("caminho_invalido")
     # o próprio item pode ser um link (o git mostra o link, não o alvo): resolve só a pasta dele
     resolvido = os.path.join(os.path.realpath(os.path.dirname(bruto)), os.path.basename(bruto)) if os.path.islink(bruto) else alvo
@@ -353,7 +354,7 @@ def caminho_seguro(r: str, caminho: Any) -> str:
         rel_real = os.path.relpath(resolvido, base).replace("\\", "/")
     except ValueError:
         raise ErroGit("caminho_invalido") from None
-    if os.path.normcase(rel_real) != os.path.normcase(rel) or any(p.lower() == ".git" for p in rel_real.split("/")):
+    if caminhos.chave(rel_real) != caminhos.chave(rel) or any(p.lower() == ".git" for p in rel_real.split("/")):
         raise ErroGit("caminho_invalido")  # 8.3, ponto/espaço no fim, pasta que é link: o texto não é o caminho real
     return rel_real
 

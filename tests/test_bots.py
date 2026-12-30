@@ -7,6 +7,7 @@ import io
 import json
 import time
 import unittest
+from tests.base import WINDOWS
 from contextlib import redirect_stderr, redirect_stdout
 from unittest import mock
 
@@ -301,7 +302,7 @@ class VigiaTests(ComOpenBot):
 
 class KitTests(ComOpenBot):
     def test_atalho_e_atualizacao_sozinha(self):
-        atalho = self.pasta_ag / ".cais" / "cais.cmd"
+        atalho = self.pasta_ag / membros.ARQ_ATALHO
         self.assertIn("cais_mcp.py", atalho.read_text(encoding="utf-8"))
         self.assertNotIn(self.token_do_arquivo(), atalho.read_text(encoding="utf-8"))
         m = lambda: self.cli.get(f"/api/membros/agente/{AID}").json()["membro"]  # noqa: E731
@@ -316,7 +317,7 @@ class KitTests(ComOpenBot):
     def test_nao_mexe_no_agente_de_outro_cais(self):
         cred = self.pasta_ag / ".cais" / "membro.json"
         cred.write_text(json.dumps({**json.loads(cred.read_text(encoding="utf-8")), "token": "cais_m_" + "z" * 30}), encoding="utf-8")
-        atalho = self.pasta_ag / ".cais" / "cais.cmd"
+        atalho = self.pasta_ag / membros.ARQ_ATALHO
         atalho.write_text("do outro", encoding="utf-8")
         self.assertEqual(membros.atualizar_kits(membros.Membros(self.store), self.agentes), [])
         self.assertEqual(atalho.read_text(encoding="utf-8"), "do outro")
@@ -327,7 +328,7 @@ class KitTests(ComOpenBot):
         self.assertTrue(r["apresentado"])
         texto = self.posts()[-1]
         self.assertIn("[Cais · boas-vindas]", texto)
-        self.assertIn("cais.cmd", texto)
+        self.assertIn(membros.ARQ_ATALHO.name if WINDOWS else str(membros.ARQ_ATALHO), texto)
         self.assertNotIn("cais_m_", texto, "o token nunca vai na mensagem")
         self.falso.fechar()
         r = self.kit(nivel="controle", projetos_controle=[self.hid], apresentar=True)

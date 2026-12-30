@@ -5,7 +5,7 @@ import os
 from datetime import datetime
 from pathlib import Path
 
-from tests.base import TesteIsolado
+from tests.base import TesteIsolado, so_powershell
 
 from co import launcher
 
@@ -14,9 +14,11 @@ class LauncherTests(TesteIsolado):
     def hub(self):
         return {"id": 7, "nome": "Hub d'Água", "pasta": str(self.pasta_hub)}
 
+    @so_powershell
     def test_ps_quote_escapa_aspas_simples(self):
         self.assertEqual(launcher.ps_quote("a'b"), "'a''b'")
 
+    @so_powershell
     def test_ps_quote_escapa_todas_as_aspas_simples_unicode(self):
         # o PowerShell fecha '…' também com U+2018–U+201B; nenhuma pode sobrar crua dentro do literal
         for q in ("‘", "’", "‚", "‛"):
@@ -24,6 +26,7 @@ class LauncherTests(TesteIsolado):
             self.assertNotIn(q, saida)
             self.assertEqual(saida, "'oi ''; Write-Output X; '''")
 
+    @so_powershell
     def test_novo_gera_session_id_e_nome(self):
         lanc = launcher.montar(
             self.hub(), "novo", settings=Path(r"C:\x y\s.json"), agora=datetime(2026, 9, 29, 18, 5)
@@ -72,6 +75,7 @@ class LauncherTests(TesteIsolado):
         self.assertEqual(lanc.env["CO_TID"], lanc.tid)
         self.assertNotEqual(launcher.montar(self.hub(), "novo").tid, lanc.tid)
 
+    @so_powershell
     def test_prompt_posicional_so_em_sessao_nova(self):
         sem = launcher.montar(self.hub(), "novo", settings=Path(r"C:\s.json"))
         self.assertTrue(sem.linha.endswith(r"--settings 'C:\s.json'"), "sem prompt: linha de sempre")
@@ -85,6 +89,7 @@ class LauncherTests(TesteIsolado):
         with self.assertRaises(ValueError):
             launcher.montar(self.hub(), "resume", "abc", prompt="x")
 
+    @so_powershell
     def test_hook_settings_usa_powershell_com_call_operator(self):
         path = launcher.escrever_hook_settings(modo="powershell")
         cfg = json.loads(path.read_text(encoding="utf-8"))
@@ -124,6 +129,7 @@ class ModosDoHookTests(TesteIsolado):
         os.environ.pop(launcher.ENV_HOOK_MODO, None)
         os.environ.pop(launcher.ENV_MENSAGENS, None)
 
+    @so_powershell
     def test_powershell_reproduz_a_v1(self):
         cfg = launcher.hook_settings(r"C:\py\python.exe", Path(r"C:\dd"), modo="powershell")
         self.assertEqual(cfg, _golden_ps(r"C:\py\python.exe", r"C:\dd"))
@@ -217,6 +223,7 @@ class MontarGoldenTests(TesteIsolado):
     def hub(self):
         return {"id": 7, "nome": "Hub d'Água", "pasta": r"C:\p"}
 
+    @so_powershell
     def test_linhas_identicas_a_v1(self):
         import uuid
         from unittest import mock
@@ -239,6 +246,7 @@ class MontarGoldenTests(TesteIsolado):
         for lanc in (n, r, f):
             self.assertEqual((lanc.cli, lanc.env["CO_CLI"]), ("claude", "claude"))
 
+    @so_powershell
     def test_nome_do_projeto_no_n(self):
         lanc = launcher.montar({"id": 1, "nome": "", "pasta": r"C:\proj\Minha Pasta"}, "novo",
                                agora=datetime(2026, 1, 2, 3, 4))

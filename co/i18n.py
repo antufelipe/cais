@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
@@ -839,6 +840,8 @@ def t(chave: str, idioma: str | None = PADRAO, **vars: Any) -> str:
         molde = PT_BR.get(chave)
     if molde is None:
         molde = chave
+    if sys.platform != "win32" and "C:\\" in molde:  # exemplo de caminho
+        molde = re.sub(r"C:\\(\w+)\\", r"/Users/voce/\1/", molde)
     if not vars:
         return molde
     valores = _Vars({k: (v.em(codigo) if isinstance(v, Mensagem) else v) for k, v in vars.items()})

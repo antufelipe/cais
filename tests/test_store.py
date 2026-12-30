@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from tests.base import TesteIsolado
+from tests.base import DISCO_IGNORA_CAIXA, TesteIsolado
 
 from co.store import HubInvalido, Store
 
@@ -34,7 +34,8 @@ class StoreTests(TesteIsolado):
         pai = self.store.adicionar_hub("pai", str(self.pasta_hub))
         sub = self.store.adicionar_hub("sub", str(filho))
         self.assertEqual(self.store.hub_por_pasta(str(filho / "x"))["id"], sub["id"])
-        self.assertEqual(self.store.hub_por_pasta(str(self.pasta_hub).upper())["id"], pai["id"])
+        if DISCO_IGNORA_CAIXA:
+            self.assertEqual(self.store.hub_por_pasta(str(self.pasta_hub).upper())["id"], pai["id"])
         self.assertIsNone(self.store.hub_por_pasta(str(self.tmp)))
 
     def test_remover_hub_mantem_sessoes(self):

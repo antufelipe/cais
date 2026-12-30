@@ -8,6 +8,7 @@ import time
 
 from fastapi.testclient import TestClient
 
+from tests.base import linha_da_aba
 from tests.fakes import TOKEN, GerenciadorFalso, TesteApi, a, escrever_jsonl, u
 
 from co import estado, sessions, tunel
@@ -15,7 +16,7 @@ from co.server import PREF_RESTAURACAO_PENDENTE, RESTAURACAO_LOTE_MAX, TOKEN_HEA
 
 
 def _linha(lanc) -> str:
-    return lanc.argv[-1] if "-Command" in lanc.argv else ""
+    return linha_da_aba(lanc) if "-Command" in lanc.argv or lanc.env.get("CO_CMD_INICIAL") else ""
 
 
 class RestauracaoTests(TesteApi):

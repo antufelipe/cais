@@ -40,7 +40,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from . import config, sessions
+from . import config, privado, sessions
 from .i18n import M
 from .store import Store, agora
 
@@ -598,7 +598,7 @@ def pos_processar(evento: dict[str, Any], store: Store, ctx: Contexto | None = N
 
 def _log_erro(msg: str) -> None:
     try:
-        with open(config.hook_log_path(), "a", encoding="utf-8") as fh:
+        with open(config.hook_log_path(), "a", encoding="utf-8", opener=privado.abridor) as fh:
             fh.write(f"[{agora()}] {msg}\n")
     except OSError:
         pass

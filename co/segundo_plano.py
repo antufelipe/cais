@@ -33,6 +33,16 @@ def pasta_sessoes() -> Path:
     return config.claude_projects_dir().parent / "sessions"
 
 
+def pids() -> set[int]:
+    """Os processos das conversas em segundo plano. Fechar uma aba não pode levá-las junto (co/pty_posix.py)."""
+    try:
+        arquivos = [p for p in pasta_sessoes().glob("*.json") if p.stem.isdigit()]
+    except OSError:
+        return set()
+    lidos = (_ler(p) for p in arquivos)
+    return {d["pid"] for d in lidos if d and d.get("kind") == "bg" and isinstance(d.get("pid"), int)}
+
+
 def _ler(arq: Path) -> dict[str, Any] | None:
     try:
         d = json.loads(arq.read_text(encoding="utf-8"))

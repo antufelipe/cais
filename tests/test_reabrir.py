@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import shlex
 import shutil
 from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+from tests.base import WINDOWS, linha_da_aba
 from tests.fakes import TOKEN, GerenciadorFalso, TesteApi, a, escrever_jsonl, u
 
 from co import hook, sessions
@@ -53,7 +55,7 @@ class ReabrirTests(TesteApi):
         self.assertEqual(corpo["avisos"], [])
         self.assertEqual([t["session_id"] for t in corpo["abertos"]], esperados)
         self.assertEqual({t["modo"] for t in corpo["abertos"]}, {"resume"})
-        linhas = [l.argv[-1] for l in self.app.state.terminais.lancados]
+        linhas = [linha_da_aba(l) for l in self.app.state.terminais.lancados]
         for sid, linha in zip(esperados, linhas):
             self.assertIn(f"--resume '{sid}'", linha)
         self.assertEqual(self.cli.get("/api/terminais/anteriores").json(), [], "reabertas saem da oferta")
@@ -160,16 +162,21 @@ class ContinuarTests(TesteApi):
         self.assertEqual(corpo["bytes"], len(md.encode("utf-8")))
 
         lanc = self.app.state.terminais.lancados[-1]
-        linha = lanc.argv[-1]
+        linha = linha_da_aba(lanc)
         self.assertEqual(linha, lanc.comando)
         self.assertIn(lanc.linha, linha)
         linha = lanc.linha  # a chamada do claude; o comando só acrescenta o marcador de fim
         self.assertTrue(linha.endswith("confirme comigo antes de agir.'"), linha)
         self.assertIn(f"--settings '", linha)
         self.assertIn(corpo["contexto_path"], linha)
-        prompt = linha[linha.index("--settings"):]
-        self.assertNotIn('"', prompt, "PowerShell 5.1 não repassa aspas duplas ao exe")
-        self.assertIn("Tópico ''Vigência ''XYZ''''", prompt, "aspas duplas viram simples, escapadas pelo ps_quote")
+        if WINDOWS:
+            prompt = linha[linha.index("--settings"):]
+            self.assertNotIn('"', prompt, "PowerShell 5.1 não repassa aspas duplas ao exe")
+            self.assertIn("Tópico ''Vigência ''XYZ''''", prompt, "aspas duplas viram simples, escapadas pelo ps_quote")
+        else:
+            prompt = shlex.split(linha)[-1]
+            self.assertIn("Tópico 'Vigência 'XYZ''", prompt)
+            self.assertNotIn('"', prompt)
 
         nova = self.store.sessao(corpo["session_id"])
         self.assertEqual((nova["grupo_id"], nova["titulo"]), (g["id"], 'Continuação: Vigência "XYZ"'))

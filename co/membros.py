@@ -22,6 +22,7 @@ import json
 import os
 import re
 import secrets
+import shlex
 import threading
 import sqlite3
 import time
@@ -30,6 +31,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from . import privado
 from .i18n import M
 
 NIVEIS = ("leitura", "conversa", "controle")
@@ -50,7 +52,8 @@ PASTA_SKILL = Path(__file__).resolve().parent / "recursos" / "skill-cais"
 NOME_SKILL = "cais"
 SUBPASTAS_SKILL = (Path(".agents") / "skills" / NOME_SKILL, Path(".claude") / "skills" / NOME_SKILL)
 ARQ_CREDENCIAL = Path(".cais") / "membro.json"
-ARQ_ATALHO = Path(".cais") / "cais.cmd"  # as mesmas ferramentas pelo terminal: serve sem MCP configurado no OpenBot
+_WINDOWS = os.name == "nt"
+ARQ_ATALHO = Path(".cais") / ("cais.cmd" if _WINDOWS else "cais")  # as mesmas ferramentas pelo terminal: serve sem MCP configurado no OpenBot
 
 
 class MembroErro(ValueError):
@@ -156,14 +159,16 @@ def sem_atalho(pasta: Path, *relativos: Path) -> None:
                 raise MembroErro(M("membro.pasta_com_atalho", pasta=str(trecho)), 409)
 
 
-def _trocar(alvo: Path, dados: bytes) -> None:
+def _trocar(alvo: Path, dados: bytes, executavel: bool = False) -> None:
     """Grava num arquivo novo, de nome imprevisível, e troca. Nunca escreve por cima do que existe: um link físico posto ali pelo agente
     levaria o conteúdo para o arquivo do outro lado; a troca só desfaz o link."""
     alvo.parent.mkdir(parents=True, exist_ok=True)
     tmp = alvo.with_name(f".{alvo.name}.{secrets.token_hex(8)}")
     try:
-        with open(tmp, "xb") as fh:
+        with open(tmp, "xb", opener=privado.abridor) as fh:
             fh.write(dados)
+        if executavel and not _WINDOWS:
+            os.chmod(tmp, 0o700)
         os.replace(tmp, alvo)
     finally:
         tmp.unlink(missing_ok=True)
@@ -198,6 +203,10 @@ def instalar_skill(pasta: Path, origem: Path = PASTA_SKILL) -> list[str]:
 def conteudo_atalho() -> str:
     from . import launcher  # import tardio: só o kit precisa do caminho do Python
     script = Path(__file__).resolve().parent / "cais_mcp.py"
+    if not _WINDOWS:
+        return ("#!/bin/sh\n# Ferramental do Cais pelo terminal. Regravado pelo Cais a cada versao: nao edite.\n"
+                f'export PYTHONUTF8=1\nexec {shlex.quote(launcher.python_tunel())} {shlex.quote(str(script))} '
+                '--credencial "$(dirname "$0")/membro.json" "$@"\n')
     # CAIS_LINHA: a linha de comando inteira. O cmd corta os argumentos na primeira quebra de linha; com ela o script percebe
     return ("@echo off\r\nrem Ferramental do Cais pelo terminal. Regravado pelo Cais a cada versao: nao edite.\r\n"
             'setlocal EnableDelayedExpansion\r\nset "CAIS_LINHA=!CMDCMDLINE!"\r\nsetlocal DisableDelayedExpansion\r\n'
@@ -207,12 +216,28 @@ def conteudo_atalho() -> str:
 def gravar_atalho(pasta: Path) -> Path:
     sem_atalho(pasta, ARQ_ATALHO)
     alvo = pasta / ARQ_ATALHO
-    _trocar(alvo, conteudo_atalho().encode("utf-8"))
+    _trocar(alvo, conteudo_atalho().encode("utf-8"), executavel=True)
     return alvo
 
 
+# Os exemplos da skill são do PowerShell. Fora do Windows ela é instalada com os mesmos exemplos para o sh.
+_NO_SH = ((b"```powershell", b"```sh"),
+          ("\"Texto longo, com aspas\" | & \".cais\\cais.cmd\" enviar para=a1b2c3 texto=-      # várias linhas: SEMPRE texto=- (o cmd corta na primeira quebra)".encode(),
+           "printf '%s\\n' 'Texto longo, com \"aspas\"' | .cais/cais enviar para=a1b2c3 texto=-      # várias linhas: texto=-".encode()),
+          (b'& ".cais\\cais.cmd"', b".cais/cais"))
+
+
+def _para_o_sistema(dados: bytes) -> bytes:
+    if _WINDOWS:
+        return dados
+    dados = dados.replace(b"\r\n", b"\n")
+    for a, b in _NO_SH:
+        dados = dados.replace(a, b)
+    return dados
+
+
 def _arquivos(pasta: Path) -> dict[str, bytes]:
-    return {p.relative_to(pasta).as_posix(): p.read_bytes() for p in sorted(pasta.rglob("*"))
+    return {p.relative_to(pasta).as_posix(): _para_o_sistema(p.read_bytes()) for p in sorted(pasta.rglob("*"))
             if p.is_file() and "__pycache__" not in p.parts}
 
 

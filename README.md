@@ -6,11 +6,13 @@
 
 <p align="center">
   <strong>Where your AI agents dock.</strong><br>
-  One Windows app to run Claude Code, Codex, Cursor and Gemini side by side, and see which one needs you.
+  One app to run Claude Code, Codex, Cursor and Gemini side by side, and see which one needs you.<br>
+  For Windows, and experimental on macOS.
 </p>
 
 <p align="center">
   <a href="https://github.com/antufelipe/cais/releases/latest"><strong>Download for Windows</strong></a> ·
+  <a href="docs/macos.md">macOS (experimental)</a> ·
   <a href="docs/getting-started.md">Get started</a> ·
   <a href="docs/README.md">Documentation</a> ·
   <a href="https://cais.hepha.cloud">Website</a>
@@ -56,9 +58,11 @@ Claude Code has the most complete support. [Full comparison](docs/agents.md)
 
 Cais runs on Windows 10 and 11 (x64). The installer is not signed yet, so Windows may show a warning; you can [check that the file is the original](docs/security-software.md#if-it-was-blocked).
 
+**On a Mac**, Cais is experimental since version 2.3.0. It runs from the source code, needs Python and was tested on one computer only (Apple silicon). There is no signed app, so macOS will probably refuse a double click on the downloaded script. [Cais on macOS](docs/macos.md) shows how to install it, what works and what doesn't.
+
 ## Privacy
 
-Cais has no telemetry and no account of its own. Its server only accepts connections from your computer, and your data stays in `%LOCALAPPDATA%\Cais`. The agents still send what they read to their own providers, as in any terminal, and automatic titles use a little of your Claude quota (you can turn them off). [Everything Cais runs, reads and writes](docs/security-software.md)
+Cais has no telemetry and no account of its own. Its server only accepts connections from your computer, and your data stays on it, in `%LOCALAPPDATA%\Cais` (on a Mac, `~/Library/Application Support/Cais`). The agents still send what they read to their own providers, as in any terminal, and automatic titles use a little of your Claude quota (you can turn them off). [Everything Cais runs, reads and writes](docs/security-software.md)
 
 ## Contributing and support
 

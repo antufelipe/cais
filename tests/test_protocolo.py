@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from unittest import mock
 
 from co import avisos, protocolo
-from tests.base import TesteIsolado
+from tests.base import TesteIsolado, so_windows
 from tests.fakes import TOKEN, TesteApi
 from tests.test_avisos import novo, toasts
 from tests.test_janelas import JanelaFalsa
@@ -268,6 +268,7 @@ class RegistroTests(unittest.TestCase):
         self.assertIn(r"Software\Classes\caisx", reg.chaves)
         self.assertTrue(protocolo.registrar_protocolo(self.PYW, self.DADOS, script=self.SCRIPT, reg=reg)[0])
 
+    @so_windows("registro do Windows; o cais:// não existe no macOS")
     def test_desinstalar_nao_remove_registro_de_outra_copia(self):
         reg = RegFalso()
         protocolo.registrar_protocolo(self.PYW, self.DADOS, script=self.SCRIPT, reg=reg)
@@ -318,6 +319,7 @@ class RegistroTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             protocolo.comando_registro(self.PYW, self.DADOS, "C:\\co\\")
 
+    @so_windows("registro do Windows; o cais:// não existe no macOS")
     def test_registrado_para_confere_handler_e_pasta(self):
         reg = RegFalso()
         self.assertFalse(protocolo.registrado_para(self.DADOS, reg=reg), "sem registro")

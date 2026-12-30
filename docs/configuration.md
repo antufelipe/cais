@@ -18,7 +18,7 @@ Open **Preferences** with the icon at the bottom of the sidebar. Everything appl
 
 ## Where your data is
 
-In `%LOCALAPPDATA%\Cais`, outside your repositories. These pages call it `<data>`. Uninstalling Cais doesn't delete it.
+In `%LOCALAPPDATA%\Cais` (on macOS, `~/Library/Application Support/Cais`), outside your repositories. These pages call it `<data>`. Uninstalling Cais doesn't delete it.
 
 | File or folder | Contents |
 |---|---|
@@ -35,9 +35,9 @@ In `%LOCALAPPDATA%\Cais`, outside your repositories. These pages call it `<data>
 
 > These files contain what you wrote to the agents. Don't put them in a repository.
 
-**Attachments** are saved in `C:\Cais\anexos\<project>\<date>`. If Cais can't create that folder, it uses `<data>\anexos`. Cais never deletes them.
+**Attachments** are saved in `C:\Cais\anexos\<project>\<date>`. If Cais can't create that folder, and always on macOS, it uses `<data>\anexos`. Cais never deletes them.
 
-**To start from scratch**, close Cais and delete `%LOCALAPPDATA%\Cais`.
+**To start from scratch**, close Cais and delete the data folder.
 
 ## Environment variables
 
@@ -49,7 +49,8 @@ You normally don't need them. Set them in Windows and open Cais again.
 | `CO_ANEXOS_DIR` | the attachments folder |
 | `CO_CLAUDE_BIN` | the path of Claude Code, if it isn't on the `PATH`. Only the path, without options |
 | `CLAUDE_CONFIG_DIR` | Claude Code's own variable. Cais reads the conversations from there |
-| `CO_USE_PWSH` | `1` uses PowerShell 7 in the tabs, if installed |
+| `CO_USE_PWSH` | `1` uses PowerShell 7 in the tabs, if installed (Windows) |
+| `CO_SHELL` | the path of another zsh for the tabs (macOS) |
 | `CO_TITULO_AUTO` | `0` turns automatic titles off |
 | `CO_TITULO_MODELO` | the model used for titles. Default: `haiku` |
 | `CO_TUNEL` | `0` turns the [tunnel](tunnel.md) off |

@@ -13,7 +13,7 @@ import threading
 import time
 from typing import Any
 
-from . import git_leitura
+from . import caminhos, git_leitura
 
 MAX_ARQUIVOS = 20000  # por pasta (lista em memória)
 MAX_RESULTADOS = 40
@@ -53,7 +53,7 @@ def arquivos_da_pasta(pasta: str) -> list[str]:
     """Caminhos relativos (com /) dos arquivos de `pasta`. Cache de CACHE_S segundos."""
     if not pasta or not os.path.isdir(pasta):
         return []
-    chave = os.path.normcase(os.path.normpath(pasta))
+    chave = caminhos.chave(os.path.normpath(pasta))
     agora = time.monotonic()
     with _trava:
         c = _cache.get(chave)

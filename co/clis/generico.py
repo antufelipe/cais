@@ -67,7 +67,7 @@ class Generico(PerfilCLI):
         partes = dividir_comando(self._comando)
         if not partes:
             raise ValueError(M("clis.comando_vazio", agente=self.nome))
-        saida = ["&"] + [launcher.ps_quote(p) for p in partes]
+        saida = launcher.op_chamada() + [launcher.ps_quote(p) for p in partes]
         if workspace and self.flags_workspace:
             saida += ["--cd", launcher.ps_quote(workspace["cwd"])]
             for pasta in workspace.get("add_dirs") or []:

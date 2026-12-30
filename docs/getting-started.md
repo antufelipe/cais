@@ -1,6 +1,6 @@
 # Getting started
 
-From the installer to your first conversation.
+From the installer to your first conversation, on Windows. On a Mac, [install it this way](macos.md#install) and come back to step 2.
 
 ![A conversation starts and works while other tabs wait or finish](img/visao-geral.gif)
 

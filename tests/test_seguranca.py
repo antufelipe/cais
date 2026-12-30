@@ -14,6 +14,7 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
+from tests.base import WINDOWS
 from co import anexos, chaves, config, hook, launcher, privado, sessions
 from co.server import HOOK_MAX_BYTES, TOKEN_HEADER
 from starlette.websockets import WebSocketDisconnect
@@ -237,6 +238,8 @@ class ChaveDaAbaNoHookTests(TesteApi):
         os.link(dir_b / "n4.jsonl", dir_a / "n4.jsonl")
         b = str(dir_b)
         formas = {"n0": rf"{b}\n0.jsonl", "n1": rf"{b}\.\n1.jsonl", "n2": rf"{b}\x\..\n2.jsonl", "n3": rf"{b}.\n3.jsonl", "n4": rf"{dir_a}\n4.jsonl"}
+        if not WINDOWS:  # "pasta." é outra pasta fora do Windows; as outras formas valem com a barra de lá
+            formas = {k: v.replace("\\", "/") for k, v in formas.items() if k != "n3"}
         for sid, caminho in formas.items():
             self.evento("Stop", sid, transcript_path=caminho)
             self.assertIsNone(self.store.sessao(sid)["transcript_path"], caminho)

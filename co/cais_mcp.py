@@ -83,8 +83,15 @@ def tx(chave: str, **v: Any) -> str:
 # =========================================================================
 
 def pasta_dados_padrao(env: dict[str, str]) -> Path:
-    local = env.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-    return Path(local) / "Cais"
+    # o mesmo de co/config.pasta_de_dados_do_sistema: este arquivo roda sozinho, sem o pacote
+    local = env.get("LOCALAPPDATA")
+    if local:
+        return Path(local) / "Cais"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Cais"
+    if sys.platform != "win32":
+        return Path(env.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "Cais"
+    return Path.home() / "AppData" / "Local" / "Cais"
 
 
 def pasta_agentes(env: dict[str, str]) -> Path:

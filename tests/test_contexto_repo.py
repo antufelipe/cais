@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from unittest import mock
 
-from tests.base import TesteIsolado
+from tests.base import TesteIsolado, WINDOWS
 from tests.fakes import TesteApi, a, escrever_jsonl, u
 
 from co import repo, sessions
@@ -108,10 +108,10 @@ class AbrirExternoTests(TesteApi):
         self.assertEqual(self.post("pasta", "relativa").status_code, 400)
         perigosa = self.pasta_hub / "a&b"
         perigosa.mkdir()
-        self.assertEqual(self.post("vscode", str(perigosa)).status_code, 400)
+        self.assertEqual(self.post("vscode", str(perigosa)).status_code, 400 if WINDOWS else 200)  # só o code.cmd passa pelo cmd.exe
         self.assertEqual(self.post("pasta", str(perigosa)).status_code, 200, "Explorer não passa por cmd.exe")
         self.assertEqual(self.post("shell", str(self.pasta_hub)).status_code, 400)
-        self.assertEqual([t for t, _ in self.abertos_fora], ["pasta", "vscode", "pasta"])
+        self.assertEqual([t for t, _ in self.abertos_fora], ["pasta", "vscode", "pasta"] if WINDOWS else ["pasta", "vscode", "vscode", "pasta"])
 
     def test_vscode_ausente_501(self):
         def sem_code(tipo, alvo):

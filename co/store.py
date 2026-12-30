@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from . import busca, config
+from . import busca, caminhos, config, privado
 from . import i18n
 from .i18n import M, Mensagem
 
@@ -491,7 +491,7 @@ def agora() -> str:
 
 
 def normalizar_pasta(pasta: str) -> str:
-    return os.path.normcase(os.path.abspath(os.path.expandvars(os.path.expanduser(pasta.strip()))))
+    return caminhos.chave(os.path.abspath(os.path.expandvars(os.path.expanduser(pasta.strip()))))
 
 
 def _pasta_exibicao(pasta: str) -> str:
@@ -527,6 +527,7 @@ class Store:
         self._local = threading.local()
         self._conexoes: list[sqlite3.Connection] = []
         self._trava = threading.Lock()
+        privado.reservar(self.path)  # uma vez, antes da primeira conexão
         self.conn.execute("PRAGMA journal_mode=WAL")
         self.conn.executescript(SCHEMA)
         self._migrar()
@@ -748,12 +749,11 @@ class Store:
     def hub_por_pasta(self, cwd: str) -> dict[str, Any] | None:
         """Hub cuja pasta é o cwd ou um ancestral dele (o mais específico vence)."""
         alvo = normalizar_pasta(cwd)
-        melhor = None
+        melhor, tamanho = None, -1
         for hub in self.listar_hubs():
-            base = normalizar_pasta(hub["pasta"])
-            if alvo == base or alvo.startswith(base.rstrip("\\/") + os.sep):
-                if melhor is None or len(base) > len(normalizar_pasta(melhor["pasta"])):
-                    melhor = hub
+            base = caminhos.raiz_de(alvo, caminhos.chaves_da_pasta(_pasta_exibicao(hub["pasta"])))
+            if base is not None and len(base) > tamanho:
+                melhor, tamanho = hub, len(base)
         return melhor
 
     def pasta_registrada(self, caminho: str) -> bool:
@@ -761,11 +761,8 @@ class Store:
         if self.hub_por_pasta(caminho) is not None:
             return True
         alvo = normalizar_pasta(caminho)
-        for p in self._all("SELECT pasta FROM workspace_pastas"):
-            base = normalizar_pasta(p["pasta"])
-            if alvo == base or alvo.startswith(base.rstrip("\\/") + os.sep):
-                return True
-        return False
+        return any(caminhos.raiz_de(alvo, caminhos.chaves_da_pasta(_pasta_exibicao(p["pasta"])))
+                   for p in self._all("SELECT pasta FROM workspace_pastas"))
 
     # ---- subagentes (hooks PreToolUse/PostToolUse Task|Agent e SubagentStop) ----
 
@@ -1315,9 +1312,9 @@ class Store:
 
     def anexo_registrado(self, caminho: str) -> bool:
         """O caminho é de um anexo do registro? (abrir-externo aceita "Mostrar na pasta" de qualquer execução)."""
-        alvo = os.path.normcase(os.path.abspath(caminho))
+        alvo = caminhos.chave(os.path.abspath(caminho))
         for (c,) in self.conn.execute("SELECT caminho FROM anexos WHERE caminho = ? COLLATE NOCASE", (caminho,)):
-            if os.path.normcase(os.path.abspath(c)) == alvo:
+            if caminhos.chave(os.path.abspath(c)) == alvo:
                 return True
         return False
 

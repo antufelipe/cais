@@ -33,7 +33,8 @@ class ErrosComChaveTests(TesteIsolado):
             repo.abrir("telnet", "x")
         m = _mensagem(cm.exception)
         self.assertEqual((m.chave, str(m), m.em("en")), ("repo.tipo_invalido", "tipo inválido: telnet", "invalid type: telnet"))
-        with mock.patch("co.repo.shutil.which", return_value=None), self.assertRaises(FileNotFoundError) as cm:
+        with mock.patch("co.repo.shutil.which", return_value=None), mock.patch.object(repo, "CODE_NO_MAC", str(self.tmp / "sem-code")), \
+                self.assertRaises(FileNotFoundError) as cm:
             repo.abrir("vscode", str(self.tmp))
         m = _mensagem(cm.exception)
         self.assertEqual((m.chave, str(m)), ("repo.vscode_ausente", "VS Code (code) não encontrado no PATH."))

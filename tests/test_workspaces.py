@@ -9,7 +9,7 @@ import sqlite3
 from datetime import datetime
 from pathlib import Path
 
-from tests.base import TesteIsolado
+from tests.base import TesteIsolado, WINDOWS
 from tests.fakes import TesteApi
 
 from co import hook, launcher, workspaces
@@ -278,7 +278,7 @@ class LinhaWorkspaceTests(TesteIsolado):
         self.assertNotIn("--plugin-dir", cx.linha)
         self.assertEqual(cx.cwd, str(self.a))
         gm = launcher.montar(self.hub(), "novo", cli="gemini")
-        self.assertEqual(gm.linha, "& 'gemini'")
+        self.assertEqual(gm.linha, "& 'gemini'" if WINDOWS else "'gemini'")
         self.assertEqual(gm.cwd, str(self.a))
 
     def test_projeto_pasta_continua_igual(self):

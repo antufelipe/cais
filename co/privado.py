@@ -1,11 +1,16 @@
-"""Pasta só do usuário no Windows (DACL). Usada nos anexos em C:\\Cais: pasta criada na raiz do disco herda leitura e
-escrita para qualquer conta do computador.
+"""Pasta e arquivo só do usuário.
+
+Windows (DACL): usada nos anexos em C:\\Cais: pasta criada na raiz do disco herda leitura e escrita para qualquer conta do computador.
+macOS e Linux (modo do arquivo): pasta 0700 e arquivo 0600. Lá o padrão do sistema deixa as outras contas lerem o que o app grava; no
+Windows a pasta de dados já nasce fechada (perfil do usuário), e `pasta`, `escrever` e `abridor` não mudam nada.
 
 Quem entra: o usuário, SYSTEM e Administradores, com controle total; e, só para ler, o grupo CodexSandboxUsers quando existe
 (o Codex isolado roda os comandos como outro usuário do Windows e precisa abrir o anexo citado no pedido)."""
 
 from __future__ import annotations
 
+import os
+import stat
 import sys
 from pathlib import Path
 
@@ -90,7 +95,11 @@ def _ler(ctypes, a, k, pasta: str) -> tuple[str, str]:
 def e_minha(pasta: str | Path) -> bool:
     """A pasta é de verdade (não um atalho) e o dono é quem usa, o SYSTEM ou os Administradores? Só lê. Nunca levanta."""
     if sys.platform != "win32":
-        return False
+        try:
+            s = os.lstat(pasta)
+            return stat.S_ISDIR(s.st_mode) and s.st_uid == os.getuid()
+        except (OSError, AttributeError):
+            return False
     try:
         p = Path(pasta)
         if p.is_symlink() or p.is_junction():
@@ -105,7 +114,7 @@ def tornar_privada(pasta: str | Path) -> bool:
     """Fecha a pasta (e o que há nela) para as outras contas. False se ela é de outra pessoa ou o disco não tem permissões:
     quem chama usa outro lugar. Já fechada, só confere. Nunca levanta."""
     if sys.platform != "win32":
-        return False
+        return e_minha(pasta) and _so_dono(pasta, 0o700)
     try:
         ctypes, w, a, k = _api()
         alvo = str(pasta)
@@ -127,3 +136,62 @@ def tornar_privada(pasta: str | Path) -> bool:
             k.LocalFree(sd)
     except Exception:  # noqa: BLE001
         return False
+
+
+# ---- macOS e Linux: modo do arquivo --------------------------------------------------------------------
+
+def _so_dono(caminho: str | Path, modo: int) -> bool:
+    """Tira o acesso do grupo e dos outros. True se ficou fechado (há disco que ignora permissões). Nunca levanta."""
+    try:
+        if stat.S_IMODE(os.stat(caminho).st_mode) & 0o077:
+            os.chmod(caminho, modo)
+        return not stat.S_IMODE(os.stat(caminho).st_mode) & 0o077
+    except OSError:
+        return False
+
+
+def pasta(caminho: Path) -> Path:
+    """Cria a pasta (e as de cima). Fora do Windows nasce 0700, e a que já existe e é do usuário é fechada."""
+    if sys.platform == "win32":
+        caminho.mkdir(parents=True, exist_ok=True)
+        return caminho
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    caminho.mkdir(mode=0o700, exist_ok=True)
+    if e_minha(caminho):
+        _so_dono(caminho, 0o700)
+    return caminho
+
+
+def abridor(caminho: str, flags: int) -> int:
+    """Para `open(..., opener=abridor)`: o arquivo já nasce 0600, sem o instante aberto que um chmod depois deixaria."""
+    if sys.platform == "win32":
+        return os.open(caminho, flags, 0o666)
+    fd = os.open(caminho, flags | getattr(os, "O_CLOEXEC", 0), 0o600)
+    try:
+        if stat.S_IMODE(os.fstat(fd).st_mode) & 0o077:  # já existia, de uma versão ou cópia anterior
+            os.fchmod(fd, 0o600)
+    except OSError:
+        pass  # arquivo de outra conta ou disco sem permissões: segue como estava
+    return fd
+
+
+def escrever(caminho: Path, texto: str) -> None:
+    """`Path.write_text` em UTF-8 que cria o arquivo só para o usuário."""
+    with open(caminho, "w", encoding="utf-8", opener=abridor) as f:
+        f.write(texto)
+
+
+def reservar(caminho: str | Path) -> None:
+    """Antes de quem cria o arquivo por conta própria (SQLite): fora do Windows ele passa a existir 0600; os -wal e -shm copiam o modo.
+
+    O que já existe NUNCA é aberto aqui, só tem o modo ajustado: no Unix, fechar um descritor solta todas as travas do processo naquele
+    arquivo, também as do SQLite; outro processo (o hook) acha então que o banco está livre e apaga o diário em uso
+    (sqlite.org/howtocorrupt.html, 2.2). Vale para qualquer código do Cais: banco aberto só se toca pelo sqlite3."""
+    if sys.platform == "win32":
+        return
+    try:
+        os.close(os.open(caminho, os.O_RDWR | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0), 0o600))
+    except FileExistsError:
+        _so_dono(caminho, 0o600)
+    except OSError:
+        pass  # o SQLite dá o erro certo

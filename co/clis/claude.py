@@ -33,7 +33,7 @@ def linha_claude(
     from .. import launcher  # import tardio: o launcher importa este pacote
 
     ps_quote = launcher.ps_quote
-    partes = ["&", ps_quote(launcher.claude_bin())]
+    partes = [*launcher.op_chamada(), ps_quote(launcher.claude_bin())]
     if modo == "resume" and anexar:  # a conversa roda em segundo plano: a aba só a mostra (co/segundo_plano.py)
         return " ".join([*partes, "attach", ps_quote(anexar)])
     if modo == "novo":

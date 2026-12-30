@@ -3,6 +3,9 @@
    Tema escuro (padrão) e claro via [data-tema] em <html>.
    ========================================================================= */
 
+/* macOS (static/mac.js): as fontes do sistema no lugar das do Windows */
+:root[data-sistema="mac"] { --fonte: system-ui, -apple-system, sans-serif; --mono: ui-monospace, "SF Mono", Menlo, monospace; }
+
 :root {
   /* tipografia: Segoe UI Variable para a interface; Cascadia Mono só para códigos, números e terminal */
   --fonte: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
@@ -789,7 +792,7 @@ dialog.dlg-busca {
 .busca-status { display: flex; align-items: center; gap: var(--e-2); min-height: 30px; padding: 6px var(--e-4); font-size: var(--fs-sm); color: var(--texto-3); }
 .busca-status .indexando { display: inline-flex; align-items: center; gap: 6px; color: var(--acento); }
 .busca-status .indexando::before { content: ""; width: 9px; height: 9px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: girar .9s linear infinite; }
-.busca-resultados { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--e-2) var(--e-3); }
+.busca-resultados { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 0 var(--e-2) var(--e-3); }
 .busca-vazio { padding: var(--e-8) var(--e-4); text-align: center; color: var(--texto-3); font-size: var(--fs-md); }
 .busca-sessao { margin: var(--e-2) 0 var(--e-1); border: 1px solid var(--borda); border-radius: var(--raio); overflow: hidden; background: var(--sup-2); }
 .busca-sessao-cab { display: flex; align-items: center; gap: var(--e-2); padding: 8px var(--e-3); background: var(--sup-1); border-bottom: 1px solid var(--borda); min-width: 0; }
@@ -1927,7 +1930,8 @@ dialog.dlg-paleta::backdrop { background: rgba(4, 6, 9, .55); backdrop-filter: n
 .paleta-topo > .ic { width: 16px; height: 16px; color: var(--texto-3); }
 #paleta-q { flex: 1; min-width: 0; height: 32px; border: 0; background: none; color: var(--texto); font-size: var(--fs-lg); outline: none; }
 #paleta-q::placeholder { color: var(--texto-3); }
-.paleta-lista { flex: 1; min-height: 0; overflow: auto; padding: 2px 6px 8px; }
+/* lista rolável num dialog que só tem max-height: com `flex: 1` (base 0%), o WebKit do macOS a esmaga em vez de esticar a caixa */
+.paleta-lista { flex: 1 1 auto; min-height: 0; overflow: auto; padding: 2px 6px 8px; }
 .paleta-secao { padding: 12px 8px 4px; color: var(--texto-3); font-size: var(--fs-xs); font-weight: 600; }
 .paleta-op { display: flex; align-items: center; gap: 10px; height: 34px; padding: 0 8px; border-radius: var(--raio-xs); color: var(--texto); font-size: var(--fs-md); cursor: pointer; }
 .paleta-op[aria-selected="true"] { background: var(--sup-4); }

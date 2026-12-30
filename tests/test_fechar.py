@@ -6,6 +6,7 @@ import time
 import unittest
 from unittest import mock
 
+from tests.base import so_windows
 from co import pty_bridge
 from co.launcher import OSC_FIM, Lancamento
 
@@ -39,6 +40,7 @@ class FecharTests(unittest.TestCase):
             proc.term.encerrar()
         return proc
 
+    @so_windows("fora dele quem fecha é o terminate, que leva também o que ficou ao fundo: test_unix.AbaTests")
     def test_agente_saiu_o_shell_sai_por_conta_propria(self):
         p = self.fechar(Proc(f"\x1b]{OSC_FIM}0\x07PS C:\\x> "))
         self.assertEqual(p.escrito[-1], "exit\r")

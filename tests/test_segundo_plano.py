@@ -7,6 +7,7 @@ import os
 import time
 from unittest import mock
 
+from tests.base import linha_da_aba
 from tests.fakes import TesteApi, a, escrever_jsonl, u
 
 from co import estado, pty_bridge, segundo_plano, sessions
@@ -30,8 +31,7 @@ class SegundoPlanoTests(TesteApi):
                                    "statusUpdatedAt": int((desde or time.time()) * 1000), **extra}), encoding="utf-8")
 
     def linha(self, tid):
-        argv = self.app.state.terminais.obter(tid).lancamento.argv
-        return argv[-1]
+        return linha_da_aba(self.app.state.terminais.obter(tid).lancamento)
 
     def passo(self):
         return self.app.state.segundo_plano.passo()

@@ -1,0 +1,67 @@
+name: Tests on macOS
+
+# Runs the test suite on a real Mac (GitHub runner) and checks the parts that only exist there. By hand only.
+# It cannot publish: the token is read-only, there are no secrets, nothing is uploaded, and the actions are pinned to a commit.
+# The packages are installed by cais.py itself, from packaging/requirements-mac.lock (hashes); requirements.txt only adds the test client.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: macos-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.14.11" # same as release.yml
+
+      - name: System and packages
+        run: |
+          sw_vers
+          uname -m
+          python -c "import cais; cais.preparar_ambiente()"
+          .venv/bin/python -m pip install --disable-pip-version-check -q -r requirements.txt
+          .venv/bin/python -m pip list --disable-pip-version-check
+
+      - name: Test suite
+        run: .venv/bin/python -m unittest discover -s tests -t .
+
+      - name: Native modules load
+        if: always()
+        run: .venv/bin/python -c "import AppKit, webview.platforms.cocoa, ptyprocess; from co import mac; print('ok')"
+
+      - name: The app bundle is well formed
+        if: always()
+        run: |
+          .venv/bin/python packaging/mac/montar_app.py --source --out "$RUNNER_TEMP/app"
+          plutil -lint "$RUNNER_TEMP/app/Cais.app/Contents/Info.plist"
+          sips -g pixelWidth "$RUNNER_TEMP/app/Cais.app/Contents/Resources/Cais.icns"
+          sh -n Iniciar-Cais.command
+
+      # Informative: a runner has a desktop session, but it is not the same as a person at a Mac.
+      - name: The window opens and Cais answers
+        if: always()
+        continue-on-error: true
+        env:
+          CO_DATA_DIR: ${{ runner.temp }}/dados do cais
+        run: |
+          .venv/bin/python app.py --port 8765 > "$RUNNER_TEMP/cais.log" 2>&1 &
+          cais=$!
+          ok=1
+          for i in $(seq 1 40); do
+            if curl -s -o /dev/null http://127.0.0.1:8765/; then ok=0; break; fi
+            sleep 1
+          done
+          sleep 5
+          kill -0 "$cais" || ok=1
+          ls -la "$CO_DATA_DIR"
+          kill "$cais" || true
+          sed -E 's/token=[^ ]+/token=***/g' "$RUNNER_TEMP/cais.log"
+          exit $ok

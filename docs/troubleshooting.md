@@ -22,6 +22,18 @@
 | Clicking a notification doesn't open the tab | The `cais://` link isn't registered. See [how to register it](tab-states.md#click-a-notification-to-open-the-tab) |
 | The title stays as the start of your request | Titles take a few seconds. If it failed, Cais tries again 30 minutes later, up to 3 times: check `<data>\titulo.log`, or name it with **F2** |
 
+## On a Mac
+
+| Problem | What to do |
+|---|---|
+| macOS says it can't verify `Iniciar-Cais.command` | Expected: Cais isn't signed. Open it [from Terminal](macos.md#install), without turning any protection off |
+| "Python 3.12, 3.13, 3.14 ou 3.15 não encontrado" (not found) | Install [Python](https://www.python.org/downloads/) 3.14 and run the script again. The one that comes with macOS is too old |
+| `Cais.app` says it can't find the folder | It points to the folder you unpacked, which was moved or deleted. Run `sh Iniciar-Cais.command --atalho` in the new folder. Your data is safe |
+| The installation of the packages fails | Check the internet connection and run `sh Iniciar-Cais.command` again: it starts over. If the message mentions **HASHES**, a downloaded package isn't the expected one: don't insist, and open an issue |
+| An agent works in Terminal but appears as "not found" in Cais | Cais reads the `PATH` of your shell when it starts: close and open it again |
+
+[Cais on macOS](macos.md#what-doesnt-work) lists what doesn't work there yet.
+
 ## Known limitations
 
 - Two copies of Cais on the same data folder get in each other's way. Use one at a time, or set another `CO_DATA_DIR`.
@@ -33,4 +45,4 @@
 
 ## Still stuck?
 
-[Open an issue](https://github.com/antufelipe/cais/issues) with your Windows version, Cais version, agent and what happened. Issues are public, so remove names, paths and keys from anything you paste.
+[Open an issue](https://github.com/antufelipe/cais/issues) with your Windows or macOS version, Cais version, agent and what happened. Issues are public, so remove names, paths and keys from anything you paste.

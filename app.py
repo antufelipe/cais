@@ -9,6 +9,7 @@ Uso:
 from __future__ import annotations
 
 import argparse
+import os
 import secrets
 import socket
 import sys
@@ -22,8 +23,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 # pythonw.exe (sem console) deixa sys.stdout/sys.stderr = None, e o formatter de log do
 # uvicorn chama sys.stdout.isatty() na partida. Aponta os dois para o dispositivo nulo.
 if sys.stdout is None or sys.stderr is None:
-    import os
-
     _nulo = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 — vive o processo todo
     sys.stdout = sys.stdout or _nulo
     sys.stderr = sys.stderr or _nulo
@@ -49,7 +48,7 @@ if __name__ == "__main__" and sys.platform == "win32" and "--browser" not in sys
 
 import uvicorn  # noqa: E402
 
-from co import anexos, chaves, config, protocolo  # noqa: E402
+from co import anexos, chaves, config, mac, protocolo, shell_posix  # noqa: E402
 from co.server import criar_app  # noqa: E402
 
 MAX_CABECALHOS = 128 * 1024
@@ -114,6 +113,8 @@ def main() -> int:
     ap.add_argument("--browser", action="store_true", help="abrir no navegador em vez da janela nativa")
     ap.add_argument("--port", type=int, default=0)
     args = ap.parse_args()
+    if sys.platform != "win32":
+        shell_posix.completar_path(os.environ)  # aberto pelo Finder, o PATH não tem os agentes
 
     token = secrets.token_urlsafe(24)
     janela = {"w": None}
@@ -129,9 +130,9 @@ def main() -> int:
 
     destacadas: list = []  # janelas de snap-out vivas (fecham junto com a principal)
     # avisos nativos (foco, flash, toast) — um para o processo; cada janela ganha a sua ponte js_api
-    from co.avisos import ApiJanela, Avisos
+    from co.avisos import ApiJanela
 
-    avisos = Avisos()
+    avisos = mac.novos_avisos()
 
     def abrir_janela(titulo: str, url: str, ao_fechar):
         """Snap-out: janela nativa nova com o mesmo app (?janela=&grupo=|&aba=).
@@ -193,57 +194,13 @@ def main() -> int:
         protocolo.escrever_instancia(config.data_dir(), porta, chaves.do_foco(token))  # nunca a principal num arquivo
     except Exception:
         pass
-    url = f"http://127.0.0.1:{porta}/?" + (f"entrada={app.state.codigo_de_entrada()}" if args.browser else f"token={token}")
 
-    try:
-        if args.browser:
-            print(f"{config.NOME_PRODUTO} em http://127.0.0.1:{porta}  (Ctrl+C para sair)")
-            webbrowser.open(url)
-            while True:
-                time.sleep(1)
-        else:
-            import webview
+    encerrado = threading.Lock()
 
-            from co import icone, janela as posicao
-
-            # Antes da primeira janela: o botão da barra de tarefas vira "Cais", não "Python".
-            icone.definir_app_id()
-            ponte_principal = ApiJanela(avisos, lambda: janela["w"])
-            janela["w"] = webview.create_window(
-                config.NOME_PRODUTO, url, width=1400, height=900, min_size=(900, 600), js_api=ponte_principal,
-                text_select=True,  # sem isto o pywebview trava a seleção de texto na página inteira; o app.css diz onde não vale
-            )
-            # Toda janela criada pelo app passa por registrar_icone (WM_SETICON ao ser mostrada).
-            icone.registrar_icone(janela["w"])
-            posicao.lembrar(janela["w"], config.data_dir() / "janela.json")
-            principal["h"] = JanelaNativa(janela["w"])
-
-            # O pywebview só encerra quando TODAS as janelas fecham: fechar a principal
-            # fecha as destacadas (senão o processo fica vivo com uma janela sem rail).
-            def fechar_destacadas():
-                # saída do app: o grupo destacado continua marcado no banco e a próxima partida o destaca de novo
-                app.state.encerrando = True
-                for w in list(destacadas):
-                    try:
-                        w.destroy()
-                    except Exception:
-                        pass
-
-            janela["w"].events.closed += fechar_destacadas
-            janela["w"].events.closed += ponte_principal._janela_fechou
-            # pywebview 6.x no winforms usa este ícone em todo form que cria.
-            opcoes_start = {}
-            try:
-                import inspect
-
-                if "icon" in inspect.signature(webview.start).parameters and icone.caminho_icone():
-                    opcoes_start["icon"] = icone.caminho_icone()
-            except Exception:
-                pass
-            webview.start(**opcoes_start)
-    except KeyboardInterrupt:
-        pass
-    finally:
+    def encerrar() -> None:
+        """Uma vez só: pela saída normal ou, no macOS, pelo Cmd+Q (mac.ao_encerrar)."""
+        if not encerrado.acquire(blocking=False):
+            return
         try:
             protocolo.remover_instancia(config.data_dir())
         except Exception:
@@ -274,6 +231,62 @@ def main() -> int:
         # Os últimos Stop/SessionEnd ainda podem estar na fila (cópia de segurança final).
         app.state.pos_hook.esperar(timeout=10)
         servidor.should_exit = True
+
+    url = f"http://127.0.0.1:{porta}/?" + (f"entrada={app.state.codigo_de_entrada()}" if args.browser else f"token={token}")
+
+    try:
+        if args.browser:
+            print(f"{config.NOME_PRODUTO} em http://127.0.0.1:{porta}  (Ctrl+C para sair)")
+            webbrowser.open(url)
+            while True:
+                time.sleep(1)
+        else:
+            import webview
+
+            from co import icone, janela as posicao
+
+            # Antes da primeira janela: o botão da barra de tarefas vira "Cais", não "Python".
+            icone.definir_app_id()
+            mac.nomear_app()
+            ponte_principal = ApiJanela(avisos, lambda: janela["w"])
+            janela["w"] = webview.create_window(
+                config.NOME_PRODUTO, url, width=1400, height=900, min_size=(900, 600), js_api=ponte_principal,
+                text_select=True,  # sem isto o pywebview trava a seleção de texto na página inteira; o app.css diz onde não vale
+            )
+            # Toda janela criada pelo app passa por registrar_icone (WM_SETICON ao ser mostrada).
+            icone.registrar_icone(janela["w"])
+            posicao.lembrar(janela["w"], config.data_dir() / "janela.json")
+            principal["h"] = JanelaNativa(janela["w"])
+
+            # O pywebview só encerra quando TODAS as janelas fecham: fechar a principal
+            # fecha as destacadas (senão o processo fica vivo com uma janela sem rail).
+            def fechar_destacadas():
+                # saída do app: o grupo destacado continua marcado no banco e a próxima partida o destaca de novo
+                app.state.encerrando = True
+                for w in list(destacadas):
+                    try:
+                        w.destroy()
+                    except Exception:
+                        pass
+
+            janela["w"].events.closed += fechar_destacadas
+            janela["w"].events.closed += ponte_principal._janela_fechou
+            # pywebview 6.x no winforms usa este ícone em todo form que cria.
+            opcoes_start = {}
+            try:
+                import inspect
+
+                arq_icone = mac.icone_do_dock() if sys.platform == "darwin" else icone.caminho_icone()
+                if "icon" in inspect.signature(webview.start).parameters and arq_icone:
+                    opcoes_start["icon"] = arq_icone
+            except Exception:
+                pass
+            mac.ao_encerrar(encerrar)
+            webview.start(**opcoes_start)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        encerrar()
     return 0
 
 

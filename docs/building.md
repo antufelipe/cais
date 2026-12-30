@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- Windows 10 or 11 with WebView2 (built into Windows 11 and Edge). Cais uses ConPTY (`pywinpty`) and only runs on Windows.
+- Windows 10 or 11 with WebView2 (built into Windows 11 and Edge). On a Mac, follow [Cais on macOS](macos.md#for-developers) instead.
 - Python 3.12 or newer on the `PATH` (`python` or `py`).
 - At least one agent on the `PATH` to open conversations: `claude`, `codex`, `cursor-agent` or `gemini`. Without one, the app opens but agents show as "not found" (the Terminal still works).
 - `git` is optional: only [Check against git](bordo.md#check-against-git) uses it.
@@ -29,7 +29,7 @@ The voice packages (faster-whisper, sounddevice, rapidfuzz) are not in `requirem
 .\.venv\Scripts\python.exe -m unittest discover -s tests -t .
 ```
 
-The tests open no real PTY or agent and run on Windows only (`pywinpty`).
+On Windows the tests open no real PTY or agent. On macOS and Linux, `tests/test_unix.py` opens real zsh terminals with made-up agents. Tests that only make sense on one system are skipped on the others, with the reason in the output.
 
 Toolkit manifest check (needs Claude Code):
 
