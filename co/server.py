@@ -387,6 +387,11 @@ class RestaurarIn(BaseModel):
     n: int | None = None  # quantas abas nesta leva (o servidor limita a RESTAURACAO_LOTE_MAX)
 
 
+class AbrirParadaIn(BaseModel):
+    cols: int = 120
+    rows: int = 30
+
+
 class RetomarIn(BaseModel):
     ligada: bool
 
@@ -1558,7 +1563,7 @@ def criar_app(
             "id": tunel.id_curto(x), "tid": x, "eu": x == tid,
             "titulo": r.get("titulo_sessao") or r.get("titulo"),
             "agente": r.get("cli_nome") or r.get("cli"), "projeto": r.get("hub_nome"),
-            "estado": r.get("estado"),
+            "estado": "parada" if r.get("parada") else r.get("estado"),  # parada: ninguém lê a mensagem até a pessoa abrir a aba
         }
 
     def _pares_de(tid: str) -> dict[str, Any]:
@@ -3022,6 +3027,7 @@ def criar_app(
         perfil: clis.PerfilCLI | None = None,
         idioma: str = i18n.PADRAO,
         pasta_principal: str | None = None,
+        tid: str | None = None,  # aba parada que abre agora: a linha dela no banco (ordem, grupo) já existe
     ):
         hub_id = hub["id"]
         cwd = None
@@ -3037,7 +3043,7 @@ def criar_app(
         try:
             lanc = launcher.montar(
                 hub, modo, session_id, prompt=prompt, cli=perfil,
-                hook_porta=app.state.porta, hook_token=app.state.chave_da_aba, idioma=idioma,
+                hook_porta=app.state.porta, hook_token=app.state.chave_da_aba, idioma=idioma, tid=tid,
             )
         except ValueError as exc:
             raise HTTPException(400, i18n.de_excecao(exc)) from exc
@@ -3084,10 +3090,11 @@ def criar_app(
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(500, M("terminal.falha_abrir", erro=exc)) from exc
         app.state.perfis[term.tid] = perfil
-        st().registrar_terminal(
-            term.tid, app.state.execucao, hub_id, lanc.modo, lanc.session_id, lanc.extra.get("alvo"), cli=lanc.cli,
-            pasta=lanc.cwd,
-        )
+        if tid is None:
+            st().registrar_terminal(
+                term.tid, app.state.execucao, hub_id, lanc.modo, lanc.session_id, lanc.extra.get("alvo"), cli=lanc.cli,
+                pasta=lanc.cwd,
+            )
         st().tocar_hub(hub_id)
         app.state.fila.adotar(term.tid, lanc.session_id)
         if lanc.extra.get(segundo_plano.MARCA):
@@ -3137,6 +3144,36 @@ def criar_app(
                 st().mover_sessoes(hub_id, [term.lancamento.session_id], body.grupo_id)
             else:
                 term.lancamento.extra["grupo_id"] = body.grupo_id  # fork: aplicado no SessionStart
+        return _resumo_terminal(term)
+
+    def _estacionar(hub: dict[str, Any], perfil: clis.PerfilCLI, pasta_principal: str | None):
+        """Aba parada: agente que não retoma conversa volta no lugar dele sem abrir nada. Aberto sozinho, seria um processo novo e vazio
+        por aba, todos de uma vez, sem ninguém ter pedido. A linha no banco é a de uma aba comum: sem clicar, ela volta parada de novo."""
+        cwd = _pasta_por_alias(hub, pasta_principal) if pasta_principal else hub["pasta"]
+        lanc = launcher.Lancamento(argv=[], cwd=cwd, env={}, session_id=None, modo="novo", cli=perfil.id)
+        titulo = M("aba.titulo_composto", projeto=hub["nome"], rotulo=perfil.nome)
+        term = app.state.terminais.estacionar(hub["id"], titulo, lanc)
+        app.state.perfis[term.tid] = perfil
+        st().registrar_terminal(term.tid, app.state.execucao, hub["id"], "novo", None, None, cli=perfil.id, pasta=cwd)
+        return term
+
+    @app.post("/api/terminais/{tid}/abrir")
+    def abrir_parada(tid: str, body: AbrirParadaIn, request: Request) -> dict[str, Any]:
+        """A pessoa clicou em abrir numa aba parada: o agente nasce nela (mesmo tid: grupo, ordem, canais e janela continuam)."""
+        with app.state.restauracao_trava:  # dois cliques (ou duas janelas): um processo só
+            term = app.state.terminais.obter(tid)
+            if term is None:
+                raise HTTPException(404, M("terminal.nao_encontrado"))
+            if term.parada:
+                hub = _hub_ou_404(term.hub_id)
+                term = _abrir(hub, "novo", None, body.cols, body.rows, perfil=_perfil_do_terminal(term), idioma=_idioma(request),
+                              pasta_principal=_alias_da_pasta(hub, term.lancamento.cwd), tid=tid)
+                linha = st()._one("SELECT fechado_por FROM terminais_abertos WHERE tid = ?", (tid,))
+                if linha and linha["fechado_por"]:  # fechada em outra janela enquanto abria
+                    app.state.terminais.fechar(tid)
+                    raise HTTPException(404, M("terminal.nao_encontrado"))
+            elif term.encerrado:
+                raise HTTPException(409, M("aba.terminal_encerrado"))
         return _resumo_terminal(term)
 
     @app.post("/api/terminais/{tid}/retomar-aqui")
@@ -3578,32 +3615,31 @@ def criar_app(
                 return p["alias"]
         return None
 
-    def _restaurar_linha(t: dict[str, Any], cols: int, rows: int, idioma: str) -> tuple[Any, str | None]:
-        """Abre a aba de novo. Devolve (terminal, nota discreta) ou levanta HTTPException com o motivo."""
+    def _restaurar_linha(t: dict[str, Any], cols: int, rows: int, idioma: str) -> Any:
+        """Traz a aba de volta (agente que não retoma conversa: parada). Levanta HTTPException com o motivo."""
         hub = _hub_da_linha(t)
         if hub is None:
             raise HTTPException(404, M("reabrir.projeto_removido"))
         tipo = _tipo_da_linha(t)
         alias = _alias_da_pasta(hub, t.get("pasta"))
         if tipo == "terminal":
-            return _abrir(hub, "shell", None, cols, rows, idioma=idioma, pasta_principal=alias), None
+            return _abrir(hub, "shell", None, cols, rows, idioma=idioma, pasta_principal=alias)
         if tipo == "claude":
             sid = t.get("session_id")
             if sid and (_transcript_da_linha(t, hub) is not None or st().sessao_teve_conversa(sid)):
                 # conversa real cujo transcript a busca não achou: tenta o resume (o espelho pode trazê-la de
                 # volta; se não, o próprio Claude diz na aba) em vez de trocar calado por uma conversa nova
-                return _abrir(hub, "resume", sid, cols, rows, idioma=idioma), None
+                return _abrir(hub, "resume", sid, cols, rows, idioma=idioma)
             # aba de Claude que nunca recebeu prompt: nada a retomar; abre uma conversa nova no mesmo lugar
             return _abrir(hub, "novo", None, cols, rows, perfil=clis.obter(clis.PADRAO), idioma=idioma,
-                          pasta_principal=alias), None
+                          pasta_principal=alias)
         try:
             perfil = launcher.perfil_de(t.get("cli"), st())
         except ValueError as exc:
             raise HTTPException(400, M("restauracao.agente_removido", cli=t.get("cli") or "?")) from exc
         if t.get("session_id") and "resume" in perfil.modos():
-            return _abrir(hub, "resume", t["session_id"], cols, rows, perfil=perfil, idioma=idioma), None
-        term = _abrir(hub, "novo", None, cols, rows, perfil=perfil, idioma=idioma, pasta_principal=alias)
-        return term, i18n.t("restauracao.agente_de_novo", idioma, agente=perfil.nome)
+            return _abrir(hub, "resume", t["session_id"], cols, rows, perfil=perfil, idioma=idioma)
+        return _estacionar(hub, perfil, alias)
 
     def _marcar_pendente(restam: int) -> None:
         st().definir_preferencia(PREF_RESTAURACAO_PENDENTE, json.dumps(
@@ -3649,7 +3685,7 @@ def criar_app(
                     continue
                 st().resolver_terminais([t["tid"]], FECHADO_REABERTO)  # antes de abrir: nunca abre duas vezes
                 try:
-                    term, nota = _restaurar_linha(t, body.cols, body.rows, idioma)
+                    term = _restaurar_linha(t, body.cols, body.rows, idioma)
                 except HTTPException as exc:
                     avisos.append({"chave": t["tid"], "titulo": item["titulo"], "tipo": item["tipo"],
                                    "motivo": i18n.traduzir(exc.detail, idioma)})
@@ -3664,7 +3700,7 @@ def criar_app(
                     st().vincular_terminal_grupo_aba(term.tid, gid, t.get("posicao"))
                 st().herdar_canais_tunel(t["tid"], term.tid)
                 mapa[t["tid"]] = term.tid
-                abertos.append({"chave": t["tid"], "terminal": _resumo_terminal(term), "nota": nota})
+                abertos.append({"chave": t["tid"], "terminal": _resumo_terminal(term)})
             restam = len(_restauraveis())
             if leva:
                 # as adiadas mantêm as origens pendentes: a próxima partida ainda as procura

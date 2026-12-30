@@ -79,6 +79,7 @@ CO_I18N.registrar("en", "English", {
   "codAtivo": "ACTIVE",
   "codAberta": "OPEN",
   "codFim": "ENDED",
+  "codParada": "PARKED",
   "rotEstAguarda": "waiting on you",
   "rotEstErro": "turn failed",
   "rotEstPronto": "finished, unseen",
@@ -89,6 +90,7 @@ CO_I18N.registrar("en", "English", {
   "rotEstLivre": "idle, ready for you",
   "rotEstAberta": "open, state not tracked",
   "rotEstFim": "ended",
+  "rotEstParada": "parked, not opened yet",
   "rotEstSaidaInesperada": "{nomeAgente} exited unexpectedly",
   "aguardandoSubagentesN": {
     "one": "main agent finished · 1 subagent running",
@@ -459,6 +461,10 @@ CO_I18N.registrar("en", "English", {
   "fechar3": "Close {rotuloInicial}",
   "fecharCtrlWCliqueMeio": "Close (Ctrl+W · middle-click)",
   "conversaFechada": "Conversation closed.",
+  "paradaTitulo": "{nome} isn't open yet",
+  "paradaPorque": "Cais can't resume the conversation that was here, and a new one only starts when you ask for it.",
+  "paradaAbrir": "Open {nome}",
+  "paradaNaoAbriu": "{nome} didn't open: {message}",
   "terminalEncerrado": "Terminal closed.",
   "retomaConversaNumaAbaNova": "Resumes the conversation in a new tab (this one closes)",
   "retomandoConversaNestaAba": "Resuming the conversation in this tab…",
@@ -620,6 +626,10 @@ CO_I18N.registrar("en", "English", {
   "abasRestauradas": {
     "one": "1 tab is back where you left off",
     "other": "{n} tabs are back where you left off"
+  },
+  "abasParadas": {
+    "one": "1 tab is waiting for you to open its agent",
+    "other": "{n} tabs are waiting for you to open their agents"
   },
   "naoRestaurou": "“{v}” didn't come back: {motivo}",
   "naoFoiPossivelRestaurar": "Couldn't restore your tabs: {message}",

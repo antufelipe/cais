@@ -48,6 +48,8 @@ de agente (`~/OpenBot/Agents/<seu id>/.cais/`); de outra pasta, use o caminho in
   retomou. Ela parece livre, mas deve trabalho. Conte ao usuário qual era o pedido.
 - **`sem_sinal`** numa aba (em `torre()` e `aba()`): o agente acabou de abrir e ainda não deu nenhum sinal. `escrever()`
   recusa até lá. Espere alguns segundos e leia de novo, ou use o túnel.
+- **`paradas`** em `torre()`, ou **`parada`** em `aba()`: a aba voltou com o Cais, mas o agente dela não foi aberto. Só o
+  usuário abre, na tela. `escrever()` recusa: se precisar dela, peça a ele.
 - **`arquivos_em_comum`**: quantos arquivos a aba divide com outra aberta. Acima de zero, há risco de uma desfazer a outra.
 - **Fila**: pedidos que esperam a aba terminar. **Túnel**: recados entre abas, e entre você e elas.
 

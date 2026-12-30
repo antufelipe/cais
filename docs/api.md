@@ -22,6 +22,7 @@ Every HTTP route requires the main key, in the `X-CO-Token` header or in `?token
 | `GET/POST /api/hubs/{id}/grupos`, `PUT /api/hubs/{id}/grupos/ordem`, `PUT/DELETE /api/grupos/{id}`, `POST /api/grupos/{id}/continuar` | Topics and Continue topic |
 | `GET /api/terminais` | open tabs, each with `cli`, `cli_nome`, `caps`, state, `claude_ativo` and `saida: {motivo, em, codigo}` |
 | `POST /api/hubs/{id}/terminais` | open a tab: `{modo: novo\|resume\|fork\|shell, session_id?, cols, rows, grupo_id?, cli?, comando?}`. Without `cli`, a new conversation uses the Project's `cli_padrao` (removed → claude); unknown `cli` → 400 "Agente desconhecido: X" |
+| `POST /api/terminais/{tid}/abrir` | opens a parked tab (`parada: true`): `{cols, rows}`. Already open → 200 and nothing new starts; ended → 409 |
 | `POST /api/terminais/{tid}/retomar-aqui` | requires `caps.retomar` |
 | `POST /api/terminais/{tid}/estado` | optimistic "working"; for a basic agent answers 200 without marking |
 | `PUT /api/terminais/ordem`, `GET /api/terminais/anteriores`, `POST /api/terminais/reabrir`, `POST /api/terminais/anteriores/descartar` | tab order and reopen offer |

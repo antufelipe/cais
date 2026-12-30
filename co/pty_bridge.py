@@ -133,6 +133,7 @@ class Terminal:
     lock: threading.Lock = field(default_factory=threading.Lock)
     encerrado: bool = False
     encerrado_em: float | None = None
+    parada: bool = False  # voltou na partida sem processo nenhum: espera a pessoa clicar em abrir (`estacionar`)
     # Ciclo atual do claude na aba: recomeça no "retomar aqui" (eventos até
     # partida_evento_id deixam de contar para o estado).
     partida_em: float = 0.0
@@ -256,6 +257,7 @@ class Terminal:
             "session_id": self.lancamento.session_id,
             "alvo": self.lancamento.extra.get("alvo"),
             "vivo": not self.encerrado,
+            "parada": self.parada,
         }
 
     def _publicar(self, dado: str | None) -> None:
@@ -372,6 +374,15 @@ class GerenciadorTerminais:
         threading.Thread(target=self._ler, args=(term,), daemon=True, name=f"pty-{term.tid}").start()
         if lanc.modo != "shell":
             self._iniciar_vigia()
+        return term
+
+    def estacionar(self, hub_id: int, titulo: str, lanc: Lancamento) -> Terminal:
+        """A aba no lugar dela, sem processo. Para o resto do app é uma aba encerrada (não digita, não vigia, não entrega nada);
+        abrir de verdade = `abrir` com o mesmo tid, que a substitui."""
+        term = Terminal(tid=lanc.tid, hub_id=hub_id, titulo=titulo, lancamento=lanc, proc=None, encerrado=True, parada=True)
+        term.encerrado_em = term.criado_em
+        with self.lock:
+            self.terminais[term.tid] = term
         return term
 
     # ---- vigia de processos (rede de segurança do "claude saiu") -----------

@@ -34,6 +34,7 @@ To check the download, compare `shasum -a 256 ~/Downloads/cais-macos-2.3.0.tar.g
 Cais has no Apple signature, so Apple hasn't checked it. **If you double-click `Iniciar-Cais.command`, macOS will probably refuse to open it**, saying it can't verify who made it or whether it is free of malware. That is the expected behavior for any unsigned download.
 
 - Use the Terminal lines above. They run the same script, which you can read first: it is short, and it calls `cais.py`.
+- If you unpack the file by double-clicking it in Finder, macOS marks every file in the folder as downloaded. Nothing there is meant to be double-clicked: go to that folder in Terminal and run the last line above.
 - `Cais.app` is created on your own Mac, so this notice shouldn't appear for it. If it does, don't force it: open Cais with `sh Iniciar-Cais.command` and [tell us](https://github.com/antufelipe/cais/issues).
 - Don't turn off Gatekeeper or any other protection of the system to use Cais. On a Mac managed by your company, ask the IT team first.
 
@@ -50,12 +51,13 @@ Your projects, tabs, settings and history index are in `~/Library/Application Su
 
 | Part | Seen on a Mac |
 |---|---|
+| Installing with the lines above, `Cais.app`, and its notice when the folder was moved | yes |
 | Window, adding a project, tabs with zsh | yes |
 | Closing a tab ends what was running in it | yes |
-| Cmd+T and Cmd+W | yes. The other shortcuts were tested only in a browser that says it is a Mac |
-| Claude Code in a tab, with its state in the sidebar | opening, "waiting for you", "working" and "free", yes. A whole conversation, not yet |
+| Cmd+T, Cmd+W, Cmd+K and Cmd+Shift+F | yes. The other shortcuts were tested only in a browser that says it is a Mac |
+| Claude Code: a new conversation, its state in the sidebar (free, working, waiting for you) and its automatic title | yes. Resuming a conversation, not yet |
 | Database and keys readable only by you | yes |
-| Reopening your tabs, and Cmd+Q ending everything | yes |
+| Reopening Terminal tabs in the same folder, and Cmd+Q ending everything | yes |
 | Dock badge and bounce, notifications | not yet |
 | Voice | not yet |
 | Codex, Cursor and Gemini | not yet |

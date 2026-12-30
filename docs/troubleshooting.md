@@ -6,6 +6,7 @@
 |---|---|
 | The agent appears as "not found" | Run `<agent> --version` in a new PowerShell. If it works, restart Cais. If Claude Code is somewhere else, set [`CO_CLAUDE_BIN`](configuration.md#environment-variables) |
 | The tab opens, but the agent doesn't start | Run the agent's command in that same terminal to see the error. For your own command, check **Custom command… › Edit** |
+| A Codex, Cursor, Gemini or custom tab came back as **PARKED** | Cais can't resume its conversation, so it waits for you. Click **Open** to start a new one ([why](history.md#pick-up-where-you-left-off)) |
 | A Cursor or Gemini tab never shows "working" | That is expected: [they don't report it](agents.md) |
 | A Claude Code tab doesn't change state | If you typed `claude` by hand, use **Resume here**. Otherwise, check `<data>\hook.log` and try with `CO_HOOK_MODO=exec` |
 | "No conversation found" when resuming | The conversation belongs to another Claude Code account or folder. Check `CLAUDE_CONFIG_DIR` |

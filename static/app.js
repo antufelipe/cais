@@ -1458,9 +1458,10 @@ const ESTADOS = {
   limite: { ordem: 3.5, nivel: 4, get codigo() { return tx("codLimite"); }, get rotulo() { return tx("rotEstLimite"); } }, // volta sozinha: não pede você
   livre: { ordem: 4, nivel: 4, get codigo() { return tx("codLivre"); }, get rotulo() { return tx("rotEstLivre"); } },
   aberta: { ordem: 5, nivel: 4, get codigo() { return tx("codAberta"); }, get rotulo() { return tx("rotEstAberta"); } },
+  parada: { ordem: 5.5, nivel: 4, get codigo() { return tx("codParada"); }, get rotulo() { return tx("rotEstParada"); } }, // voltou sem abrir o agente
   fim: { ordem: 6, nivel: 4, get codigo() { return tx("codFim"); }, get rotulo() { return tx("rotEstFim"); } },
 };
-const ORDEM_ESTADOS = Object.keys(ESTADOS); // aguarda, erro, pronto, ativo, subag, limite, livre, aberta, fim
+const ORDEM_ESTADOS = Object.keys(ESTADOS); // aguarda, erro, pronto, ativo, subag, limite, livre, aberta, parada, fim
 const nivelDe = (k) => ESTADOS[k]?.nivel ?? 4;
 const ehN1 = (k) => nivelDe(k) === 1;
 const ehN3 = (k) => nivelDe(k) === 3;
@@ -1524,6 +1525,7 @@ const erroDispensado = (t) => !!t.info.dispensado || estado.dispensados.get(t.in
 /** Código sem a carência: a classificação pura do estado da aba. */
 function codigoBruto(t) {
   const i = t.info;
+  if (i.parada) return "parada";
   if (!i.vivo || i.estado === "encerrado") return "fim";
   if (claudeSaiu(t)) return saidaInesperada(t) && !erroDispensado(t) ? "erro" : "fim";
   if (i.modo === "shell" || abaBasica(t)) return "aberta";
@@ -1864,7 +1866,7 @@ function limiteAtual() {
 function renderResumoVivo() {
   const n = contarEstados(estado.terminais.values());
   const ativo = n.ativo + n.subag;
-  const abertas = estado.terminais.size - n.fim;
+  const abertas = estado.terminais.size - n.fim - n.parada;
   const partes = [];
   if (n.aguarda) partes.push(el("span", { class: "rv-aviso" }, txp("aguardando", n.aguarda)));
   if (n.erro) partes.push(el("span", { class: "rv-erro" }, txp("erros", n.erro)));
@@ -3872,7 +3874,8 @@ function ativarAba(id, { focarTerminal = true, carregar = true } = {}) {
   if (t) {
     requestAnimationFrame(() => {
       for (const x of terminaisVisiveis()) ajustar(x);
-      if (focarTerminal && !(typeof Compositor !== "undefined" && Compositor.focar(t))) t.term.focus();
+      if (focarTerminal && t.painelParada) t.painelParada.focus(); // o painel, não o botão: um Enter solto não abre o agente
+      else if (focarTerminal && !(typeof Compositor !== "undefined" && Compositor.focar(t))) t.term.focus();
     });
     carregarContextoAba(t);
   }
@@ -4383,9 +4386,10 @@ function itensMenuAba(t) {
   const caps = capsDaAba(t);
   const todas = [...estado.terminais.values()];
   const outras = todas.filter((x) => x !== t);
-  const terminadas = todas.filter((x) => !x.info.vivo || claudeSaiu(x));
+  const terminadas = todas.filter((x) => !x.info.parada && (!x.info.vivo || claudeSaiu(x)));
   const g = grupoDaAba(i.tid);
   return [
+    i.parada ? { rotulo: tx("paradaAbrir", { nome: nomeAgente(t) }), icone: "play", acao: () => abrirParada(t), restaurarFoco: false } : null,
     sid && agente ? { rotulo: tx("renomear"), icone: "edit", atalho: "F2", acao: () => renomearAba(t), restaurarFoco: false } : null,
     sid && agente && caps.ler_conversa ? { rotulo: tx("lerConversa"), icone: "eye", acao: () => abrirLeitor(sid, i.hub_id), restaurarFoco: false } : null,
     sid && agente && caps.bifurcar ? { rotulo: tx("duplicar"), icone: "fork", dica: tx("abreCopiaDestaConversaOriginal"), acao: () => abrirTerminal("fork", sid, i.hub_id), restaurarFoco: false } : null,
@@ -4811,13 +4815,15 @@ function aceitarArquivosSoltos(t, host) {
 /** Respostas automáticas do xterm: Device Attributes (ESC [ ? 1 ; 2 c), posição do cursor (ESC [ l ; c R), status (ESC [ 0 n). */
 const RE_RESPOSTA_TERMINAL = /^(?:\x1b\[[?>]?[\d;]*c|\x1b\[\d+;\d+R|\x1b\[0n)+$/;
 
+const indicadorAbrindo = (info) => el("div", { class: "terminal-carregando", "aria-hidden": "true" },
+  el("span", { class: "girador" }), info.modo === "shell" ? tx("abrindoTerminal") : tx("iniciando", { v: info.cli_nome || tx("oAgente2") }));
+
 function montarTerminal(info, nova = false) {
   if (estado.terminais.has(info.tid)) return estado.terminais.get(info.tid);
   const hostId = `term-${info.tid}`;
   const host = el("div", { class: "terminal-host", id: hostId, role: "tabpanel", "data-conteudo": info.tid, "aria-label": info.titulo });
   // até o primeiro byte do PowerShell/Claude (~2 s) o terminal ficaria todo preto: indicador discreto
-  const carregando = nova ? el("div", { class: "terminal-carregando", "aria-hidden": "true" },
-    el("span", { class: "girador" }), info.modo === "shell" ? tx("abrindoTerminal") : tx("iniciando", { v: info.cli_nome || tx("oAgente2") })) : null;
+  const carregando = nova && !info.parada ? indicadorAbrindo(info) : null;
   if (carregando) host.append(carregando);
   $("#leitor").before(host);
 
@@ -4906,7 +4912,7 @@ function montarTerminal(info, nova = false) {
   if (info.estado !== "concluido") estado.vistos.set(info.tid, info.estado_desde || null);
   estado.digitado.set(info.tid, info.estado_desde || null);
   atualizarAba(t);
-  conectar(t);
+  if (!info.parada) conectar(t);
 
   term.onData((d) => {
     if (t.ws?.readyState !== 1) return;
@@ -5010,10 +5016,62 @@ function confirmarAbertura(t) {
 
 // ---- faixa "{agente} encerrou" (o terminal continua vivo na aba) ------------------------------------
 
+// ---- aba parada: voltou na partida no lugar dela, sem abrir o agente (ele não retoma a conversa) ------
+//   Escolher a aba não abre nada: só o botão (ou o menu da aba). O terminal fica escondido até lá.
+function pintarParada(t) {
+  const parada = !!t.info.parada;
+  t.host.classList.toggle("parada", parada);
+  if (!parada) { t.painelParada?.remove(); t.painelParada = null; return; }
+  if (t.painelParada) return;
+  const nome = nomeAgente(t);
+  const p = el("div", { class: "aba-parada", role: "group", "aria-label": tx("paradaTitulo", { nome }), tabindex: "-1" },
+    el("strong", {}, tx("paradaTitulo", { nome })),
+    el("p", {}, tx("paradaPorque", { nome })),
+    el("div", { class: "aba-parada-acoes" },
+      el("button", { class: "btn btn-sm primario escrita", type: "button", onclick: () => abrirParada(t) }, icone("play"), tx("paradaAbrir", { nome })),
+      el("button", { class: "btn-fantasma btn-sm", type: "button", onclick: () => fecharTerminal(t.info.tid, { confirmar: false }) }, icone("x"), tx("fecharAba"))));
+  t.host.append(p);
+  t.painelParada = p;
+  if (conexao.fora) pintarOffline(p);
+}
+
+/** O agente abriu nesta aba (pelo botão daqui ou em outra janela): o terminal aparece e se liga. */
+function paradaAbriu(t) {
+  if (t.ws || t.info.parada) return;
+  tirarCarregando(t);
+  t.carregando = indicadorAbrindo(t.info);
+  t.host.append(t.carregando);
+  setTimeout(() => tirarCarregando(t), 15000);
+  conectar(t);
+}
+
+async function abrirParada(t) {
+  if (!t.info.parada || t.abrindoParada) return;
+  const tid = t.info.tid;
+  t.abrindoParada = true;
+  for (const b of $$("button", t.painelParada || t.host)) b.disabled = true;
+  try {
+    const info = await api("POST", `/api/terminais/${encodeURIComponent(tid)}/abrir`, tamanhoInicial());
+    if (estado.terminais.get(tid) !== t) return;
+    t.info = { ...t.info, ...info };
+    atualizarAba(t);
+    paradaAbriu(t);
+    renderHubs();
+    renderFaixa();
+    if (estado.abaAtiva === tid) requestAnimationFrame(() => { ajustar(t); t.term.focus(); });
+  } catch (e) {
+    for (const b of $$("button", t.painelParada || t.host)) b.disabled = false;
+    toast(tx("paradaNaoAbriu", { nome: nomeAgente(t), message: e.message }), "erro");
+  } finally {
+    t.abrindoParada = false;
+  }
+}
+
 /** Aba morta: faixa de 40px sobre o rodapé, "Conversa fechada. [Retomar] [Fechar aba]". */
 function pintarFaixaMorta(t) {
   const i = t.info;
-  if (i.vivo) {
+  pintarParada(t);
+  if (i.vivo || i.parada) {
     if (t.faixaMorta) { t.faixaMorta.remove(); t.faixaMorta = null; requestAnimationFrame(() => ajustar(t)); }
     return;
   }
@@ -5421,7 +5479,7 @@ async function sincronizarTerminaisAgora() {
   // o que outra janela viu sair no meio do turno desde a última sincronização
   estado.saiuNoTurno = lerMapaLocal(CHAVE_SAIU_NO_TURNO, estado.saiuNoTurno);
   let janelaMudou = false; // aba solta destacada/devolvida em outro lugar: a vista (aviso x terminal) muda
-  const CAMPOS = ["vivo", "titulo", "titulo_sessao", "session_id", "estado", "estado_desde", "parado_desde", "detalhe", "precisa_de_voce", "claude_ativo", "cli_nome", "visto", "dispensado", "detalhe_codigo", "abrindo", "limite_volta_em",
+  const CAMPOS = ["vivo", "parada", "titulo", "titulo_sessao", "session_id", "estado", "estado_desde", "parado_desde", "detalhe", "precisa_de_voce", "claude_ativo", "cli_nome", "visto", "dispensado", "detalhe_codigo", "abrindo", "limite_volta_em",
     "hub_cor", "hub_cor_claro", "janela_id", "hub_nome"];
   for (let info of lista) {
     noServidor.add(info.tid);
@@ -5475,9 +5533,10 @@ async function sincronizarTerminaisAgora() {
     t.chaveUlt = chaveAvisoN1(t);
     if (acompanha) notificarTransicao(t, kAntes, chaveAntes);
     if (mudou) atualizarAba(t);
+    if (antes.parada && !info.parada && info.vivo) paradaAbriu(t);
   }
   for (const t of estado.terminais.values()) {
-    if (!noServidor.has(t.info.tid) && t.info.vivo) { t.info = { ...t.info, vivo: false, precisa_de_voce: false }; atualizarAba(t); }
+    if (!noServidor.has(t.info.tid) && (t.info.vivo || t.info.parada)) { t.info = { ...t.info, vivo: false, parada: false, precisa_de_voce: false }; atualizarAba(t); }
   }
   if (!MODO_JANELA) { // abas que já não existem no servidor saem do localStorage (a destacada só vê as dela)
     let podou = false;
@@ -7366,7 +7425,7 @@ const reabrir = { itens: [], escolhendo: false };
 
 // -------------------------------------------------------------------------
 // restauração automática: ao abrir, as abas da última execução voltam sozinhas (Claude via --resume,
-// Terminal na mesma pasta, os outros agentes abertos de novo), com grupos, painéis, aba ativa e as janelas
+// Terminal na mesma pasta, os outros agentes parados até alguém clicar em abrir), com grupos, painéis, aba ativa e as janelas
 // destacadas. O servidor abre em levas pequenas (POST /api/restauracao/proximos) e a janela já está à vista.
 // Desligada (Preferências), volta a faixa "Reabrir conversas", agrupada por grupo.
 // -------------------------------------------------------------------------
@@ -7427,8 +7486,7 @@ async function retomarOuOferecer({ reiniciou = false } = {}) {
   const usuarioMudou = () => estado.abaAtiva !== abaEsperada;
   const paraDestacar = (plano.grupos || []).filter((g) => g.destacado).map((g) => g.id);
   const mapa = {};
-  const notas = new Set();
-  let abertas = 0;
+  let abertas = 0, paradas = 0;
   try {
     for (let leva = 0; leva < 200; leva++) {
       let r;
@@ -7448,8 +7506,7 @@ async function retomarOuOferecer({ reiniciou = false } = {}) {
         }
         montarTerminal(a.terminal, true);
         mapa[a.chave] = a.terminal.tid;
-        abertas++;
-        if (a.nota) notas.add(a.nota);
+        if (a.terminal.parada) paradas++; else abertas++;
       }
       for (const dto of r.grupos || []) guardarGrupo(dto);
       if (r.abertos?.length || r.grupos?.length) {
@@ -7478,8 +7535,8 @@ async function retomarOuOferecer({ reiniciou = false } = {}) {
     retomada.emCurso = false;
     retomada.segurarAba = false;
   }
-  if (abertas) toast(txp("abasRestauradas", abertas), "ok");
-  for (const n of notas) toast(n, "info", { duracao: 6000 }); // agente sem retomar: abriu de novo na pasta
+  const voltaram = [abertas && txp("abasRestauradas", abertas), paradas && txp("abasParadas", paradas)].filter(Boolean);
+  if (voltaram.length) toast(voltaram.join(". "), "ok");
   salvarOrdemAbas();
   // a aba ativa agora (a salva, ou a que o usuário escolheu durante as levas) vira a lembrada
   if (abaSalva || usuarioMudou()) espelhoUi.anotar("aba", String(estado.abaAtiva));

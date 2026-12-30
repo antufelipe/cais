@@ -537,7 +537,7 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
             "limite_volta_em": r.get("limite_volta_em"), "revisao": revisao_de(term, r.get("estado")),
             "arquivos_em_comum": r.get("choques") or 0, "parou_no_meio": r.get("cortado"),
             "pergunta": r["pergunta"]["texto"] if r.get("pergunta") and not r.get("dispensado") else None,
-            "sem_sinal": sem_sinal(st(), term), "vivo": r.get("vivo"), "subagentes_ativos": len(r.get("subagentes_ativos") or []),
+            "sem_sinal": sem_sinal(st(), term), "vivo": r.get("vivo"), "parada": bool(r.get("parada")), "subagentes_ativos": len(r.get("subagentes_ativos") or []),
             "tunel_pendentes": r.get("tunel_pendentes"),
         }
 
@@ -722,7 +722,8 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
         m = membro_da_req(request)
 
         def fazer() -> dict[str, Any]:
-            grupos: dict[str, list[dict[str, Any]]] = {"esperando_usuario": [], "no_limite": [], "com_erro": [], "trabalhando": [], "livres": []}
+            grupos: dict[str, list[dict[str, Any]]] = {"esperando_usuario": [], "no_limite": [], "com_erro": [], "trabalhando": [], "livres": [],
+                                                       "paradas": []}
             onde = {"aguardando_permissao": "esperando_usuario", "limite": "no_limite", "erro": "com_erro",
                     "trabalhando": "trabalhando", "aguardando_subagentes": "trabalhando"}
             for x in abas_visiveis(m):
@@ -742,7 +743,7 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
                 falta_resposta = bool(r.get("pergunta")) and not r.get("dispensado")
                 if falta_resposta:
                     d["pergunta"], d["desde"] = r["pergunta"]["texto"], r["pergunta"]["em"]
-                grupo = "esperando_usuario" if falta_resposta else onde.get(r.get("estado") or "", "livres")
+                grupo = "paradas" if r.get("parada") else "esperando_usuario" if falta_resposta else onde.get(r.get("estado") or "", "livres")
                 if grupo == "livres" and sem_sinal(st(), x):
                     d["sem_sinal"] = True  # parada, mas escrever() ainda recusa
                 grupos[grupo].append(d)

@@ -51,9 +51,10 @@ After a restart, an update or a crash, Cais opens your last tabs again, with the
 | Tab | How it comes back |
 |---|---|
 | Claude Code | in the same conversation |
-| Codex, Cursor, Gemini and custom commands | in the same folder, with a new conversation |
+| Codex, Cursor, Gemini and custom commands | in the same place, **parked**: nothing runs until you click **Open** |
 | Terminal | a new terminal in the same folder |
 
+- Cais can't resume the conversations of a parked tab's agent, so opening it starts a new one in the same folder. If you don't open it, it comes back parked next time.
 - A tab you closed with **✕** doesn't come back.
 - If a folder no longer exists, Cais tells you and opens the others.
 - With two Cais windows open on the same data folder, the second doesn't restore, so nothing opens twice.

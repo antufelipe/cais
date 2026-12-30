@@ -11,6 +11,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from unittest import mock
 
 from tests.base import TesteIsolado
 from tests.fakes import TOKEN, GerenciadorFalso
@@ -30,9 +31,23 @@ def env_limpo(**extra: str) -> dict[str, str]:
     return env
 
 
-def conversar(mensagens: list[dict], env: dict[str, str], cwd: Path, timeout: float = 40) -> list[dict]:
+def so_dentro_de(raiz: Path):
+    """A descoberta sobe até a raiz do disco, e a pasta temporária fica dentro da pasta da pessoa: sem esta cerca, um teste
+    sem credencial leria (e usaria) a de verdade."""
+    ler, raiz = cais_mcp._ler_credencial, raiz.resolve()
+    return mock.patch.object(cais_mcp, "_ler_credencial", side_effect=lambda arq: ler(arq) if arq.resolve().is_relative_to(raiz) else None)
+
+
+# o mesmo script, com a mesma cerca, num processo à parte
+CERCADO = ("import sys, runpy; from pathlib import Path; raiz, script = sys.argv[1:]; ler = Path.read_text; "
+           "Path.read_text = lambda p, *a, **k: ler(p if p.resolve().is_relative_to(raiz) else Path(raiz, 'fora'), *a, **k); "
+           "sys.argv = [script]; runpy.run_path(script, run_name='__main__')")
+
+
+def conversar(mensagens: list[dict], env: dict[str, str], cwd: Path, timeout: float = 40, cerca: Path | None = None) -> list[dict]:
     entrada = "".join(json.dumps(m) + "\n" for m in mensagens).encode("utf-8")
-    proc = subprocess.run([sys.executable, str(SCRIPT)], input=entrada, capture_output=True, env=env,
+    comando = ["-c", CERCADO, str(cerca.resolve()), str(SCRIPT)] if cerca else [str(SCRIPT)]
+    proc = subprocess.run([sys.executable, *comando], input=entrada, capture_output=True, env=env,
                           timeout=timeout, cwd=str(cwd))
     assert proc.returncode == 0, proc.stderr
     return [json.loads(x) for x in proc.stdout.decode("utf-8").splitlines() if x.strip()]
@@ -43,6 +58,12 @@ def chamada(i: int, nome: str, **args) -> dict:
 
 
 class DescobertaTests(TesteIsolado):
+    def setUp(self) -> None:
+        super().setUp()
+        cerca = so_dentro_de(self.tmp)
+        cerca.start()
+        self.addCleanup(cerca.stop)
+
     def cred(self, pasta: Path, token="cais_m_" + "x" * 30, data_dir="D:/dados") -> None:
         (pasta / ".cais").mkdir(parents=True, exist_ok=True)
         (pasta / ".cais" / "membro.json").write_text(json.dumps({"token": token, "data_dir": data_dir, "nome": "N"}),
@@ -128,8 +149,6 @@ class PontaAPontaTests(TesteIsolado):
         t = self.cli.post(f"/api/hubs/{self.hid}/terminais", json={"modo": "novo"}).json()
         self.a = t["tid"]
         # um turno concluído (escrever() só vale com sinal do agente neste ciclo)
-        from unittest import mock
-
         from co import hook
         with mock.patch.dict(os.environ, {"CO_TID": self.a, "CO_HUB_ID": str(self.hid)}):
             for tipo, extra in (("SessionStart", {"source": "startup"}), ("UserPromptSubmit", {"prompt": "oi"}), ("Stop", {})):
@@ -183,6 +202,6 @@ class PontaAPontaTests(TesteIsolado):
     def test_revogado_perde_o_acesso(self):
         mid = self.cli.get("/api/membros").json()["membros"][0]["id"]
         self.cli.post(f"/api/membros/{mid}/revogar", json={})
-        r = conversar([INIT, chamada(2, "estrutura")], env_limpo(), cwd=self.pasta_ag)
+        r = conversar([INIT, chamada(2, "estrutura")], env_limpo(), cwd=self.pasta_ag, cerca=self.tmp)
         self.assertTrue(r[1]["result"]["isError"])
         self.assertIn("boas-vindas", r[1]["result"]["content"][0]["text"])

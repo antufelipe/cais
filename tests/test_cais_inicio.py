@@ -52,14 +52,21 @@ class InicioTests(TesteIsolado):
             return cais.main(list(argv))
 
     def test_instala_uma_vez_e_de_novo_quando_requirements_muda(self):
-        self.assertEqual(self.main(), 0)
-        self.assertEqual([a[1:4] for a in self.rodados], [["-m", "pip", "install"]])
-        self.assertEqual(self.abertos[-1][0], [str(cais.PYW if WINDOWS else cais.PY), str(self.raiz / ("cais.py" if WINDOWS else "app.py"))])
-        self.main()
-        self.assertEqual(len(self.rodados), 1)
-        cais.REQUISITOS.write_text("y\n", encoding="utf-8")
-        self.main()
-        self.assertEqual(len(self.rodados), 2)
+        # no macOS o pip roda duas vezes (os dois locks) e a primeira refaz o ambiente
+        venv, pip = ["-m", "venv", "--clear"], ["-m", "pip", "install"]
+        for mac, primeira, de_novo in ((False, [pip], [pip]), (True, [venv, pip, pip], [pip, pip])):
+            with self.subTest(mac=mac), mock.patch.object(cais, "MAC", mac):
+                cais.MARCA.unlink(missing_ok=True)
+                self.rodados.clear()
+                self.assertEqual(self.main(), 0)
+                self.assertEqual([a[1:4] for a in self.rodados], primeira)
+                self.assertEqual(self.abertos[-1][0], [str(cais.PYW if WINDOWS else cais.PY), str(self.raiz / ("cais.py" if WINDOWS else "app.py"))])
+                self.rodados.clear()
+                self.main()
+                self.assertEqual(self.rodados, [], "a lista não mudou: nada a instalar")
+                cais.REQUISITOS.write_text(f"y{mac}\n", encoding="utf-8")
+                self.main()
+                self.assertEqual([a[1:4] for a in self.rodados], de_novo)
 
     def test_falha_do_pip_nao_marca_como_pronto(self):
         self.codigo = 1

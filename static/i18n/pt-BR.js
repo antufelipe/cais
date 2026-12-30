@@ -80,6 +80,7 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "codAtivo": "ATIVO",
   "codAberta": "ABERTA",
   "codFim": "FIM",
+  "codParada": "PARADA",
   "rotEstAguarda": "aguardando você",
   "rotEstErro": "erro no turno",
   "rotEstPronto": "terminou, não vista",
@@ -90,6 +91,7 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "rotEstLivre": "livre, à espera do seu pedido",
   "rotEstAberta": "aberta, estado não acompanhado",
   "rotEstFim": "encerrada",
+  "rotEstParada": "parada, ainda não aberta",
   "rotEstSaidaInesperada": "{nomeAgente} saiu inesperadamente",
   "aguardandoSubagentesN": {
     "=1": "principal terminou · 1 subagente rodando",
@@ -466,6 +468,10 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "fechar3": "Fechar {rotuloInicial}",
   "fecharCtrlWCliqueMeio": "Fechar (Ctrl+W · clique do meio)",
   "conversaFechada": "Conversa fechada.",
+  "paradaTitulo": "{nome} ainda não foi aberto",
+  "paradaPorque": "O Cais não consegue retomar a conversa que estava aqui, e uma nova só começa quando você pedir.",
+  "paradaAbrir": "Abrir {nome}",
+  "paradaNaoAbriu": "{nome} não abriu: {message}",
   "terminalEncerrado": "Terminal encerrado.",
   "retomaConversaNumaAbaNova": "Retoma a conversa numa aba nova (esta fecha)",
   "retomandoConversaNestaAba": "Retomando a conversa nesta aba…",
@@ -630,6 +636,10 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "abasRestauradas": {
     "=1": "1 aba voltou de onde você parou",
     "other": "{n} abas voltaram de onde você parou"
+  },
+  "abasParadas": {
+    "=1": "1 aba espera você abrir o agente",
+    "other": "{n} abas esperam você abrir o agente"
   },
   "naoRestaurou": "Não voltou “{v}”: {motivo}",
   "naoFoiPossivelRestaurar": "Não foi possível restaurar as abas: {message}",

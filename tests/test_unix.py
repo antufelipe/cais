@@ -138,6 +138,11 @@ def _pty_posix():
 
 
 class PastaDeDadosTests(TesteIsolado):
+    def test_os_testes_nao_enxergam_a_pasta_da_pessoa(self):
+        """cais.preparar_dados() procura ali o banco da versão antiga para copiar: sem isto, copiava o de verdade."""
+        self.assertTrue(config.pasta_de_dados_do_sistema().is_relative_to(self.tmp))
+        self.assertTrue(Path(self._env["LOCALAPPDATA"]).is_relative_to(tempfile.gettempdir()), "nem quem não herda de TesteIsolado")
+
     def test_por_sistema(self):
         os.environ.pop("LOCALAPPDATA", None)
         os.environ.pop("XDG_DATA_HOME", None)

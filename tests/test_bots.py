@@ -16,7 +16,7 @@ from tests.fakes import escrever_jsonl, u
 from tests.openbot_falso import OpenBotFalso
 from tests.test_membros import AID, BaseMembros
 
-from co import bordo, cais_mcp, config, estado, membros, sessions
+from co import bordo, cais_mcp, config, estado, launcher, membros, sessions
 from co.bots import VIGIA_INTERVALO_S, VIGIA_JUNTAR_S, evento_da_mudanca
 
 
@@ -152,6 +152,22 @@ class EscritaTests(ComOpenBot):
         n = len(self.term.proc.escrito)
         self.assertTrue(self.escrever(revisao=rev, chave="k1").json()["repetido"])
         self.assertEqual(len(self.term.proc.escrito), n)
+
+    def test_aba_parada_nao_passa_por_livre(self):
+        """Voltou na partida sem abrir o agente: o bot vê que ela está parada, e nada do que ele manda abre a aba."""
+        lanc = launcher.Lancamento(argv=[], cwd=str(self.pasta_hub), env={}, session_id=None, modo="novo", cli="cursor-agent")
+        p = self.app.state.terminais.estacionar(self.hid, "Cursor", lanc).tid
+        antes = len(self.app.state.terminais.lancados)
+        t = self.botc.get("/api/membro/torre").json()
+        self.assertEqual([x["tid"] for x in t["livres"]], [self.a])
+        self.assertEqual([x["tid"] for x in t["paradas"]], [p])
+        self.assertEqual((t["trabalhando"], t["com_erro"], t["esperando_usuario"]), ([], [], []))
+        aba = {x["tid"]: x for x in self.botc.get("/api/membro/estrutura").json()["abas"]}
+        self.assertEqual((aba[p]["parada"], aba[p]["vivo"], aba[self.a]["parada"]), (True, False, False))
+        self.assertEqual(self.botc.post(f"/api/membro/abas/{p}/escrever", json={"texto": "oi"}).status_code, 409)
+        self.app.state.fila.passo()
+        self.bots.passo_vigias()
+        self.assertEqual(len(self.app.state.terminais.lancados), antes)
 
     def test_ocupada_vai_para_a_fila_com_validade_e_cancela(self):
         self.hook(self.a, "UserPromptSubmit", self.sid, prompt="outra coisa")

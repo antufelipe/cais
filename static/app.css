@@ -1405,6 +1405,16 @@ mark.lt-marca.atual { background: var(--acento); color: var(--sobre-acento); box
 }
 .faixa-morta strong { font-weight: 500; margin-right: auto; }
 
+/* aba parada: no lugar do terminal, o porquê e o botão de abrir */
+.terminal-host.parada > :not(.passe, .aba-parada) { display: none; }
+.aba-parada {
+  flex: 1 1 auto; min-height: 0; overflow: auto; display: flex; flex-direction: column; align-items: center; justify-content: safe center;
+  gap: var(--e-3); padding: var(--e-4); background: var(--sup-1); color: var(--texto); font-size: var(--fs-md); text-align: center; outline: none;
+}
+.aba-parada strong { font-weight: 500; }
+.aba-parada p { margin: 0; max-width: 46ch; color: var(--texto-2); text-wrap: balance; }
+.aba-parada-acoes { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--e-2); }
+
 /* ---- lista de conversas enxuta ---- */
 .col-agente { color: var(--texto-2); font-size: var(--fs-sm); }
 .agente-cel { display: flex; align-items: center; gap: var(--e-2); min-width: 0; }
@@ -1544,6 +1554,8 @@ body.arrastando-aba-grade .terminal-host.ativo, body.arrastando-aba-grade .grade
 /* ABERTA (o app não sabe o que acontece ali): ponto central de 4px */
 [data-k="aberta"] .pt-marca::before { content: ""; position: absolute; inset: 2px; border-radius: 50%; background: var(--marca, var(--texto-3)); }
 [data-k="fim"] .pt-marca { height: 2px; margin: 3px 0; background: var(--texto-3); }
+/* PARADA (voltou sem abrir o agente): triângulo de "abrir" */
+[data-k="parada"] .pt-marca { background: var(--marca, var(--texto-3)); clip-path: polygon(15% 0, 100% 50%, 15% 100%); }
 
 .partida[data-k="aguarda"] .pt-cod, .ps-status[data-k="aguarda"] .ps-cod, .paleta-cod[data-k="aguarda"] { color: var(--alerta-texto); }
 .partida[data-k="erro"] .pt-cod, .ps-status[data-k="erro"] .ps-cod, .paleta-cod[data-k="erro"] { color: var(--perigo); }
@@ -1552,7 +1564,7 @@ body.arrastando-aba-grade .terminal-host.ativo, body.arrastando-aba-grade .grade
 .partida[data-k="subag"] .pt-cod, .ps-status[data-k="subag"] .ps-cod, .paleta-cod[data-k="subag"] { color: var(--estado-ativo); }
 .partida[data-k="livre"] .pt-cod, .ps-status[data-k="livre"] .ps-cod, .paleta-cod[data-k="livre"] { color: var(--texto-2); }
 .partida[data-k="aberta"] .pt-cod, .ps-status[data-k="aberta"] .ps-cod, .paleta-cod[data-k="aberta"] { color: var(--texto-3); }
-.partida[data-k="fim"] .pt-titulo { color: var(--texto-2); }
+.partida:is([data-k="fim"], [data-k="parada"]) .pt-titulo { color: var(--texto-2); }
 
 /* acesa: N1 (AGUARDA, ERRO) — "precisa de você". Amarrada ao estado: fica acesa enquanto ele durar; visitar não apaga */
 .partida.acesa { background: var(--alerta-suave); }
@@ -1983,7 +1995,7 @@ dialog.dlg-paleta::backdrop { background: rgba(4, 6, 9, .55); backdrop-filter: n
 .pt-cod[data-k="aberta"], .cod-cel[data-k="aberta"] { color: var(--texto-3); }
 /* PRONTO: a única célula com contorno sólido (verde, 1px) sobre o fundo de célula */
 .pt-cod[data-k="pronto"], .cod-cel[data-k="pronto"] { box-shadow: inset 0 0 0 1px var(--ok); }
-.pt-cod[data-k="fim"], .cod-cel[data-k="fim"] { color: var(--texto-3); background: transparent; box-shadow: inset 0 0 0 1px var(--borda); }
+:is(.pt-cod, .cod-cel):is([data-k="fim"], [data-k="parada"]) { color: var(--texto-3); background: transparent; box-shadow: inset 0 0 0 1px var(--borda); }
 /* aceso = âmbar em vídeo inverso: texto e marca escuros sobre âmbar */
 .partida.acesa .pt-cod, .cod-cel.acesa { background: var(--alerta); color: var(--sobre-alerta); --marca: var(--sobre-alerta); box-shadow: none; }
 /* movimento reduzido: o ATIVO troca o arco parado por um disco cheio (não se confunde com o anel do LIVRE);
@@ -2693,7 +2705,7 @@ body.tun-ligando, body.tun-ligando * { cursor: crosshair !important; user-select
   .partida.acesa .pt-cod, .cod-cel.acesa { forced-color-adjust: none; background: Highlight; color: HighlightText; border-color: Highlight; }
   .partida.acesa .pt-cod .pt-marca, .cod-cel.acesa .pt-marca { --marca: HighlightText; }
   .pt-cod[data-k="pronto"], .cod-cel[data-k="pronto"] { border: 2px solid CanvasText; box-shadow: none; }
-  .pt-cod[data-k="fim"], .cod-cel[data-k="fim"] { border: 1px dashed CanvasText; box-shadow: none; }
+  :is(.pt-cod, .cod-cel):is([data-k="fim"], [data-k="parada"]) { border: 1px dashed CanvasText; box-shadow: none; }
 }
 
 /* Bordo em cores do sistema: medidor e miniaturas legíveis sem cor (forma + texto) */

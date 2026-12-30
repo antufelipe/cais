@@ -103,13 +103,11 @@ class RestauracaoTests(TesteApi):
         self.assertEqual(r["avisos"], [])
         self.assertEqual([a["chave"] for a in r["abertos"]], [c1["tid"], sh["tid"], cx["tid"], vazia["tid"]])
         lanc = self.app.state.terminais.lancados
-        self.assertEqual([l.modo for l in lanc], ["resume", "shell", "novo", "novo"])
+        self.assertEqual([l.modo for l in lanc], ["resume", "shell", "novo"], "o Codex não retoma: volta parado (tests/test_aba_parada.py)")
         self.assertIn(f"--resume '{c1['session_id']}'", _linha(lanc[0]))
         self.assertEqual(lanc[1].cwd, str(self.pasta_hub), "Terminal volta na mesma pasta")
-        self.assertEqual((lanc[2].cli, lanc[3].cli), ("codex", "claude"))
-        notas = [a["nota"] for a in r["abertos"]]
-        self.assertEqual(notas[:2], [None, None])
-        self.assertIn("Codex CLI abriu de novo na mesma pasta", notas[2])
+        self.assertEqual(lanc[2].cli, "claude")
+        self.assertEqual([a["terminal"]["parada"] for a in r["abertos"]], [False, False, True, False])
         self.assertEqual(r["mapa"], {a["chave"]: a["terminal"]["tid"] for a in r["abertos"]})
         # ordem das abas desta execução = a de antes
         tids = [a["terminal"]["tid"] for a in r["abertos"]]

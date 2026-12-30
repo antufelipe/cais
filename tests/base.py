@@ -22,6 +22,8 @@ for _k in VARIAVEIS_HERDADAS:
 # rede para quem não herda de TesteIsolado: a pasta de dados padrão nunca é a do app (temporária do processo)
 _DADOS_PROCESSO = tempfile.mkdtemp(prefix="cais-testes-")
 os.environ["CO_DATA_DIR"] = str(Path(_DADOS_PROCESSO) / "data")
+# e a pasta de dados do sistema (config.pasta_de_dados_do_sistema, em qualquer um deles): ali o cais.py procura o banco da versão antiga
+os.environ["LOCALAPPDATA"] = str(Path(_DADOS_PROCESSO) / "local")
 # pastas dos agentes do OpenBot (kit de boas-vindas, co/membros.py): nunca a ~/OpenBot real
 os.environ["OPENBOT_AGENTS_DIR"] = str(Path(_DADOS_PROCESSO) / "openbot-agents")
 atexit.register(shutil.rmtree, _DADOS_PROCESSO, True)
@@ -50,6 +52,7 @@ class TesteIsolado(unittest.TestCase):
         self.tmp = Path(self._tmp.name)
         self._env = dict(os.environ)
         os.environ["CO_DATA_DIR"] = str(self.tmp / "data")
+        os.environ["LOCALAPPDATA"] = str(self.tmp / "local")
         os.environ["CO_CLAUDE_PROJECTS"] = str(self.tmp / "projects")
         os.environ["OPENBOT_AGENTS_DIR"] = str(self.tmp / "openbot-agents")
         os.environ["CO_FILA_AUTO"] = "0"  # fila de mensagens: os testes chamam passo(), sem thread

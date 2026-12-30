@@ -11,12 +11,12 @@ It describes Cais on Windows. For a Mac, see [Cais on macOS](macos.md#security).
 | Process | Started by | When | Command line |
 |---|---|---|---|
 | `pythonw.exe …\app.py` | the shortcut | when you open Cais | direct, no script or shell in between |
-| `powershell.exe -NoLogo -NoExit -Command "…"` | Cais | one per tab, including the tabs reopened when Cais starts | plain text: the agent's command and an end marker. A plain Terminal tab has no `-Command` |
+| `powershell.exe -NoLogo -NoExit -Command "…"` | Cais | one per tab. When Cais starts, it reopens the Claude Code and Terminal tabs from last time, three at a time. Since 2.3.0, tabs of the other agents come back without starting anything, until you click **Open** | plain text: the agent's command and an end marker. A plain Terminal tab has no `-Command` |
 | `claude`, `codex`, `cursor-agent`, `gemini` or your own command | the tab's PowerShell | one per agent tab | the agent's own options |
 | `OpenConsole.exe`, `conhost.exe` | Cais and Windows | with each tab | the console behind the terminal; `OpenConsole.exe` is signed by Microsoft |
 | `msedgewebview2.exe` | Cais | while the window is open | the Microsoft component that draws the window |
 | `python.exe …\co\tunel_mcp.py` | the agent | while the tab is connected to the tunnel | direct |
-| `pythonw.exe …\hook_entry.py` | the agent | when a conversation starts | direct |
+| `pythonw.exe …\hook_entry.py` | Claude Code | when a conversation starts, is resumed, cleared or compacted. The other agents don't run it | direct |
 | `git.exe` | Cais | when you click **Check against git**, or type `@` to pick a file in the message box | read-only commands, no window |
 | `claude -p …` | Cais | automatic titles, once per conversation (up to 3 tries if it fails), on by default (**Preferences → Terminal → Name conversations** turns them off) | the request goes through standard input, no window |
 | `pythonw.exe …\co\protocolo.py` | Windows | when you click a notification or a `cais://` link, and in the installer | direct |
@@ -40,7 +40,7 @@ What Cais adds to Claude Code, in the command line of the tab and without changi
 - Since 2.2.21, opening Cais makes no WMI query. Up to 2.2.20 there were two, `SELECT … FROM Win32_OperatingSystem` and `SELECT Architecture FROM Win32_Processor`: the library that draws the window asks Python for the machine type, and Python asks WMI. Cais now answers with what Windows already told the process (`co/versao_windows.py`), and a test fails if a query, or a hidden `cmd /c ver`, comes back. This covers the code of Cais and Python; an agent, a tool of yours or a Windows component may still use WMI.
 - No admin rights, service, driver, scheduled task or start with Windows.
 - No injection into other processes. It lists the running processes, every 3 seconds while there is an agent tab open, only to know whether the agent is still there. It only closes the terminals and programs it opened; closing a tab also ends what is running in it.
-- It never disables, configures or tries to avoid security software.
+- It never disables, configures or tries to avoid security software. Nor does it promise that a security product won't raise an alert.
 
 ## Network
 
@@ -95,5 +95,13 @@ Cais has no code that looks for passwords, browser data or cloud credentials. Bu
 5. Report the false positive to the vendor with that file.
 
 If the IT team decides to make an exception, keep it narrow: the specific rule from the alert, for the command line `%LOCALAPPDATA%\Programs\Cais\runtime\pythonw.exe …\app.py`, on the machines that use Cais, and **not inherited by child processes**: the agents are children of that process, and they should stay under watch. That `pythonw.exe` is the standard Python, so an exception for the file alone, by path, hash or signature, would cover any Python script. Prefer a limited time and a test machine. Avoid excluding `powershell.exe`, all of Python or a whole folder of the user: that opens a door for everything else.
+
+### Before you restart or clean up
+
+When a security product stops a process, it may also undo what that process did. That can delete or put in quarantine **files an agent created or changed, including documents outside the project**. Taking an item out of quarantine doesn't always bring those files back.
+
+- Before restarting the computer or accepting a cleanup, copy the files you need to another place, or make sure they are in version control and that the history is somewhere else too.
+- Tell the IT team which folders the agents were working in, and ask what was removed and whether it can be restored.
+- Don't open the same tabs again until they answer.
 
 An alert about something an **agent** did (a download, a script, a mass change of files) may be right. Look at the tab before calling it a false positive.

@@ -578,9 +578,11 @@ def montar(
     comando_personalizado: Any = None,
     hook_token: str | Callable[[str], str] | None = None,
     idioma: str | None = None,
+    tid: str | None = None,
 ) -> Lancamento:
     """`hub` de tipo workspace traz `pastas` e `pasta` = o cwd da conversa (a principal, ou a
-    escolhida ao abrir): as demais viram --add-dir e plugins (perfil claude) ou --add-dir (codex)."""
+    escolhida ao abrir): as demais viram --add-dir e plugins (perfil claude) ou --add-dir (codex).
+    `tid`: a aba parada que vai abrir (continua a mesma aba); sem ele, uma nova."""
     if modo not in MODOS:
         raise ValueError(M("launcher.modo_invalido", modo=modo))
     perfil = perfil_de(cli, comando_personalizado)
@@ -594,7 +596,7 @@ def montar(
         raise ValueError(M("launcher.sem_prompt", agente=perfil.nome))
 
     settings = settings or config.hook_settings_path()
-    tid = uuid.uuid4().hex[:12]  # antes da linha: o --mcp-config do túnel é por aba
+    tid = tid or uuid.uuid4().hex[:12]  # antes da linha: o --mcp-config do túnel é por aba
     token = hook_token or _token_hook or os.environ.get(ENV_HOOK_TOKEN)
     if callable(token):
         token = token(tid)
