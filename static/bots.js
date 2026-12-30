@@ -203,7 +203,7 @@
     const p = r?.provas;
     if (!conversaLegivel(t) || !p || (!p.itens.length && !p.sem_teste)) return { vazia: true };
     const nos = [];
-    if (p.sem_teste) nos.push(el("p", { class: "provas-aviso" }, icone("info"), el("span", {}, tx("provasSemTeste"))));
+    if (p.sem_teste) nos.push(el("p", { class: "provas-aviso" }, icone("info"), el("span", {}, tx(`provasSemTeste_${p.sem_teste_motivo || "antes"}`))));
     if (p.itens.length) {
       nos.push(el("ul", { class: "bo-lista provas" }, ...p.itens.map((x) => el("li", { class: "prova", "data-r": x.resultado, title: x.comando },
         icone(ICONE_PROVA[x.resultado] || "info"),

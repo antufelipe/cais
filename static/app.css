@@ -32,6 +32,7 @@
   --raio-celula: 2px;
   --raio-xs: 4px;
   --raio: 6px;
+  --raio-conversa: 12px; /* só no chat: a sua mensagem e a caixa de escrever */
   --raio-pilula: 999px; /* só o trilho do interruptor e a barra de rolagem */
   --regua-forte: 2px;   /* filete de cima da aba/chip (cor do Projeto) e moldura do painel em foco */
 
@@ -201,6 +202,10 @@ body {
 body.arrastando { cursor: col-resize; user-select: none; }
 
 button, input { font: inherit; color: inherit; }
+/* Texto se seleciona e copia; o que é controle ou moldura, não (arrastar numa aba ou num título não pinta a tela). */
+button, summary, label, kbd, [role="tab"], [role="menu"], [role="separator"],
+.barra-abas, .lateral, .passe, .cmp-barra, .cmp-chat-cab, .ct-rodape { -webkit-user-select: none; user-select: none; }
+button.cmp-fila-txt, .chat-ferr > summary { -webkit-user-select: text; user-select: text; }
 button { cursor: pointer; }
 code { font-family: var(--mono); font-size: var(--fs-sm); }
 h1, h2, h3 { font-family: var(--fonte-titulo); letter-spacing: -.01em; }
@@ -2755,42 +2760,47 @@ body.tun-ligando, body.tun-ligando * { cursor: crosshair !important; user-select
    O CLI continua no terminal; a caixa só escreve no PTY. Visual de painel: régua em cima, sem cartão flutuante.
    ========================================================================= */
 .compositor {
-  position: relative; flex: none; display: flex; flex-direction: column; gap: 6px;
-  padding: 6px var(--e-2) var(--e-2) var(--e-4);
-  background: var(--term-bg); border-top: 1px solid var(--borda);
+  --conversa-w: 760px;
+  position: relative; flex: none; display: flex; flex-direction: column; gap: 6px; container-type: inline-size;
+  padding: var(--e-1) var(--e-4) var(--e-3); background: var(--bg);
 }
+.compositor > .cmp-fila, .compositor > .cmp-caixa { width: 100%; max-width: var(--conversa-w); margin-inline: auto; }
+.compositor.so-fila { border-top: 1px solid var(--borda); padding-top: var(--e-2); }
 .compositor[hidden] { display: none; }
 .compositor.so-fila > :not(.cmp-fila) { display: none; }
 .cmp-alca { position: absolute; left: 0; right: 0; top: -4px; height: 8px; cursor: ns-resize; z-index: 2; }
 .cmp-alca:hover { background: linear-gradient(transparent 3px, var(--acento-borda) 3px, var(--acento-borda) 5px, transparent 5px); }
 .cmp-caixa {
-  position: relative; display: flex; align-items: flex-end; gap: var(--e-2);
-  padding: 7px 6px 7px 10px; background: var(--sup-1);
-  border: 1px solid var(--borda-forte); border-radius: var(--raio);
+  position: relative; display: flex; flex-direction: column; gap: var(--e-2);
+  padding: var(--e-3) var(--e-2) var(--e-2) var(--e-3); background: var(--sup-1); cursor: text;
+  border: 1px solid var(--borda-forte); border-radius: var(--raio-conversa);
   transition: border-color var(--rapido), box-shadow var(--rapido);
 }
-.cmp-caixa:focus-within { border-color: var(--acento-borda); box-shadow: 0 0 0 3px var(--acento-suave); }
+.cmp-caixa:focus-within { border-color: var(--borda-controle); box-shadow: 0 0 0 3px var(--foco-halo); }
 .compositor[data-estado="aguardando_permissao"] .cmp-caixa { border-color: var(--alerta); }
 .cmp-texto {
-  flex: 1; min-width: 0; height: 22px; padding: 1px 0; resize: none; overflow-y: hidden;
-  background: none; border: none; outline: none; color: var(--term-fg);
-  font: 13px/20px var(--mono); caret-color: var(--acento);
+  flex: none; width: 100%; min-width: 0; height: 24px; padding: 1px 2px; resize: none; overflow-y: hidden;
+  background: none; border: none; outline: none; color: var(--texto);
+  font: var(--fs-base)/22px var(--fonte);
 }
-.cmp-texto::placeholder { color: var(--term-fg-2); opacity: .8; }
+.cmp-texto::placeholder { color: var(--texto-3); }
 .cmp-enviar {
-  display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; margin-bottom: -3px;
-  background: var(--primario); color: var(--sobre-primario); border: none; border-radius: var(--raio-xs);
+  display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; margin-left: var(--e-1);
+  background: var(--primario); color: var(--sobre-primario); border: none; border-radius: var(--raio);
   transition: background var(--rapido), opacity var(--rapido);
 }
 .cmp-enviar:hover { background: var(--primario-hover); }
 .cmp-enviar .ic { width: 15px; height: 15px; }
-.cmp-caixa:not(:focus-within) .cmp-enviar { opacity: .7; }
-.cmp-barra { display: flex; align-items: center; gap: 2px; min-height: 24px; font-size: var(--fs-sm); color: var(--term-fg-2); }
+.cmp-enviar:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
+.cmp-enviar:disabled { background: var(--sup-3); color: var(--texto-3); cursor: default; }
+.cmp-enviar[data-parar="true"] .ic { width: 12px; height: 12px; fill: currentColor; }
+.cmp-barra { display: flex; align-items: center; gap: 2px; min-height: 28px; font-size: var(--fs-sm); color: var(--texto-3); cursor: default; }
+.cmp-barra .cmp-esp { min-width: 0; }
 .cmp-esp { flex: 1; }
 .cmp-btn {
   display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 7px;
   background: none; border: 1px solid transparent; border-radius: var(--raio-xs);
-  color: var(--term-fg-2); font-size: var(--fs-sm); white-space: nowrap;
+  flex: none; color: var(--texto-2); font-size: var(--fs-sm); white-space: nowrap;
   transition: background var(--rapido), color var(--rapido);
 }
 .cmp-btn .ic { width: 14px; height: 14px; }
@@ -2799,19 +2809,22 @@ body.tun-ligando, body.tun-ligando * { cursor: crosshair !important; user-select
 .cmp-destino.multi { color: var(--acento-texto); background: var(--acento-suave); border-color: var(--acento-borda); }
 .cmp-dica { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 var(--e-2); min-width: 0; }
 .compositor[data-estado="aguardando_permissao"] .cmp-dica { color: var(--alerta-texto); }
-.compositor[data-estado="trabalhando"] .cmp-dica { color: var(--estado-ativo); }
-/* tema claro com terminal escuro: a barra tem o fundo do terminal, então usa as cores do tema escuro */
-:root[data-tema="claro"]:not([data-tema-terminal="claro"]) .compositor[data-estado="trabalhando"] .cmp-dica { color: #6aa8ff; }
-:root[data-tema="claro"]:not([data-tema-terminal="claro"]) .compositor[data-estado="aguardando_permissao"] .cmp-dica { color: #ffb020; }
+.cmp-btn[hidden] { display: none; }
+.cmp-modo[data-modo="bypass"] { color: var(--perigo); }
+.cmp-modo[data-modo="plano"], .cmp-modo[data-modo="editar"], .cmp-modo[data-modo="auto"], .cmp-modo[data-modo="naoperguntar"] { color: var(--texto); }
+/* a caixa estreita (grade, janela pequena): primeiro some a dica, depois os rótulos; o modo e o modelo resistem mais */
+@container (max-width: 700px) { .cmp-dica { display: none; } }
+@container (max-width: 560px) { .cmp-barra > .cmp-btn:not(.cmp-modo, .cmp-modelo) span { display: none; } }
+@container (max-width: 400px) { .cmp-barra > .cmp-btn span { display: none; } }
 
 /* fila */
 .cmp-fila { display: flex; flex-direction: column; gap: 2px; max-height: 164px; overflow-y: auto; }
 .cmp-fila[hidden] { display: none; }
-.cmp-fila-cab { display: flex; align-items: center; justify-content: space-between; color: var(--term-fg-2); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .02em; padding: 0 2px; }
+.cmp-fila-cab { display: flex; align-items: center; justify-content: space-between; color: var(--texto-3); font-size: var(--fs-xs); font-weight: 600; letter-spacing: .02em; padding: 0 2px; }
 .cmp-fila-ja { background: none; border: none; color: var(--acento-texto); font-size: var(--fs-xs); padding: 2px 4px; border-radius: var(--raio-xs); }
 .cmp-fila-ja:hover { background: var(--acento-suave); }
 .cmp-fila-item { display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 2px 0 8px; background: var(--sup-2); border: 1px dashed var(--borda-forte); border-radius: var(--raio-xs); }
-.cmp-fila-n { font: 600 var(--fs-xs) var(--mono); color: var(--term-fg-2); }
+.cmp-fila-n { font: 600 var(--fs-xs) var(--mono); color: var(--texto-3); }
 .cmp-fila-txt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; background: none; border: none; padding: 0; color: var(--texto); font: 12px var(--mono); }
 .cmp-fila-item[data-situacao="retida"] { border-style: solid; border-color: var(--borda-controle); }
 .cmp-fila-mot { flex: none; max-width: 46%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--texto-3); font-size: var(--fs-xs); }
@@ -2848,23 +2861,97 @@ body.tun-ligando, body.tun-ligando * { cursor: crosshair !important; user-select
 .cmp-item-acao:hover { background: var(--perigo-suave); color: var(--perigo); }
 .cmp-item-acao .ic { width: 13px; height: 13px; }
 .cmp-check { width: 15px; height: 15px; color: var(--acento); margin-left: auto; }
-/* grade: painéis estreitos; somem o rótulo dos botões e a dica, ficam os ícones */
-.conteudo.em-grade .cmp-btn span, .conteudo.em-grade .cmp-dica { display: none; }
 @media (prefers-reduced-motion: reduce) { .cmp-pop { animation: none; } }
 
 /* modo Chat (static/chat.js): a conversa por cima da área do terminal; o xterm fica do mesmo tamanho por baixo (o PTY não muda) */
-.terminal-host.com-chat .terminal-area { position: relative; }
-.cmp-chat { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: var(--bg); }
-.cmp-chat-cab { display: flex; align-items: center; gap: var(--e-2); padding: 6px var(--e-3) 6px var(--e-4); border-bottom: 1px solid var(--borda); }
-.cmp-chat-selo { font-size: var(--fs-xs); color: var(--texto-3); letter-spacing: .02em; }
-.cmp-chat-lista { flex: 1; min-height: 0; overflow-y: auto; padding: var(--e-3) var(--e-4) var(--e-2); }
-.cmp-chat-lista > .lt-msg.cmp-chat-user { margin-left: auto; max-width: 85%; }
+.terminal-host.com-chat .terminal-area { position: relative; overflow: hidden; }
+.cmp-chat {
+  --conversa-w: 760px; --chat-fs: var(--fs-base); --recuo: 32px; /* --recuo: a coluna do glifo do agente */
+  /* margem dos lados que centraliza a coluna sem tirar a barra de rolagem da borda da janela */
+  --lados: max(var(--e-4), (100% - var(--conversa-w)) / 2);
+  position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; background: var(--bg); container-type: inline-size;
+}
+.cmp-chat[data-letra="pequena"] { --chat-fs: var(--fs-md); }
+.cmp-chat[data-letra="grande"] { --chat-fs: var(--fs-lg); }
+.cmp-chat-cab { display: flex; align-items: center; gap: 2px; padding: var(--e-1) var(--e-2); }
+.cmp-chat-cab .chat-ctl-passos .ic { transition: transform var(--rapido); }
+.chat-ctl-passos[aria-pressed="true"] .ic { transform: rotate(90deg); }
+.chat-ctl-letra { font-weight: 600; }
+.cmp-chat-rolo { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.cmp-chat-lista { flex: 1; min-height: 0; overflow-y: auto; padding: var(--e-4) max(var(--e-1), var(--lados) - 15px) var(--e-5) var(--lados); cursor: auto; scrollbar-gutter: stable; } /* 15px: a barra de rolagem; a coluna fica alinhada com a caixa */
+.cmp-chat-lista[hidden] { display: none; }
+.cmp-chat-lista .lt-texto { font-size: var(--chat-fs); line-height: 1.65; }
+.cmp-chat-lista .md p, .cmp-chat-lista .md .md-lista { margin-bottom: var(--e-3); }
+.cmp-chat-lista .md > :last-child, .cmp-chat-lista .md > div:last-child > :last-child { margin-bottom: 0; }
+.cmp-chat-lista .md .md-lista li { margin: 4px 0; }
+.cmp-chat-lista .md .md-h { margin-top: var(--e-4); font-size: calc(var(--chat-fs) + 1px); }
+.cmp-chat-lista .md h3.md-h { font-size: calc(var(--chat-fs) + 2px); }
+/* a sua mensagem: à direita, num balão com o contorno na cor do Projeto */
+.cmp-chat-lista .cmp-chat-user {
+  width: fit-content; max-width: 82%; margin: var(--e-6) 0 var(--e-5) auto; padding: 10px 14px;
+  background: var(--sup-3); border: 1px solid color-mix(in srgb, var(--cp, var(--borda-forte)) 45%, var(--borda)); border-radius: var(--raio-conversa); border-bottom-right-radius: var(--raio-xs);
+}
+.cmp-chat-lista .cmp-chat-antes + .cmp-chat-user { margin-top: 0; }
+.cmp-chat-lista .cmp-chat-user .lt-msg-cab { position: absolute; right: 2px; bottom: calc(100% + 3px); margin: 0; opacity: 0; transition: opacity var(--rapido); white-space: nowrap; }
+.cmp-chat-lista .cmp-chat-user:hover .lt-msg-cab { opacity: 1; }
+.cmp-chat-lista .cmp-chat-user .papel { padding: 0; background: none; color: var(--texto-3); }
+.cmp-chat-user .lt-copiar { top: auto; bottom: 4px; right: calc(100% + 6px); background: none; }
+/* o agente: o glifo e o nome abrem a vez dele; texto, passos e avisos seguem alinhados debaixo do nome */
+.cmp-chat-lista .chat-quem { display: flex; align-items: center; gap: var(--e-2); margin: 0 0 var(--e-1); font-size: var(--fs-xs); color: var(--texto-3); }
+.chat-glifo.ag-glifo { width: 24px; height: 24px; border-radius: var(--raio); font-size: 11px; }
+.chat-nome { font-size: var(--fs-md); font-weight: 600; color: var(--texto); }
+.cmp-chat-lista .chat-quem time { opacity: 0; transition: opacity var(--rapido); }
+.cmp-chat-lista .chat-quem:hover time, .cmp-chat-lista .lt-msg:hover .chat-quem time { opacity: 1; }
+.cmp-chat-lista .lt-assistant { padding: 0; margin: 0 0 var(--e-3); }
+.cmp-chat-lista .lt-assistant.continuacao { margin-top: 0; }
+.cmp-chat-lista .lt-assistant > .lt-texto, .cmp-chat-lista .chat-passos, .cmp-chat-lista > .chat-ferr, .cmp-chat-lista > .chat-sis { margin-left: var(--recuo); }
+.cmp-chat-lista .lt-assistant .lt-copiar { top: -2px; }
+.cmp-chat-lista ::selection, .cmp-chat-status ::selection { background: var(--selecao); }
+/* passos: o que o agente fez entre uma fala e outra */
+.chat-passos { margin: 0 0 var(--e-3); }
+.chat-passos-cab { display: flex; align-items: center; gap: var(--e-2); max-width: 100%; min-height: 28px; margin-left: -8px; padding: 2px var(--e-2); background: none; border: none; border-radius: var(--raio-xs); color: var(--texto-2); font-size: var(--fs-md); text-align: left; transition: background var(--rapido), color var(--rapido); }
+.chat-passos-cab[hidden], .chat-passos-corpo[hidden] { display: none; }
+.chat-passos-cab:hover { background: var(--sup-2); color: var(--texto); }
+.chat-passos-cab:focus-visible { outline: 2px solid var(--foco); outline-offset: -2px; }
+.chat-passos-txt { flex: none; }
+.chat-passos-seta { width: 13px; height: 13px; flex: none; color: var(--texto-3); transition: transform var(--rapido); }
+.chat-passos-cab[aria-expanded="true"] .chat-passos-seta { transform: rotate(90deg); }
+.chat-passos-erro { flex: none; color: var(--perigo); font-size: var(--fs-sm); }
+.chat-passos:not(.um) > .chat-passos-corpo { margin: 2px 0 0 -2px; padding-left: var(--e-2); border-left: 1px solid var(--borda); }
+.chat-passos.um > .chat-passos-corpo { margin-left: -8px; }
+/* voltar ao fim, quando a pessoa subiu para ler */
+.chat-ir-fim { position: absolute; left: 50%; bottom: var(--e-2); transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 var(--e-3); background: var(--sup-elevada); border: 1px solid var(--borda-forte); border-radius: var(--raio); box-shadow: var(--sombra-2); color: var(--texto-2); font-size: var(--fs-sm); }
+.chat-ir-fim[hidden], .cmp-chat-lista[hidden] ~ .chat-ir-fim { display: none; }
+.chat-ir-fim:hover, .chat-ir-fim.novas { color: var(--texto); }
+.chat-ir-fim.novas { font-weight: 600; border-color: var(--borda-controle); }
+.chat-ir-fim .ic { width: 13px; height: 13px; }
+/* conversa vazia */
+.chat-boas { display: flex; flex-direction: column; align-items: center; gap: var(--e-2); }
+.chat-boas p { margin: 0; }
+.chat-glifo-g.ag-glifo { width: 40px; height: 40px; font-size: 16px; margin-bottom: var(--e-2); border-radius: var(--raio-conversa); }
+.chat-boas-tit { font-size: var(--fs-xl); font-weight: 600; color: var(--texto); }
+.chat-boas-ops { display: flex; flex-wrap: wrap; justify-content: center; gap: var(--e-2); margin-top: var(--e-3); }
+.chat-boas-op { padding: 8px 12px; background: var(--sup-1); border: 1px solid var(--borda-forte); border-radius: var(--raio); color: var(--texto-2); font-size: var(--fs-md); transition: background var(--rapido), color var(--rapido); }
+.chat-boas-op:hover { background: var(--sup-3); color: var(--texto); }
+.chat-boas-op:focus-visible { outline: 2px solid var(--foco); outline-offset: 2px; }
+.chat-esc { flex: none; color: var(--texto-3); }
+.chat-esc kbd { margin-right: 5px; padding: 1px 5px; font: 600 var(--fs-xs) var(--mono); background: var(--sup-3); border-radius: var(--raio-celula); color: var(--texto-2); }
+@container (max-width: 520px) {
+  .cmp-chat-lista { --recuo: 0px; }
+  .cmp-chat-lista .cmp-chat-user { max-width: 92%; }
+  .cmp-chat-user .lt-copiar { right: 4px; background: var(--sup-3); }
+  .cmp-chat-cab .cmp-btn:not(.chat-ctl-letra) span, .chat-esc { display: none; }
+}
+@media (prefers-reduced-motion: reduce) { .chat-passos-seta, .cmp-chat-cab .ic { transition: none; } }
 .cmp-chat-antes { display: flex; justify-content: center; padding-bottom: var(--e-2); }
 .cmp-chat-vazio { color: var(--texto-3); font-size: var(--fs-md); padding: var(--e-6) 0; text-align: center; }
-.cmp-chat-status { padding: 0 var(--e-4) var(--e-2); }
+.cmp-chat-status { padding: var(--e-1) var(--lados) var(--e-2); }
 .cmp-chat-status[hidden] { display: none; }
-.cmp-chat-trab { display: flex; align-items: center; gap: var(--e-2); color: var(--estado-ativo); font-size: var(--fs-sm); }
+.cmp-chat-trab { display: flex; align-items: center; gap: var(--e-2); color: var(--texto-2); font-size: var(--fs-md); }
+.cmp-chat-trab .girador { color: var(--estado-ativo); }
 .cmp-perm { display: flex; flex-direction: column; gap: var(--e-2); padding: var(--e-3); background: var(--alerta-suave); border: 1px solid var(--alerta); border-radius: var(--raio); }
+/* :focus e não :focus-visible: o botão de parar, com o mouse, também traz o foco para cá */
+.cmp-perm:focus { outline: 2px solid var(--foco); outline-offset: 2px; }
 .cmp-perm-tit { display: flex; align-items: center; gap: var(--e-2); font-weight: 600; color: var(--alerta-texto); font-size: var(--fs-md); }
 .cmp-perm-tit .ic { width: 16px; height: 16px; }
 .cmp-perm-det { font: 12px/1.5 var(--mono); color: var(--texto-2); overflow-wrap: anywhere; }
@@ -2876,11 +2963,8 @@ body.tun-ligando, body.tun-ligando * { cursor: crosshair !important; user-select
 .cmp-perm-btn kbd { font: 600 var(--fs-xs) var(--mono); padding: 1px 5px; border-radius: var(--raio-celula); background: var(--sup-4); color: var(--texto-2); }
 .cmp-perm-btn .ic { width: 14px; height: 14px; }
 .cmp-perm-btn:disabled { opacity: .5; }
-.cmp-chat-btn[aria-pressed="true"] { color: var(--acento-texto); background: var(--acento-suave); border-color: var(--acento-borda); }
 .cmp-btn[aria-expanded="true"] { color: var(--texto); background: var(--sup-3); }
 /* modo Chat: linhas de ferramenta (compactas, expansíveis), diff, saída, checklist, cartões de permissão e pergunta */
-.cmp-chat-selo { display: inline-flex; align-items: center; gap: 6px; }
-.cmp-chat-selo .ic { width: 13px; height: 13px; }
 .cmp-chat-lista:focus { outline: none; }
 .cmp-chat-antes[hidden] { display: none; }
 .chat-ferr { margin: 0 0 2px; border-radius: var(--raio-xs); }
@@ -2940,7 +3024,7 @@ body.tun-ligando, body.tun-ligando * { cursor: crosshair !important; user-select
 .chat-campos { display: grid; grid-template-columns: max-content 1fr; gap: 2px var(--e-3); margin: 0; font-size: var(--fs-sm); }
 .chat-campos dt { color: var(--texto-3); font-family: var(--mono); }
 .chat-campos dd { margin: 0; color: var(--texto-2); overflow-wrap: anywhere; white-space: pre-wrap; }
-.chat-sis { display: flex; align-items: center; gap: var(--e-2); margin: var(--e-2) 0; padding: 0 var(--e-2); font-size: var(--fs-sm); color: var(--texto-3); }
+.chat-sis { display: flex; align-items: center; gap: var(--e-2); margin: var(--e-2) 0 var(--e-3); font-size: var(--fs-sm); color: var(--texto-3); }
 .chat-sis .ic { width: 13px; height: 13px; flex: none; }
 .chat-sis code { font: var(--fs-sm) var(--mono); color: var(--texto-2); }
 .chat-sis .chat-pre { flex: 1; padding: 4px var(--e-2); background: var(--sup-1); border: 1px solid var(--borda); border-radius: var(--raio-xs); }

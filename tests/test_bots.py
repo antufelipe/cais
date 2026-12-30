@@ -15,7 +15,7 @@ from tests.fakes import escrever_jsonl, u
 from tests.openbot_falso import OpenBotFalso
 from tests.test_membros import AID, BaseMembros
 
-from co import bordo, cais_mcp, estado, membros, sessions
+from co import bordo, cais_mcp, config, estado, membros, sessions
 from co.bots import VIGIA_INTERVALO_S, VIGIA_JUNTAR_S, evento_da_mudanca
 
 
@@ -411,16 +411,33 @@ class ProvasTests(unittest.TestCase):
         for d in (uso(1, "Bash", command="pytest"), fim(1, "3 passed")):
             bordo.aplicar_linha(acc, d)
         self.assertFalse(bordo.provas(acc)["sem_teste"], "sem edição não há o que cobrar")
+        self.assertIsNone(bordo.provas(acc)["sem_teste_motivo"])
         for d in (uso(2, "Edit", file_path="/x/a.py", old_string="a", new_string="b"), fim(2)):
             bordo.aplicar_linha(acc, d)
         p = bordo.provas(acc)
         self.assertTrue(p["sem_teste"] and p["itens"][0]["antes_da_edicao"])
+        self.assertEqual(p["sem_teste_motivo"], "antes")
         for d in (uso(3, "Bash", command="pytest"), fim(3, "1 failed", True)):
             bordo.aplicar_linha(acc, d)
         self.assertEqual((bordo.provas(acc)["sem_teste"], bordo.provas(acc)["itens"][0]["resultado"]), (True, "falhou"))
-        for d in (uso(4, "Bash", command="pytest"), fim(4, "3 passed")):
+        self.assertEqual(bordo.provas(acc)["sem_teste_motivo"], "falhou")
+        for d in (uso(4, "Bash", command="pytest | tail"), fim(4, "...")):
             bordo.aplicar_linha(acc, d)
-        self.assertFalse(bordo.provas(acc)["sem_teste"])
+        self.assertEqual((bordo.provas(acc)["sem_teste"], bordo.provas(acc)["sem_teste_motivo"]), (True, "incerto"))
+        for d in (uso(5, "Bash", command="pytest"), fim(5, "3 passed")):
+            bordo.aplicar_linha(acc, d)
+        self.assertEqual((bordo.provas(acc)["sem_teste"], bordo.provas(acc)["sem_teste_motivo"]), (False, None))
+
+    def test_edicao_sem_nenhum_teste(self):
+        acc = bordo.acc_vazio()
+        acc["edicao"] = {"passo": 3, "ts": "2026-09-29T10:00:00Z"}
+        self.assertEqual((bordo.provas(acc)["sem_teste"], bordo.provas(acc)["sem_teste_motivo"]), (True, "nenhum"))
+
+    def test_todo_motivo_tem_texto_nas_duas_linguas(self):
+        for lingua in ("pt-BR", "en"):
+            textos = (config.RAIZ / "static" / "i18n" / f"{lingua}.js").read_text(encoding="utf-8")
+            for motivo in ("nenhum", "antes", "falhou", "incerto"):
+                self.assertIn(f'"provasSemTeste_{motivo}":', textos)
 
 
 class ChoquesTests(ComOpenBot):

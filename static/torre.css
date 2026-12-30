@@ -81,9 +81,11 @@
 .tw-legenda i.tw-leg-pedido { width: 1px; height: 10px; border-radius: 0; background: var(--texto); }
 
 .tw-eixo, .tw-linha-topo { display: grid; grid-template-columns: 92px minmax(120px, 190px) minmax(0, 1fr) 62px 84px; column-gap: var(--e-3); align-items: center; }
-.tw-escala { grid-column: 3; position: relative; height: 18px; }
-.tw-hora { position: absolute; top: 0; transform: translateX(-50%); color: var(--texto-3); font: var(--fs-xs)/16px var(--mono); font-variant-numeric: tabular-nums; }
+.tw-escala { grid-column: 3; position: relative; height: 18px; container-type: inline-size; }
+.tw-hora { position: absolute; top: 0; white-space: nowrap; transform: translateX(-50%); color: var(--texto-3); font: var(--fs-xs)/16px var(--mono); font-variant-numeric: tabular-nums; }
 .tw-agora { left: auto; right: 0; transform: none; }
+/* em inglês a hora leva "PM": na escala estreita as marcas se sobrepunham; fica uma sim, uma não, e a última dá lugar ao "agora" */
+@container (max-width: 330px) { .tw-hora:nth-child(even):not(.tw-agora), .tw-hora:nth-last-child(2) { display: none; } }
 
 .tw-linha { border-top: 1px solid var(--borda); }
 .tw-linha:last-child { border-bottom: 1px solid var(--borda); }
@@ -141,11 +143,11 @@
 
 /* ---- o que aconteceu ---- */
 .tw-fato {
-  display: grid; grid-template-columns: 40px 10px minmax(0, 1fr); gap: var(--e-2); align-items: start; width: 100%; padding: 6px 4px;
+  display: grid; grid-template-columns: minmax(40px, max-content) 10px minmax(0, 1fr); gap: var(--e-2); align-items: start; width: 100%; padding: 6px 4px;
   background: none; border: 0; border-radius: var(--raio-xs); color: var(--texto); text-align: left; font: var(--fs-sm)/1.4 var(--fonte);
 }
 .tw-fato:hover { background: var(--sup-3); }
-.tw-fato-h { color: var(--texto-3); font: var(--fs-xs)/17px var(--mono); font-variant-numeric: tabular-nums; }
+.tw-fato-h { white-space: nowrap; color: var(--texto-3); font: var(--fs-xs)/17px var(--mono); font-variant-numeric: tabular-nums; }
 .tw-fato-g { width: 7px; height: 7px; margin-top: 5px; border-radius: 50%; background: var(--texto-3); }
 .tw-fato-g[data-f="pronto"] { background: var(--ok); }
 .tw-fato-g[data-f="erro"] { background: var(--perigo); border-radius: 0; clip-path: polygon(50% 0, 100% 100%, 0 100%); }
@@ -230,7 +232,7 @@
 .tl-eixo { display: flex; justify-content: space-between; margin-top: -4px; color: var(--texto-3); font: var(--fs-xs)/1 var(--mono); font-variant-numeric: tabular-nums; }
 .tl-vista .tw-frase { white-space: normal; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; }
 .tl-fatos { display: flex; flex-direction: column; font-size: var(--fs-sm); line-height: 1.4; }
-.tl-fato { display: grid; grid-template-columns: 36px 8px minmax(0, 1fr); gap: 6px; padding: 3px 0; }
+.tl-fato { display: grid; grid-template-columns: minmax(36px, max-content) 8px minmax(0, 1fr); gap: 6px; padding: 3px 0; }
 .tl-fato-t { color: var(--texto-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tl-fato-t strong { font-weight: 600; color: var(--texto); }
 .tl-pe .btn { padding: 0 var(--e-2); }

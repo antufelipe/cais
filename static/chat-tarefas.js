@@ -355,11 +355,13 @@ const ChatTarefas = (() => {
     for (const n of nos) n.querySelector?.(".papel.user")?.replaceChildren(tx("ctPedido"));
   }
 
-  function montarTodos(a, itens) {
+  /** Desenha os itens em `destino` (a própria lista, ao vivo, para emendar no bloco de passos aberto) ou num fragmento. */
+  function montarTodos(a, itens, destino = document.createDocumentFragment()) {
     const nos = [];
     for (const it of itens || []) { const n = Chat.montarItem(a.tv, it); if (n) nos.push(n); }
     rotularPedidos(nos);
-    return nos;
+    Chat.anexar(a.tv, destino, nos); // junta as ferramentas em passos, como na conversa principal
+    return destino === a.lista ? nos : [...destino.children];
   }
 
   function encerrarSeParado(t, a) {
@@ -421,8 +423,8 @@ const ChatTarefas = (() => {
       if (estado(t)?.aberta !== a) return;
       if (r.reinicio) { abrirAgente(t, { id: a.id, wf: a.wf }); return; }
       const perto = a.lista.scrollHeight - a.lista.scrollTop - a.lista.clientHeight < 80;
-      const nos = montarTodos(a, r.itens);
-      if (nos.length) { a.lista.querySelector(":scope > .cmp-chat-vazio")?.remove(); a.lista.append(...nos); }
+      const nos = montarTodos(a, r.itens, a.lista);
+      if (nos.length) a.lista.querySelector(":scope > .cmp-chat-vazio")?.remove();
       a.fim = r.fim || a.fim;
       encerrarSeParado(t, a);
       if (perto) a.lista.scrollTop = a.lista.scrollHeight;

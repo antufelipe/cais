@@ -169,7 +169,8 @@ New columns and tables come through idempotent migrations (`ALTER TABLE … ADD 
 
 | Module | Role |
 |---|---|
-| `app.py` | pywebview window, port choice, uvicorn (no deflate), waits for the post-hook queue on close |
+| `app.py` | pywebview window, port choice, uvicorn (h11, no deflate), waits for the post-hook queue on close |
+| `co/versao_windows.py` | answers Python's `platform` without a WMI query; runs before anything else in `app.py` |
 | `co/server.py` | API, WebSocket, hook route and the `FilaPosHook` queue |
 | `co/clis/` | agent profiles: `base.py` (`PerfilCLI`, `Capacidades`), `claude.py`, `generico.py`, registry in `__init__.py` |
 | `co/launcher.py` | the tab's PowerShell line, end marker, environment, `hook-settings.json` (http/exec/powershell modes), toolkit and tunnel wiring |

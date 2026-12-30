@@ -1299,7 +1299,14 @@ document.addEventListener("contextmenu", (ev) => {
   if (!(alvo instanceof Element)) return;
   if (alvo.closest(".terminal-host") && !alvo.closest(".passe")) return; // terminal: menu nativo (o cartão tem o da aba)
   if (alvo.closest("input, textarea, [contenteditable]")) return;
-  if (String(window.getSelection?.() || "").trim()) return; // texto selecionado: nativo (copiar)
+  const marcado = String(window.getSelection?.() || "");
+  if (marcado.trim()) { // texto selecionado: nativo (copiar); a janela nativa não tem esse menu, então o Cais oferece o dele
+    if (!window.pywebview) return;
+    ev.preventDefault();
+    const p = posicaoContexto(ev, alvo);
+    abrirMenuContexto(p.x, p.y, [{ rotulo: tx("copiar"), icone: "copy", local: true, acao: () => copiar(marcado) }], { gatilho: alvo });
+    return;
+  }
   ev.preventDefault();
 
   const linha = alvo.closest("tr.linha[data-sid]");
@@ -4509,8 +4516,13 @@ $("#btn-partidas-nova").addEventListener("click", () => {
 // =========================================================================
 function ajustar(t) {
   if (!t.host.classList.contains("ativo")) return;
-  try { t.fit.fit(); } catch {}
-  registrarFolga(t);
+  // com o chat por cima, só a largura conta: a caixa de mensagem muda de altura e cada resize faz o agente redesenhar
+  // a tela (e o terminal perder o lugar). A altura certa volta quando o chat sai.
+  if (t.chat && t.ajustado) {
+    try { const d = t.fit.proposeDimensions(); if (!d || !(d.cols > 0) || d.cols === t.term.cols) return; } catch { return; }
+  }
+  try { t.fit.fit(); t.ajustado = true; } catch {}
+  if (!t.chat) registrarFolga(t); // com o chat, a caixa de mensagem tira altura
 }
 
 /** Quanto do #conteudo o terminal não usa (respiros, barra de rolagem): o tamanhoInicial desconta o mesmo. */
@@ -4790,6 +4802,9 @@ function montarTerminal(info, nova = false) {
     windowsPty: { backend: "conpty" },
     allowProposedApi: true,
     theme: temaTerminal(),
+    // links que o agente manda prontos (OSC 8): sem isto o xterm usa confirm() + window.open() vazio, e na janela
+    // nativa o Windows recebia "about:blank" e oferecia a loja. Só http/https (allowNonHttpProtocols fica desligado).
+    linkHandler: { activate: (_ev, url) => abrirExterno("url", url) },
   });
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
@@ -4823,18 +4838,7 @@ function montarTerminal(info, nova = false) {
   // URLs no terminal abrem no navegador padrão (nunca navegam esta janela)
   term.registerLinkProvider({
     provideLinks(y, cb) {
-      const linha = term.buffer.active.getLine(y - 1);
-      if (!linha) return cb(undefined);
-      const texto = linha.translateToString(true);
-      const links = [];
-      for (const m of texto.matchAll(RE_URL)) {
-        const x = m.index + 1;
-        links.push({
-          range: { start: { x, y }, end: { x: x + m[0].length - 1, y } },
-          text: m[0],
-          activate: (_ev, url) => abrirExterno("url", url),
-        });
-      }
+      const links = urlsDaLinha(term.buffer.active, y).map((u) => ({ ...u, activate: (_ev, url) => abrirExterno("url", url) }));
       cb(links.length ? links : undefined);
     },
   });
@@ -5174,6 +5178,35 @@ function atualizarAbasOcultas() {
 }
 
 const RE_URL = /\bhttps?:\/\/[^\s"'<>`{}|\\^[\]]+[^\s"'<>`{}|\\^[\].,;:!?)]/g;
+
+const LINHAS_URL = 12; // teto de linhas emendadas para cada lado
+
+/**
+ * As URLs que passam pela linha `y` (1 = primeira do buffer), com o endereço inteiro mesmo quando ele quebrou no fim
+ * da tela (isWrapped): antes, clicar na 1ª metade abria um endereço cortado. A posição sai da célula, não do índice
+ * do texto, porque emoji e ideograma ocupam duas colunas.
+ */
+function urlsDaLinha(buffer, y) {
+  let ini = y - 1, fim = y - 1;
+  if (!buffer.getLine(ini)) return [];
+  while (ini > 0 && y - 1 - ini < LINHAS_URL && buffer.getLine(ini).isWrapped) ini--;
+  while (fim - (y - 1) < LINHAS_URL && buffer.getLine(fim + 1)?.isWrapped) fim++;
+  let texto = "";
+  const onde = []; // índice no texto → célula { x, y } (1 = primeira) e a largura dela
+  for (let l = ini; l <= fim; l++) {
+    const linha = buffer.getLine(l);
+    for (let c = 0; c < linha.length; c++) {
+      const cel = linha.getCell(c);
+      if (!cel || !cel.getWidth()) continue; // 2ª metade de um caractere largo
+      const s = cel.getChars() || " ";
+      for (let k = 0; k < s.length; k++) onde.push({ x: c + 1, y: l + 1 });
+      texto += s;
+    }
+  }
+  return [...texto.matchAll(RE_URL)]
+    .map((m) => ({ text: m[0], range: { start: onde[m.index], end: onde[m.index + m[0].length - 1] } }))
+    .filter((u) => u.range.start.y <= y && u.range.end.y >= y);
+}
 
 /** Ordem das abas para o backend reabrir igual (coalesce chamadas seguidas). */
 let timerOrdemAbas = null;
@@ -6339,6 +6372,28 @@ async function abrirExterno(tipo, alvo) {
   const nome = alvoCurto(r?.tipo || tipo, r?.alvo || alvo);
   toast(tx("abrindo", { v: nome ? `“${nome}” ` : "", onde }), "ok", { duracao: 2600 });
 }
+
+/*
+ * Rede de segurança: nenhum link navega nem abre janela dentro do app. Na janela nativa o pywebview entrega ao
+ * Windows o que vier do window.open, até "about:blank" (que cai na loja); no navegador, as janelas destacadas
+ * usam window.open de verdade, então ali ele fica como é.
+ */
+const windowOpenOriginal = window.open.bind(window);
+window.open = (url = "", ...resto) => {
+  if (!window.pywebview && estado.janelaNativa !== true) return windowOpenOriginal(url, ...resto);
+  if (/^https?:\/\//i.test(String(url || ""))) abrirExterno("url", String(url));
+  return null;
+};
+function linkParaFora(ev) {
+  if (ev.type === "auxclick" && ev.button !== 1) return;
+  const a = ev.target.closest?.("a[href]");
+  if (!a || !/^https?:$/.test(a.protocol) || a.origin === location.origin || a.hasAttribute("download")) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  abrirExterno("url", a.href);
+}
+document.addEventListener("click", linkParaFora, true);
+document.addEventListener("auxclick", linkParaFora, true);
 
 // =========================================================================
 // onda 2 — busca nas conversas (Ctrl+Shift+F)

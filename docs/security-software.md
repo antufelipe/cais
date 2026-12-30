@@ -20,9 +20,9 @@ Cais opens many terminals and lets AI agents run commands in them. That is its j
 | `pythonw.exe …\co\protocolo.py` | Windows | when you click a notification or a `cais://` link, and in the installer | direct |
 | `python.exe …\co\cais_mcp.py` | an OpenBot agent | only if you gave that agent the welcome kit | direct, or through `.cais\cais.cmd` in its folder |
 | your browser, Explorer, VS Code (through its `code.cmd`) or the default app | Cais | when you click a link, a folder or a file | the address or path you clicked |
-| `python.exe -m pip install …` | Cais | when you turn voice on, until it is installed | prebuilt packages only, no window; since 2.2.19 every package has a fixed version and hash ([`co/voz.lock`](../co/voz.lock)) and their command launchers are deleted after installing |
+| `python.exe -m pip install …` | Cais | when you turn voice on, until it is installed | prebuilt packages only, no window. `pip` asks Windows for its version through WMI (two queries). Since 2.2.19 every package has a fixed version and hash ([`co/voz.lock`](../co/voz.lock)) and their command launchers are deleted after installing |
 
-`python.exe` and `pythonw.exe` are the official ones, signed by the Python Software Foundation, inside `%LOCALAPPDATA%\Programs\Cais\runtime`. **The Cais installer and its own files are not signed yet**, and neither are some of the libraries it uses.
+`python.exe` and `pythonw.exe` are the official ones, signed by the Python Software Foundation, inside `%LOCALAPPDATA%\Programs\Cais\runtime`. **The Cais installer and its own files are not signed yet**, and neither are some of the libraries it uses, such as `pydantic_core`, `cffi`, `winpty` and the .NET bridge of the window (`ClrLoader.dll`, `Python.Runtime.dll`). After 2.2.20 the installer no longer brings four unsigned libraries Cais didn't need (`httptools`, `watchfiles`, `PyYAML` and the accelerator of `websockets`). Turning voice on still downloads packages with DLLs, `PyYAML` among them.
 
 This table is for the version from the installer, which is the one to use on a managed machine: its shortcut goes straight to `pythonw.exe`. Running from the source code starts from a script (`Iniciar-Cais.cmd`), and a security product may name that script in the alert for everything opened after it.
 
@@ -35,6 +35,7 @@ What Cais adds to Claude Code, in the command line of the tab and without changi
 ## What Cais does not do
 
 - Cais itself uses no encoded commands, no `-ExecutionPolicy Bypass` and no hidden PowerShell. A test in the repository (`tests/test_discreto.py`) looks for the common forms of these.
+- After 2.2.20, opening Cais makes no WMI query. Up to that version there were two, `SELECT … FROM Win32_OperatingSystem` and `SELECT Architecture FROM Win32_Processor`: the library that draws the window asks Python for the machine type, and Python asks WMI. Cais now answers with what Windows already told the process (`co/versao_windows.py`), and a test fails if a query, or a hidden `cmd /c ver`, comes back. This covers the code of Cais and Python; an agent, a tool of yours or a Windows component may still use WMI.
 - No admin rights, service, driver, scheduled task or start with Windows.
 - No injection into other processes. It lists the running processes, every 3 seconds while there is an agent tab open, only to know whether the agent is still there. It only closes the terminals and programs it opened; closing a tab also ends what is running in it.
 - It never disables, configures or tries to avoid security software.

@@ -102,7 +102,9 @@ de agente (`~/OpenBot/Agents/<seu id>/.cais/`); de outra pasta, use o caminho in
 
 ### Conferir uma aba que diz que terminou
 1. `evidencias(tid)`: houve teste depois da última edição? passou?
-2. `sem_teste_depois_da_edicao: true` não quer dizer quebrado: quer dizer que ninguém conferiu. Diga assim.
+2. `sem_teste_depois_da_edicao: true` não quer dizer quebrado. `sem_teste_motivo` diz o caso: `nenhum` (nenhum teste reconhecido)
+   e `antes` (o último rodou antes da última edição) = ninguém conferiu; `falhou` = o último teste falhou; `incerto` = rodou, sem
+   dar para saber se passou.
 3. `nao_reconhecidos`: o que o agente rodou e o Cais não soube classificar (script próprio, algo em segundo plano). Pode
    haver teste ali; diga "rodou X, resultado não conferido", não "não testou".
 4. No nível Controle e com pedido do usuário: `escrever(tid, "Rode os testes e diga o resultado.", revisao=…, fila=true)`.

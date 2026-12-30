@@ -798,7 +798,8 @@ def registrar(app: Any, st: Callable[[], Any], g: Ganchos) -> Ponte:
             return {"tid": term.tid, "revisao": revisao_de(term), "lendo": bool(b.get("lendo")),
                     "provas": (p or {}).get("itens") or [], "ultima_edicao_em": (p or {}).get("ultima_edicao_em"),
                     "nao_reconhecidos": (p or {}).get("outros") or [], "comandos_no_turno": (p or {}).get("comandos_no_turno"),
-                    "sem_teste_depois_da_edicao": (p or {}).get("sem_teste"), "turno": (b.get("agora") or {}).get("turno"),
+                    "sem_teste_depois_da_edicao": (p or {}).get("sem_teste"), "sem_teste_motivo": (p or {}).get("sem_teste_motivo"),
+                    "turno": (b.get("agora") or {}).get("turno"),
                     "arquivos": [{k: a.get(k) for k in ("caminho", "adicionadas", "removidas", "turno")} for a in itens[:60]],
                     "disponivel": p is not None}
         return acao(m, "evidencias", tid, fazer)

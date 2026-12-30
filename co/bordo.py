@@ -580,8 +580,9 @@ def contexto(acc: dict[str, Any], modelo_sessao: str | None = None) -> dict[str,
 
 def provas(acc: dict[str, Any]) -> dict[str, Any]:
     """O que sustenta um "terminei": a última de cada tipo e se ela veio depois da última edição. `sem_teste`: houve
-    edição e nenhum teste reconhecido passou depois dela (o painel avisa; não prova que está quebrado). O que um membro externo declarou vem no fim,
-    com o nome dele, e não apaga o aviso."""
+    edição e nenhum teste reconhecido passou depois dela (o painel avisa; não prova que está quebrado). `sem_teste_motivo` diz qual é o caso:
+    `nenhum` (nenhum teste reconhecido), `antes` (o último rodou antes da última edição), `falhou` ou `incerto` (rodou depois dela, e falhou
+    ou não deu para saber). O que um membro externo declarou vem no fim, com o nome dele, e não apaga o aviso."""
     edicao = acc.get("edicao")
     corte = edicao["passo"] if edicao else 0
     por_tipo: dict[str, dict[str, Any]] = {}
@@ -592,12 +593,19 @@ def provas(acc: dict[str, Any]) -> dict[str, Any]:
                                "antes_da_edicao": p["passo"] < corte}
     itens = [por_tipo[t] for t, _ in _PROVA if t in por_tipo]
     teste = por_tipo.get("teste")
+    motivo = None
+    if edicao and not teste:
+        motivo = "nenhum"
+    elif edicao and teste["antes_da_edicao"]:
+        motivo = "antes"
+    elif edicao and teste["resultado"] != "ok":
+        motivo = "falhou" if teste["resultado"] == "falhou" else "incerto"
     # o turno mais recente que rodou algo: um pedido recém-chegado ainda não rodou nada
     ultimo = next((t for t in reversed(acc.get("turnos") or []) if t.get("comandos")), {})
     itens += [{"tipo": p["tipo"], "comando": p["comando"], "ts": p["ts"], "resultado": p["resultado"], "antes_da_edicao": p["passo"] < corte,
                "log": p["log"], "origem": "externa", "por": p.get("por")} for p in reversed(acc.get("provas_externas") or [])]
     return {"itens": itens, "outros": list(reversed(ultimo.get("outros") or [])), "comandos_no_turno": ultimo.get("comandos", 0), "ultima_edicao_em": edicao["ts"] if edicao else None,
-            "sem_teste": bool(edicao) and not (teste and teste["resultado"] == "ok" and not teste["antes_da_edicao"])}
+            "sem_teste": motivo is not None, "sem_teste_motivo": motivo}
 
 
 def recap(acc: dict[str, Any], n: int = 3) -> dict[str, Any]:

@@ -110,8 +110,9 @@ MAX_HISTORICO = 200
 MAX_HISTORICO_TEXTO = 8000
 ENVIO = ("enter", "ctrl_enter")
 MAX_CHAT_SESSOES = 300
+CHAT_LETRA = ("pequena", "normal", "grande")
 PADRAO: dict[str, Any] = {"envio": "enter", "fila": True, "altura": 0, "snippets": [], "historico": [],
-                          "chat_padrao": False, "chat_sessoes": {}}
+                          "chat_padrao": False, "chat_sessoes": {}, "chat_letra": "normal", "chat_passos": False}
 
 
 def normalizar_prefs(bruto: Any) -> dict[str, Any]:
@@ -139,6 +140,8 @@ def normalizar_prefs(bruto: Any) -> dict[str, Any]:
     # modo Chat: padrão das abas novas de Claude e a escolha por sessão (o tid muda na restauração; o
     # session_id não). As mais recentes ficam no fim (dict mantém a ordem de inserção).
     out["chat_padrao"] = bool(d.get("chat_padrao", False))
+    out["chat_letra"] = d.get("chat_letra") if d.get("chat_letra") in CHAT_LETRA else PADRAO["chat_letra"]
+    out["chat_passos"] = bool(d.get("chat_passos", False))  # True: os passos do agente já vêm abertos
     sessoes = d.get("chat_sessoes") if isinstance(d.get("chat_sessoes"), dict) else {}
     validas = [(str(k)[:80], bool(v)) for k, v in sessoes.items() if isinstance(k, str) and k.strip()]
     out["chat_sessoes"] = dict(validas[-MAX_CHAT_SESSOES:])

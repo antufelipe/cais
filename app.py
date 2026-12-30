@@ -28,6 +28,10 @@ if sys.stdout is None or sys.stderr is None:
     sys.stdout = sys.stdout or _nulo
     sys.stderr = sys.stderr or _nulo
 
+from co import versao_windows  # noqa: E402
+
+versao_windows.sem_wmi()  # antes de qualquer import que pergunte a versão do Windows (o do pywebview pergunta)
+
 
 def adiantar_janela() -> None:
     """Importa a interface nativa enquanto o servidor sobe: em série somava ~0,6 s antes da janela."""
@@ -48,6 +52,8 @@ import uvicorn  # noqa: E402
 from co import anexos, chaves, config, protocolo  # noqa: E402
 from co.server import criar_app  # noqa: E402
 
+MAX_CABECALHOS = 128 * 1024
+
 
 def porta_livre() -> int:
     with socket.socket() as s:
@@ -58,7 +64,10 @@ def porta_livre() -> int:
 def subir_servidor(app, porta: int) -> uvicorn.Server:
     # Sem compressão por mensagem no WebSocket: a saída do terminal é pequena e frequente,
     # e o deflate custava CPU e latência a cada frame (onda 1, P-perf).
-    cfg = uvicorn.Config(app, host="127.0.0.1", port=porta, log_level="warning", ws_per_message_deflate=False)
+    # h11 (Python puro) mesmo que o httptools esteja instalado: é o que vai no instalador. O limite é da linha do pedido
+    # mais os cabeçalhos, não do corpo; o padrão de 16 KB é pouco para os cookies que outros servidores deixam em 127.0.0.1.
+    cfg = uvicorn.Config(app, host="127.0.0.1", port=porta, log_level="warning", ws_per_message_deflate=False,
+                         http="h11", h11_max_incomplete_event_size=MAX_CABECALHOS)
     servidor = uvicorn.Server(cfg)
     threading.Thread(target=servidor.run, daemon=True, name="uvicorn").start()
     for _ in range(1000):
@@ -136,7 +145,7 @@ def main() -> int:
 
         ref: dict = {"w": None}
         ponte = ApiJanela(avisos, lambda: ref["w"])
-        w = webview.create_window(titulo, url, width=1200, height=800, min_size=(640, 400), js_api=ponte)
+        w = webview.create_window(titulo, url, width=1200, height=800, min_size=(640, 400), js_api=ponte, text_select=True)
         ref["w"] = w
         if w is None:
             return None
@@ -202,6 +211,7 @@ def main() -> int:
             ponte_principal = ApiJanela(avisos, lambda: janela["w"])
             janela["w"] = webview.create_window(
                 config.NOME_PRODUTO, url, width=1400, height=900, min_size=(900, 600), js_api=ponte_principal,
+                text_select=True,  # sem isto o pywebview trava a seleção de texto na página inteira; o app.css diz onde não vale
             )
             # Toda janela criada pelo app passa por registrar_icone (WM_SETICON ao ser mostrada).
             icone.registrar_icone(janela["w"])

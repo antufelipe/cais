@@ -10,6 +10,7 @@ import socket
 import threading
 import time
 from pathlib import Path
+from unittest import mock
 
 from co import estado, launcher, push, sessions
 from co.server import TOKEN_HEADER, criar_app
@@ -627,14 +628,23 @@ class StreamTests(ApiBase):
         self.app.state.sse_prazo_s = 10.0  # rede contra pendurar a suíte
 
     def ler_stream(self, limite, acao=None):
-        """Abre o stream (bloqueia até `limite` mensagens); `acao` roda numa thread quando o stream assinou."""
+        """Abre o stream (bloqueia até `limite` mensagens); `acao` roda numa thread quando o stream já sabe de onde partir.
+
+        Só a assinatura não basta: o stream assina e depois lê o último evento gravado; um evento entre as duas coisas conta
+        como antigo (no app não se perde, o "ola" manda ressincronizar) e, com a máquina carregada, o teste falhava."""
         self.app.state.sse_limite = limite
         erro = []
+        store, partiu = self.app.state.store, threading.Event()
+        ultimo = store.ultimo_evento_global
+
+        def ultimo_e_avisa():
+            try:
+                return ultimo()
+            finally:
+                partiu.set()
 
         def rodar():
-            fim = time.monotonic() + 5
-            while self.app.state.push.assinantes == 0 and time.monotonic() < fim:
-                time.sleep(0.01)
+            partiu.wait(5)
             try:
                 acao()
             except Exception as exc:  # noqa: BLE001
@@ -643,7 +653,8 @@ class StreamTests(ApiBase):
         th = threading.Thread(target=rodar) if acao else None
         if th:
             th.start()
-        r = self.cli.get("/api/eventos/stream")
+        with mock.patch.object(store, "ultimo_evento_global", ultimo_e_avisa):
+            r = self.cli.get("/api/eventos/stream")
         if th:
             th.join(5)
         self.assertEqual(erro, [])

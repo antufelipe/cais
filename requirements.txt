@@ -1,6 +1,7 @@
 # Cais: dependências do app (Windows; instaladas pelo iniciar.ps1 em .venv).
 fastapi>=0.115
-uvicorn[standard]>=0.30
+uvicorn>=0.30  # sem o [standard]: httptools, watchfiles e PyYAML são binários sem assinatura que o Cais não usa
+websockets>=13.0  # o WebSocket das abas (vinha pelo [standard])
 pywinpty>=2.0  # terminais ConPTY das abas
 pywebview>=5.0  # janela nativa (WebView2)
 httpx>=0.27  # só para os testes da API (TestClient)

@@ -5,6 +5,7 @@ Antivírus corporativos (EDR) julgam o comportamento. Estes testes seguram o que
 from __future__ import annotations
 
 import ast
+import json
 import re
 import subprocess
 import sys
@@ -12,7 +13,7 @@ import time
 import unittest
 from unittest import mock
 
-from co import config, diario, processos, toast
+from co import config, diario, processos, toast, versao_windows
 from tests.fakes import TesteIsolado
 
 # o PowerShell aceita qualquer começo do nome do parâmetro: -e, -ec, -enc, -encodedc, -ep, -exec, -win...
@@ -22,6 +23,7 @@ PROIBIDOS = {
     "política de execução pulada": r"(?<![\w-])-(?:ep|ex[a-z]*)['\",:\s]+(?:bypass|unrestricted)",
     "PowerShell escondido": r"(?<![\w-])-w[a-z]*['\",:\s]+hidden",
     "taskkill": r"\btaskkill\b",
+    "consulta WMI": r"\b(?:get-ciminstance|get-wmiobject|gwmi|wmic|winmgmts|_wmi\.exec_query)\b",
     "baixar e executar": r"\b(?:iex|invoke-expression|downloadstring|mshta|certutil|bitsadmin)\b",
 }
 
@@ -62,6 +64,71 @@ class SemPadraoSuspeitoTests(unittest.TestCase):
         self.assertEqual(achou("powershell -win hidden", False), ["PowerShell escondido"])
         self.assertEqual(achou("Flags: runhidden\nx --end-of-options -end", False), [])
         self.assertEqual(achou("rem -EncodedCommand\npowershell -w hidden\n", False), ["PowerShell escondido"])
+
+
+# num processo limpo, como na partida: importa o app e a janela e pergunta tudo o que o `platform` sabe
+_PARTIDA = """
+import json, sys
+vistos = []
+sys.addaudithook(lambda nome, args: vistos.append([nome, str(args)[:200]]) if nome in
+    ("_wmi.exec_query", "_winapi.CreateProcess", "subprocess.Popen", "os.system", "os.startfile") else None)
+sys.path.insert(0, sys.argv[1])
+import app
+import webview.platforms.winforms
+import platform
+from starlette.applications import Starlette
+app.subir_servidor(Starlette(), app.porta_livre()).should_exit = True
+u = platform.uname()
+print(json.dumps({"vistos": vistos + [], "uname": [u.system, u.release, u.version, u.machine], "win32": platform.win32_ver()[:2],
+                  "processador": platform.processor(), "texto": platform.platform(), "depois": vistos,
+                  "nativas": [n for n in ("httptools", "yaml") if n in sys.modules], "h11": "h11" in sys.modules}))
+"""
+
+
+@unittest.skipUnless(sys.platform == "win32", "só no Windows")
+class PartidaTests(TesteIsolado):
+    def test_nenhuma_consulta_wmi_e_nenhum_processo_para_saber_a_versao(self):
+        r = subprocess.run([sys.executable, "-c", _PARTIDA, str(config.RAIZ)], capture_output=True, text=True, encoding="utf-8", timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr[-2000:])
+        d = json.loads(r.stdout.splitlines()[-1])
+        self.assertEqual(d["depois"], [], "o app consultou o WMI ou abriu um processo (cmd /c ver) na partida")
+        v = "{}.{}.{}".format(*sys.getwindowsversion()[:3])
+        self.assertEqual((d["uname"][0], d["uname"][2], d["win32"][1]), ("Windows", v, v))
+        self.assertTrue(d["uname"][1] and d["uname"][3] and d["processador"], "versão, máquina e processador continuam preenchidos")
+        self.assertEqual((d["nativas"], d["h11"]), ([], True), "o servidor local usa h11 mesmo com o httptools instalado")
+
+    def test_a_troca_vem_antes_da_janela(self):
+        fonte = ast.unparse(ast.parse((config.RAIZ / "app.py").read_text(encoding="utf-8")))
+        self.assertLess(fonte.index("versao_windows.sem_wmi()"), fonte.index("def adiantar_janela"))
+
+    def test_python_diferente_nao_quebra_nem_abre_cmd(self):
+        import platform
+
+        antes = platform._wmi, platform._syscmd_ver
+        try:
+            with mock.patch.object(platform, "_syscmd_ver", None):  # nome que mudou: o WMI fica ligado, senão o platform abriria um cmd
+                self.assertFalse(versao_windows.sem_wmi())
+                self.assertIs(platform._wmi, antes[0])
+            with mock.patch.object(versao_windows.sys, "getwindowsversion", side_effect=OSError):
+                self.assertFalse(versao_windows.sem_wmi())
+            with mock.patch.object(versao_windows.sys, "platform", "linux"):
+                self.assertFalse(versao_windows.sem_wmi())
+            self.assertEqual((platform._wmi, platform._syscmd_ver), antes)
+        finally:
+            platform._wmi, platform._syscmd_ver = antes
+
+
+class BibliotecasTests(unittest.TestCase):
+    """Binários sem assinatura que o Cais não usa: cada um a mais é um arquivo desconhecido para o antivírus avaliar."""
+
+    def test_fora_dos_requisitos_e_do_instalador(self):
+        requisitos = (config.RAIZ / "requirements.txt").read_text(encoding="utf-8")
+        self.assertNotRegex(requisitos, r"(?m)^uvicorn\[")
+        self.assertRegex(requisitos, r"(?m)^websockets\b")
+        trava = (config.RAIZ / "packaging" / "requirements.lock").read_text(encoding="utf-8")
+        self.assertNotRegex(trava, r"(?m)^(?:httptools|watchfiles|pyyaml)==")
+        ws = re.search(r"(?m)^websockets==.*$", trava)[0]
+        self.assertEqual(ws.count("--hash="), 1, "só o pacote em Python puro: com o hash do compilado, o pip escolheria o compilado")
 
 
 @unittest.skipUnless(sys.platform == "win32", "só no Windows")

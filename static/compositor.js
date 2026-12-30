@@ -12,6 +12,8 @@
  *   - destino: esta aba, todas as abas do grupo, ou uma lista escolhida
  *   - fila: com o agente ocupado, em limite de uso ou com um menu aberto, a mensagem espera no servidor (co/fila.py),
  *     que a entrega e confirma pelo hook; aqui só se desenha t.info.fila e o motivo da espera
+ *   - controles do Claude (só em aba do Claude): modo de permissão, modelo e esforço; são as teclas e os comandos
+ *     do próprio CLI (Shift+Tab, /model, /effort), e o modo mostrado é o que o rodapé do terminal diz
  * Preferências (envio, fila, altura, snippets, histórico) ficam no servidor
  * (/api/preferencias/compositor): a janela nativa roda em modo privado.
  *
@@ -21,7 +23,7 @@
 "use strict";
 
 const Compositor = (() => {
-  const prefs = { envio: "enter", fila: true, altura: 0, snippets: [], historico: [], chat_padrao: false, chat_sessoes: {} };
+  const prefs = { envio: "enter", fila: true, altura: 0, snippets: [], historico: [], chat_padrao: false, chat_sessoes: {}, chat_letra: "normal", chat_passos: false };
   let carregado = false;
   let timerSalvar = 0;
   const OCUPADO = new Set(["trabalhando", "aguardando_permissao", "limite"]);
@@ -35,6 +37,7 @@ const Compositor = (() => {
     } catch { /* backend antigo: fica o padrão */ }
     carregado = true;
     for (const t of estado.terminais.values()) { montar(t); aplicarVisivel(t); Chat.auto(t); }
+    Chat.aplicarPrefs();
   }
   function salvar(campos) {
     Object.assign(prefs, campos);
@@ -61,26 +64,39 @@ const Compositor = (() => {
     const bAnexo = el("button", { class: "cmp-btn", type: "button", title: tx("cmpAnexar"), "aria-label": tx("cmpAnexar") }, icone("files"));
     const bSnip = el("button", { class: "cmp-btn", type: "button", "data-pop": "snippets", title: tx("cmpSnippetsTitulo"), "aria-label": tx("cmpSnippets") }, icone("code"), el("span", {}, tx("cmpSnippets")));
     const bConf = el("button", { class: "cmp-btn", type: "button", "data-pop": "opcoes", title: tx("cmpOpcoes"), "aria-label": tx("cmpOpcoes") }, icone("sliders"));
-    const bChat = el("button", { class: "cmp-btn cmp-chat-btn", type: "button", title: tx("cmpChatTitulo"), hidden: true, "aria-pressed": "false" },
-      icone("text-search"), el("span", {}, tx("cmpChat")));
+    const bModo = el("button", { class: "cmp-btn cmp-modo", type: "button", hidden: true });
+    const bModelo = el("button", { class: "cmp-btn cmp-modelo", type: "button", hidden: true, title: tx("cmpModeloTitulo") });
     const bEnviar = el("button", { class: "cmp-enviar", type: "button", title: tx("cmpEnviar") }, icone("send"));
     const arquivo = el("input", { type: "file", multiple: true, hidden: true });
     const alca = el("div", { class: "cmp-alca", title: tx("cmpAlca"), "aria-hidden": "true" });
     const raiz = el("div", { class: "compositor", hidden: true },
       alca, fila,
-      el("div", { class: "cmp-caixa" }, texto, bEnviar, pop),
-      el("div", { class: "cmp-barra" }, bAnexo, bSnip, destino, el("span", { class: "cmp-esp" }), dica, bChat, bConf),
+      el("div", { class: "cmp-caixa" }, texto,
+        el("div", { class: "cmp-barra" }, bAnexo, bSnip, destino, dica, el("span", { class: "cmp-esp" }), bModo, bModelo, bConf, bEnviar), pop),
       arquivo,
     );
     t.host.append(raiz);
-    t.cmp = { raiz, texto, pop, fila, dica, destino, bEnviar, arquivo, bChat, itens: [], sel: -1, popTipo: null,
+    t.cmp = { raiz, texto, pop, fila, dica, destino, bEnviar, arquivo, bModo, bModelo, itens: [], sel: -1, popTipo: null,
       hist: -1, rascunho: "", sigFila: "", enviandoAgora: false, destinoModo: "aba", destinoTids: [], timerArq: 0, buscaArq: 0 };
 
-    texto.addEventListener("input", () => { autoAltura(t); t.cmp.hist = -1; detectarArroba(t); });
+    texto.addEventListener("input", () => { autoAltura(t); t.cmp.hist = -1; detectarArroba(t); pintarEnviar(t); });
     texto.addEventListener("keydown", (ev) => teclas(t, ev));
     texto.addEventListener("paste", (ev) => colar(t, ev));
     texto.addEventListener("blur", () => setTimeout(() => { if (!t.cmp.raiz.contains(document.activeElement)) fecharPop(t); }, 150));
-    bEnviar.addEventListener("click", () => enviar(t, { agora: false }));
+    bEnviar.addEventListener("click", () => { if (podeParar(t)) Chat.esc(t); else enviar(t, { agora: false }); });
+    bModo.addEventListener("click", () => { if (!dialogoAberto(t)) tecla(t, "\x1b[Z"); });
+    ligarBotaoMenu(bModelo, () => ({ titulo: tx("cmpModeloTitulo"), itens: itensModelo(t) }));
+    // clicar em qualquer canto da caixa escreve nela
+    raiz.querySelector(".cmp-caixa").addEventListener("mousedown", (ev) => {
+      if (ev.target.closest("button, textarea, input, .cmp-pop")) return;
+      ev.preventDefault();
+      texto.focus();
+    });
+    // o rodapé do Claude muda sem evento nenhum: relê (com folga) quando o terminal escreve
+    t.term.onWriteParsed(() => {
+      if (t.cmp?.timerModo || !t.cmp || !Chat.ligado(t)) return;
+      t.cmp.timerModo = setTimeout(() => { if (t.cmp) { t.cmp.timerModo = 0; pintarControles(t); } }, 300);
+    });
     bAnexo.addEventListener("click", () => arquivo.click());
     arquivo.addEventListener("change", () => {
       const lista = Array.from(arquivo.files || []);
@@ -95,7 +111,6 @@ const Compositor = (() => {
     bSnip.setAttribute("aria-expanded", "false");
     bConf.setAttribute("aria-expanded", "false");
     destino.setAttribute("aria-expanded", "false");
-    bChat.addEventListener("click", () => Chat.alternar(t));
     ligarAlca(t, alca);
     pintarDestino(t);
     pintarDica(t);
@@ -163,6 +178,108 @@ const Compositor = (() => {
     if (t.ws?.readyState === 1) t.ws.send(JSON.stringify({ t: "i", d }));
   }
 
+  // ---- controles do Claude ------------------------------------------------------------------------
+  // o que o rodapé do Claude Code escreve em cada modo; o clique só manda Shift+Tab, quem decide o próximo é o CLI
+  const MODOS = [
+    ["bypass", /bypass permissions on/i], ["auto", /auto mode on/i], ["editar", /accept edits on/i],
+    ["plano", /plan mode on/i], ["naoperguntar", /don['’]t ask on/i], ["manual", /manual mode on|\? for shortcuts/i],
+  ];
+  const MODELOS = ["default", "opus", "sonnet", "haiku"];
+  const ESFORCOS = ["auto", "low", "medium", "high", "xhigh", "max"];
+
+  function linhasDeBaixo(t, n) {
+    const b = t.term.buffer.active;
+    let fundo = b.baseY + t.term.rows - 1;
+    while (fundo > b.baseY && !b.getLine(fundo)?.translateToString(true).trim()) fundo--; // conversa nova: a tela só está cheia em cima
+    let s = "";
+    for (let y = Math.max(0, fundo - n); y <= Math.min(b.length - 1, fundo); y++) {
+      const l = b.getLine(y);
+      if (l) s += l.translateToString(true) + "\n";
+    }
+    return s;
+  }
+
+  function modoAtual(t) {
+    // de baixo para cima: o rodapé é a última coisa da tela, e a conversa pode citar estas mesmas palavras
+    for (const l of linhasDeBaixo(t, 6).trimEnd().split("\n").slice(-4).reverse()) {
+      const m = MODOS.find(([, re]) => re.test(l));
+      if (m) return m[0];
+    }
+    return null;
+  }
+
+  function nomeModelo(t) {
+    const bruto = (t.ctx?.session_id === t.info.session_id && t.ctx?.contexto?.modelo) || "";
+    const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?!\d)/.exec(bruto);
+    if (m) return `${m[1][0].toUpperCase()}${m[1].slice(1)} ${m[2]}${m[3] ? `.${m[3]}` : ""}`;
+    return bruto.replace(/^claude-/, "") || null;
+  }
+
+  function pintarControles(t) {
+    const c = t.cmp;
+    const claude = Chat.ligado(t) && Chat.ehClaude(t) && t.info.vivo && !claudeSaiu(t);
+    c.bModo.hidden = c.bModelo.hidden = !claude;
+    if (!claude) return;
+    const modo = modoAtual(t) || c.ultimoModo || null; // com um diálogo na tela o rodapé some: vale o último lido
+    c.ultimoModo = modo;
+    const modelo = nomeModelo(t);
+    const sig = JSON.stringify([modo, modelo, idiomaAtual()]);
+    if (sig === c.sigControles) return;
+    c.sigControles = sig;
+    const rot = tx(modo ? `cmpModo_${modo}` : "cmpModo");
+    c.bModo.dataset.modo = modo || "";
+    c.bModo.replaceChildren(icone(modo === "plano" ? "eye" : modo === "editar" ? "edit" : modo === "auto" || modo === "naoperguntar" ? "play" : modo === "bypass" ? "alert" : "check-circle"), el("span", {}, rot));
+    c.bModo.title = tx("cmpModoTitulo", { modo: rot });
+    c.bModo.setAttribute("aria-label", c.bModo.title);
+    c.bModelo.replaceChildren(icone("cpu"), el("span", {}, modelo || tx("cmpModelo")));
+    c.bModelo.setAttribute("aria-label", `${tx("cmpModeloTitulo")}: ${modelo || "?"}`);
+  }
+
+  /** A caixa do CLI está livre para um comando dele: /model e afins não passam pela fila (não abrem turno). */
+  function livre(t) {
+    return t.info.vivo && !claudeSaiu(t) && t.ws?.readyState === 1 && estadoDaAba(t) !== "trabalhando" && !dialogoAberto(t);
+  }
+  function comando(t, texto) {
+    if (!livre(t)) { toast(tx("chatComandoOcupado"), "aviso"); return false; }
+    return escreverNoPty(t, texto);
+  }
+
+  function itensModelo(t) {
+    const ok = livre(t);
+    const dica = ok ? undefined : tx("chatComandoOcupado");
+    const atual = (nomeModelo(t) || "").split(" ")[0].toLowerCase();
+    return [
+      ...MODELOS.map((m) => ({ rotulo: m === "default" ? tx("cmpModeloPadrao") : m[0].toUpperCase() + m.slice(1), marcado: m === atual,
+        desabilitado: !ok, dica: dica || tx("cmpModeloDica"), acao: () => comando(t, `/model ${m}`) })),
+      { rotulo: tx("cmpModeloTerminal"), icone: "terminal", desabilitado: !ok, dica: dica || tx("cmpModeloTerminalDica"),
+        acao: () => { if (comando(t, "/model")) Chat.alternar(t, false); } },
+      { separador: true },
+      { rotulo: tx("cmpEsforco"), icone: "sliders", desabilitado: !ok, dica, filhos: ESFORCOS.map((e) => ({
+        rotulo: tx(`cmpEsforco_${e}`), acao: () => comando(t, `/effort ${e}`) })) },
+    ];
+  }
+
+  /** Trabalhando e com a caixa vazia, o botão de enviar vira o de parar. */
+  function podeParar(t) { return !t.cmp.texto.value.trim() && estadoDaAba(t) === "trabalhando" && t.info.vivo; }
+  function pintarEnviar(t) {
+    const b = t.cmp.bEnviar, parar = podeParar(t);
+    b.disabled = !parar && !t.cmp.texto.value.trim();
+    if (b.dataset.parar === String(parar)) return;
+    b.dataset.parar = String(parar);
+    b.replaceChildren(icone(parar ? "square" : "arrow-up"));
+    b.title = tx(parar ? "chatInterromperTitulo" : "cmpEnviar");
+    b.setAttribute("aria-label", tx(parar ? "chatInterromper" : "cmpEnviar"));
+  }
+
+  /** Texto sugerido na caixa, sem enviar. */
+  function preencher(t, texto) {
+    if (!visivel(t)) return;
+    t.cmp.texto.value = texto;
+    autoAltura(t);
+    pintarEnviar(t);
+    t.cmp.texto.focus();
+  }
+
   // ---- dica e estado ------------------------------------------------------------------------------
   function ocupado(t) {
     if (!t.info.vivo || claudeSaiu(t) || t.info.modo === "shell") return false;
@@ -173,8 +290,8 @@ const Compositor = (() => {
   function pintarDica(t) {
     const c = t.cmp;
     if (!c) return;
-    c.bChat.hidden = !Chat.pode(t) && !Chat.ligado(t);
-    c.bChat.setAttribute("aria-pressed", Chat.ligado(t) ? "true" : "false");
+    pintarControles(t);
+    pintarEnviar(t);
     const e = estadoDaAba(t);
     const agente = t.info.modo === "shell" ? tx("cmpTerminal") : nomeAgente(t);
     c.texto.placeholder = tx(prefs.envio === "enter" ? "cmpPlaceholderEnter" : "cmpPlaceholderCtrl", { agente });
@@ -184,6 +301,7 @@ const Compositor = (() => {
     else if (ocupado(t)) msg = prefs.fila ? tx("cmpDicaFila") : tx("cmpDicaTrabalhando");
     else if (!t.info.vivo) msg = tx("cmpDicaEncerrado");
     c.dica.textContent = msg;
+    c.dica.title = msg;
     c.raiz.dataset.estado = e || "";
   }
 
@@ -219,13 +337,7 @@ const Compositor = (() => {
   function dialogoAberto(t) {
     if (t.info.modo === "shell") return false;
     if (estadoDaAba(t) === "aguardando_permissao") return true;
-    const b = t.term.buffer.active;
-    const fundo = b.baseY + t.term.rows - 1;
-    let s = "";
-    for (let y = Math.max(0, fundo - LINHAS_MENU); y <= Math.min(b.length - 1, fundo); y++) {
-      const l = b.getLine(y);
-      if (l) s += l.translateToString(true) + "\n";
-    }
+    const s = linhasDeBaixo(t, LINHAS_MENU);
     return RE_OPCAO.test(s) && RE_RODAPE.test(s);
   }
 
@@ -249,7 +361,7 @@ const Compositor = (() => {
     if (dialogoAberto(t)) {
       toast(tx("cmpDialogoAberto", { aba: t.info.titulo_sessao || t.info.titulo }), "aviso", {
         acoes: [
-          { rotulo: tx("cmpIrTerminal"), icone: "terminal", fn: () => focarTerminalDe(t) },
+          { rotulo: tx("cmpIrTerminal"), icone: "terminal", fn: () => { if (Chat.ligado(t)) Chat.alternar(t, false); focarTerminalDe(t); } },
           { rotulo: tx("cmpEnviarMesmoAssim"), icone: "send", fn: () => escreverNoPty(t, texto) },
         ],
       });
@@ -273,7 +385,7 @@ const Compositor = (() => {
   async function enviar(t, { agora }) {
     const c = t.cmp;
     let texto = c.texto.value;
-    if (!texto.trim()) { t.term.focus(); return; }
+    if (!texto.trim()) return;
     texto = texto.replace(/\{\{cursor\}\}/g, "");
     if (c.enviandoAgora) return; // Enter repetido enquanto o servidor responde: não duplica
     c.enviandoAgora = true;
@@ -293,6 +405,7 @@ const Compositor = (() => {
     c.hist = -1;
     c.rascunho = "";
     autoAltura(t);
+    pintarEnviar(t);
     fecharPop(t);
     if (destino.length > 1) {
       // o destino múltiplo vale para um envio: armado, a próxima resposta ("sim, pode apagar") iria a todas
@@ -362,6 +475,7 @@ const Compositor = (() => {
       if (!Chat.ligado(t)) Chat.alternar(t, true); // editar é na caixa, e ela mora no Chat
       c.texto.value = c.texto.value.trim() ? `${texto}\n${c.texto.value}` : texto;
       autoAltura(t);
+      pintarEnviar(t);
       c.texto.focus();
     }));
     c.fila.hidden = !(t.info.fila || []).length;
@@ -386,6 +500,7 @@ const Compositor = (() => {
     if (i >= h.length) { c.hist = -1; c.texto.value = c.rascunho; }
     else { c.hist = i; c.texto.value = h[i]; }
     autoAltura(t);
+    pintarEnviar(t);
     const fim = c.texto.value.length;
     c.texto.setSelectionRange(fim, fim);
     return true;
@@ -408,9 +523,10 @@ const Compositor = (() => {
       }
     }
     if (ev.key === "Escape") {
+      if (ev.isComposing) return; // Esc cancela o acento ou o ideograma que está sendo composto
       if (!c.pop.hidden) { ev.preventDefault(); fecharPop(t); return; }
       ev.preventDefault();
-      t.term.focus(); // Esc devolve o foco ao terminal (menus de permissão, atalhos do CLI)
+      Chat.esc(t); // o terminal está coberto: o foco não pode ir para lá
       return;
     }
     // Tab: próximo campo {{...}} de um snippet
@@ -463,6 +579,7 @@ const Compositor = (() => {
     ta.setSelectionRange(pos, pos);
     ta.focus();
     autoAltura(t);
+    pintarEnviar(t);
     return a + sep.length;
   }
 
@@ -728,11 +845,11 @@ const Compositor = (() => {
 
   function aoFechar(t) {
     Chat.aoFechar(t);
-    if (t?.cmp) { clearTimeout(t.cmp.timerArq); t.cmp = null; }
+    if (t?.cmp) { clearTimeout(t.cmp.timerArq); clearTimeout(t.cmp.timerModo); t.cmp = null; }
   }
 
-  return { carregar, montar, aplicarVisivel, focar, visivel, aoAtualizar, receberAnexo, aoFechar, salvar, tecla,
-    dialogoAberto, linhasDaFila, pintar: pintarDica, retraduzir: (t) => { if (t.cmp) pintarDestino(t); }, alternarChat: (t, forcar) => Chat.alternar(t, forcar),
+  return { carregar, montar, aplicarVisivel, focar, visivel, aoAtualizar, receberAnexo, aoFechar, salvar, tecla, livre, comando, preencher,
+    dialogoAberto, linhasDaFila, pintar: pintarDica, retraduzir: (t) => { if (t.cmp) { delete t.cmp.bEnviar.dataset.parar; pintarDestino(t); pintarDica(t); } }, alternarChat: (t, forcar) => Chat.alternar(t, forcar),
     get prefs() { return prefs; }, get carregado() { return carregado; } };
 })();
 

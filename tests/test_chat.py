@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import shutil
+import subprocess
 import threading
 import time
 import unittest
@@ -13,7 +15,7 @@ from pathlib import Path
 from tests.base import TesteIsolado
 from tests.fakes import TOKEN, TesteApi, escrever_jsonl
 
-from co import chat, compositor, launcher
+from co import chat, compositor, config, launcher
 
 
 def prompt(texto, uid, ts="2026-11-30T10:00:00Z"):
@@ -288,10 +290,138 @@ class TestLauncherPermissao(TesteIsolado):
         self.assertNotIn("dangerously", bruto)
 
 
+# o chat.js de verdade num DOM mínimo: o que o Esc foca depende da ordem dos botões que os cartões montam
+_DOM = r"""
+let foco = null;
+class No {
+  constructor(tag, attrs = {}) { this.tag = tag; this.a = attrs; this.f = []; this.pai = null; this.ouvintes = {}; this.dataset = {}; this.disabled = false; this.hidden = false; }
+  get cls() { return (this.a.class || "").split(" "); }
+  append(...xs) { for (const x of xs.flat()) if (x !== null && x !== undefined && x !== false) { if (x instanceof No) x.pai = this; this.f.push(x); } }
+  replaceChildren(...xs) { this.f = []; this.append(...xs); }
+  addEventListener(tipo, fn) { (this.ouvintes[tipo] ||= []).push(fn); }
+  contains(n) { for (; n; n = n.pai) if (n === this) return true; return false; }
+  setAttribute(k, v) { this.a[k] = v; }
+  focus() { foco = this; }
+  get textContent() { return this.f.map((x) => (x instanceof No ? x.textContent : String(x))).join(""); }
+  *todos() { for (const x of this.f) if (x instanceof No) { yield x; yield* x.todos(); } }
+  casa(sel) { // "tag.classe:not(:disabled)"
+    if (sel.includes(":not(:disabled)")) { if (this.disabled) return false; sel = sel.replace(":not(:disabled)", ""); }
+    const [tag, ...cs] = sel.split(".");
+    return (!tag || tag === this.tag) && cs.every((c) => this.cls.includes(c));
+  }
+  querySelectorAll(sel) {
+    const alts = sel.split(",").map((s) => s.trim().split(/\s+/));
+    return [...this.todos()].filter((n) => alts.some((ps) => {
+      if (!n.casa(ps[ps.length - 1])) return false;
+      let i = ps.length - 2;
+      for (let p = n.pai; p && i >= 0; p = p.pai) if (p.casa(ps[i])) i--;
+      return i < 0;
+    }));
+  }
+  querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
+}
+const el = (tag, attrs, ...f) => { const n = new No(tag, attrs || {}); n.append(...f); return n; };
+const icone = () => el("svg"), tx = (k) => k, txp = tx, claudeSaiu = () => false, nomeAgente = () => "Claude", detalheDe = () => "", perguntaAoAbrir = () => false;
+const renderMarkdown = () => el("div", {}, el("button", { class: "md-copiar" }, "copiarCodigo")); // plano com bloco de código
+let situacao = "aguardando_permissao", menu = false, teclas = [];
+const estadoDaAba = () => situacao, capsDaAba = () => ({});
+const Compositor = { dialogoAberto: () => menu, tecla: (_t, d) => teclas.push(d), prefs: {} };
+const window = { getSelection: () => null };
+const document = { get activeElement() { return foco; } };
+"""
+
+_CASOS = r"""
+let lista;
+const onde = () => (foco === lista ? "lista" : !foco ? null : foco.cls.includes("cmp-perm") ? "cartao" : foco.textContent);
+function aba(pedidos, estado = "aguardando_permissao", comMenu = false) {
+  situacao = estado; menu = comMenu; teclas = []; foco = null;
+  lista = el("div", { class: "lista" });
+  return { info: { vivo: true, tid: "a" }, chat: { lista, status: el("div"), irFim: el("button", {}, el("span"), el("span")), pedidos, nos: new Map(), noFim: false } };
+}
+function tecla(key, shiftKey = false) { // devolve se o cartão tratou a tecla
+  let tratou = false;
+  const ev = { key, shiftKey, target: foco, preventDefault() { tratou = true; } };
+  for (let n = foco; n; n = n.pai) for (const fn of n.ouvintes.keydown || []) fn(ev);
+  return tratou;
+}
+function caso(...args) {
+  const t = aba(...args);
+  Chat.esc(t);
+  const r = { esc: onde(), nome: !!foco?.a["aria-label"], tabindex: foco?.a.tabindex };
+  if (r.esc === "cartao") {
+    r.tratadas = ["Enter", " ", "Escape", "w", "1"].filter((k) => tecla(k));
+    r.voltar = tecla("Tab", true); // o navegador segue sozinho: não prende
+    r.depois = onde();
+    tecla("Tab"); r.tab = onde();
+  }
+  return { ...r, teclas };
+}
+const bash = (segurando, id = "p") => ({ id, tipo: "permissao", ferramenta: "Bash", entrada: { command: "npm test" }, segurando, sugestoes: 1 });
+const pergunta = (multi) => ({ id: "q", tipo: "pergunta", entrada: { questions: [{ question: "?", multiSelect: multi, options: [{ label: "Sim" }, { label: "Não" }] }] } });
+function repintura(noBotao, depois) {
+  const t = aba([bash(true)]);
+  Chat.esc(t);
+  const antes = foco;
+  if (noBotao) tecla("Tab");
+  depois(t);
+  Chat.aoAtualizar(t);
+  return [onde(), foco !== antes, teclas];
+}
+const outro = (t) => { t.chat.pedidos = [bash(true, "p2")]; }, respondido = (t) => { t.chat.pedidos = []; situacao = "trabalhando"; };
+function respondendo() {
+  const t = aba([bash(true)]);
+  Chat.esc(t);
+  t.chat.status.querySelectorAll("button").forEach((b) => { b.disabled = true; });
+  Chat.esc(t);
+  return [onde(), tecla("Tab"), onde(), teclas];
+}
+console.log(JSON.stringify({
+  permissao: caso([bash(true)]), porTecla: caso([bash(false)]), pergunta: caso([pergunta(false)]), varias: caso([pergunta(true)]),
+  plano: caso([{ id: "x", tipo: "plano", entrada: { plan: "..." } }]), generico: caso([]), menu: caso([], "trabalhando", true),
+  trabalhando: caso([], "trabalhando"), livre: caso([], "sua_vez"), respondendo: respondendo(),
+  repinta: { cartao: repintura(false, outro), botao: repintura(true, outro), some: repintura(true, respondido) },
+}));
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "sem node")
+class EscTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        js = _DOM + (config.RAIZ / "static" / "chat.js").read_text(encoding="utf-8") + _CASOS
+        r = subprocess.run(["node", "-"], input=js, capture_output=True, text=True, encoding="utf-8", timeout=30)
+        if r.returncode:
+            raise AssertionError(r.stderr[-2000:])
+        cls.d = json.loads(r.stdout)
+
+    def test_esc_foca_o_cartao_nunca_um_botao(self):
+        # com o foco num botão, o espaço ou o Enter de quem seguiu digitando aprovaria o pedido
+        for caso, primeira in {"permissao": "cmpChatPermitir", "porTecla": "1cmpChatPermitir", "generico": "1cmpChatPermitir", "pergunta": "1Sim",
+                               "varias": "cmpChatVerTerminal", "plano": "cmpChatVerTerminal", "menu": "cmpChatVerTerminal"}.items():
+            with self.subTest(caso):
+                d = self.d[caso]
+                self.assertEqual((d["esc"], d["tabindex"], d["nome"]), ("cartao", "-1", True))
+                self.assertEqual((d["tratadas"], d["voltar"], d["depois"]), ([], False, "cartao"), "só o Tab faz algo no cartão")
+                self.assertEqual(d["tab"], primeira, "o Tab leva à primeira ação, não ao Copiar código")
+                self.assertEqual(d["teclas"], [], "nada vai ao terminal")
+
+    def test_repintura_devolve_o_foco_ao_cartao(self):
+        self.assertEqual(self.d["repinta"], {"cartao": ["cartao", True, []], "botao": ["cartao", True, []], "some": ["lista", True, []]})
+
+    def test_sem_cartao_interrompe_e_com_resposta_a_caminho_nao_manda_nada(self):
+        self.assertEqual((self.d["trabalhando"]["esc"], self.d["trabalhando"]["teclas"]), (None, ["\x1b"]))
+        self.assertEqual((self.d["livre"]["esc"], self.d["livre"]["teclas"]), ("lista", []))
+        self.assertEqual(self.d["respondendo"], ["cartao", False, "cartao", []])
+
+
 class TestPrefsChat(unittest.TestCase):
     def test_normaliza(self):
         d = compositor.normalizar_prefs({"chat_padrao": 1, "chat_sessoes": {"a": 1, "b": 0, "": True, **{f"s{i}": True for i in range(400)}}})
         self.assertIs(d["chat_padrao"], True)
+        self.assertEqual((d["chat_letra"], d["chat_passos"]), ("normal", False))
+        d2 = compositor.normalizar_prefs({"chat_letra": "grande", "chat_passos": 1})
+        self.assertEqual((d2["chat_letra"], d2["chat_passos"]), ("grande", True))
+        self.assertEqual(compositor.normalizar_prefs({"chat_letra": "enorme"})["chat_letra"], "normal")
         self.assertEqual(len(d["chat_sessoes"]), compositor.MAX_CHAT_SESSOES)
         self.assertIn("s399", d["chat_sessoes"], "as mais recentes ficam")
         self.assertNotIn("a", d["chat_sessoes"])

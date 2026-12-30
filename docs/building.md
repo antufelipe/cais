@@ -76,7 +76,7 @@ What the script does:
 
 1. Downloads the official Python *embeddable* package from python.org (cached in `packaging\.work\cache`) and enables `site-packages` and the app folder in its `._pth` file.
 2. Installs the packages of `packaging/requirements.lock` into that runtime: exact versions, each one checked by SHA-256. To update them, install and test the new versions in `.venv` and run `python packaging/travar.py` (`--check` lists known vulnerabilities). `pip` stays because voice installs its packages on demand.
-3. Copies `app.py`, `hook_entry.py`, `co\`, `static\`, `toolkit\`, `assets\` and `LICENSE`, runs `packaging/smoke.py` with the bundled runtime (imports, a real terminal, an offline `pip install`, and no executable outside the known list), and compiles `packaging\cais.iss`.
+3. Copies `app.py`, `hook_entry.py`, `co\`, `static\`, `toolkit\`, `assets\` and `LICENSE`, runs `packaging/smoke.py` with the bundled runtime (imports, the local server over HTTP and WebSocket, a real terminal, an offline `pip install`, and no executable or compiled library outside the known lists), and compiles `packaging\cais.iss`.
 
 Why not PyInstaller: Cais starts real `python.exe` / `pythonw.exe` processes for the tunnel MCP server, the `cais://` handler and the Claude Code hooks, and `pip` for voice. A frozen executable can't do that, so the installer ships a private Python instead (about 19 MB compressed).
 

@@ -1,7 +1,7 @@
 /* modo Chat — rodapé de tarefas (static/chat-tarefas.js): workflows e subagentes da conversa, e a conversa de cada um */
 
 /* rodapé: uma linha discreta entre a conversa e a caixa de mensagem */
-.ct-rodape { display: flex; align-items: center; gap: var(--e-2); padding: 5px var(--e-4); border-top: 1px solid var(--borda); background: var(--bg); min-width: 0; }
+.ct-rodape { display: flex; align-items: center; gap: var(--e-2); padding: 5px var(--lados, var(--e-4)); background: var(--bg); min-width: 0; }
 .ct-rodape[hidden] { display: none; }
 .ct-rodape-rot { flex: none; font-size: var(--fs-xs); color: var(--texto-3); letter-spacing: .02em; }
 .ct-chips { display: flex; gap: 6px; margin: 0; padding: 2px; list-style: none; overflow-x: auto; min-width: 0; flex: 1; scrollbar-width: thin; }
@@ -62,6 +62,8 @@
 .ct-vazio { margin: 0; padding: 2px 0 0 16px; font-size: var(--fs-sm); color: var(--texto-3); }
 
 /* conversa de um agente: o mesmo visual da lista do chat */
-.ct-ag-lista > .lt-msg.cmp-chat-user { max-width: 100%; margin-left: 0; }
+.ct-ag-lista .cmp-chat-user { max-width: 100%; margin: 0 0 var(--e-4); }
+.ct-ag-lista .cmp-chat-user .lt-msg-cab { position: static; opacity: 1; margin-bottom: 4px; }
+.ct-ag-lista .cmp-chat-user .lt-copiar { top: 4px; bottom: auto; right: 4px; }
 
 @media (prefers-reduced-motion: reduce) { .ct-gir { animation-duration: 2.4s; } }
