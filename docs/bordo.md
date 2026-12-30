@@ -2,7 +2,7 @@
 
 Bordo is the panel to the right of the terminal. It shows what the agent of the open tab is doing, what it changed and how much it used, without scrolling through the output.
 
-![Bordo following a conversation: now, crew, recap, files, attachments and cost](img/bordo.gif)
+![Bordo following a conversation: now, crew, recap, evidence, files, attachments, context and cost](img/bordo.gif)
 
 Open it with **Ctrl+Shift+E** or the **Panel** button. The views at the top switch between Bordo, [Tower](tower.md#next-to-one-conversation) and [Tunnel](tunnel.md).
 

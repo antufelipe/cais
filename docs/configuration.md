@@ -4,7 +4,7 @@
 
 Open **Preferences** with the icon at the bottom of the sidebar. Everything applies at once.
 
-![Switching to the light theme, to English and back](img/preferencias-e-tema.gif)
+![Switching to the light theme, to Portuguese and back](img/preferencias-e-tema.gif)
 
 | Group | What you can change |
 |---|---|

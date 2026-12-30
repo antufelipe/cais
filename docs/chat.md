@@ -2,6 +2,8 @@
 
 Chat mode shows a Claude Code conversation as a chat, with text you can select and copy, and a box to write in. The terminal keeps running underneath, and you can go back to it at any time.
 
+![A conversation in chat mode, with the steps of one answer open and the message box below](img/chat.png)
+
 Turn it on with the **Chat** button on the tab's card or **Ctrl+Shift+M**. Cais remembers the choice for each conversation. To start every Claude tab this way, turn on **Open Claude tabs in chat mode** in the box's options (sliders icon).
 
 It works only with Claude Code, because Cais can read its conversations. The other agents stay in the terminal.

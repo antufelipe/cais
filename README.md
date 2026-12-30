@@ -34,7 +34,7 @@ Cais puts them all in one window. Each conversation runs in its own tab, with a 
 
 ![The store agent asks the API agent a question through the tunnel and gets the answer](docs/img/tunel.gif)
 
-<sub>Screens recorded with fictional projects and the Portuguese interface. Cais is available in English and Portuguese.</sub>
+<sub>Screens recorded with fictional projects. Cais is available in English and Portuguese.</sub>
 
 ## Supported agents
 

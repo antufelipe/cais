@@ -51,4 +51,4 @@ New here? Start with [Getting started](getting-started.md). It takes you from th
 
 ## About the images
 
-They show the real app with fictional projects and the Portuguese interface, where `WAIT`, `ACTIVE`, `AGENTS` and `READY` read `AGUARDA`, `ATIVO`, `SUBAG` and `PRONTO`. In the GIFs, a scripted demo agent stands in for Claude Code, the start of the paths was replaced, and waits were cut. The voice GIF simulates the transcription, because there was no microphone during the recording.
+They show the real app with fictional projects. A scripted demo agent stands in for Claude Code, waits were cut and the mouse pointer was added. The Tower history was generated for the image. The voice GIF simulates the download and the transcription, and the speech is in Portuguese, the only language voice commands understand for now.

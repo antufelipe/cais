@@ -2,7 +2,7 @@
 
 Each tab shows what its agent is doing, and Windows alerts you when one of them needs you and you are in another program.
 
-![Conversations going through ACTIVE, WAIT, AGENTS and READY, shown in Portuguese](img/estados.gif)
+![Conversations going through ACTIVE, WAIT, AGENTS and READY](img/estados.gif)
 
 ## The states
 
@@ -38,7 +38,7 @@ They only happen when you are not looking at Cais:
 | the same tab, 5 minutes without an answer | one reminder, and then silence |
 | `READY` | one notification for all finished tabs, at most every 30 seconds. It never flashes |
 
-A number on the taskbar icon counts the tabs that need you. The window title shows the same number, as in `(1) loja-online · Cais`.
+A number on the taskbar icon counts the tabs that need you. The window title shows the same number, as in `(1) online-store · Cais`.
 
 Reaching the usage limit doesn't alert you. Cais only calls if the limit resets and the conversation doesn't resume.
 
