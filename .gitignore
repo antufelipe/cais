@@ -10,7 +10,7 @@ data/
 .impeccable/
 
 # Gerados por ferramentas locais / outras sessões
-AGENTS.md
+/AGENTS.md
 inicial.ps1
 
 # Pacotes
