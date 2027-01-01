@@ -384,6 +384,7 @@ function toast(msg, tipo = "info", opcoes = {}) {
   // { rotulo, fn } — ou várias em opcoes.acoes (ex.: "Abrir" + "Mostrar na pasta"); a primeira é a principal
   const acoes = (opcoes.acoes || (opcoes.acao ? [opcoes.acao] : [])).filter(Boolean);
   const acao = acoes[0] || null;
+  const embaixo = acoes.length > 1 || (opcoes.inteiro && acoes.length > 0); // inteiro: a explicação sem corte e o botão embaixo dela
   const duracao = opcoes.duracao ?? (acao ? 8000 : tipo === "erro" ? 7000 : 3200);
 
   // com ação cada toast carrega o seu próprio "desfazer": não deduplica
@@ -405,15 +406,15 @@ function toast(msg, tipo = "info", opcoes = {}) {
   // fixo: não some por tempo e não conta no limite da pilha (toast de N1); semAnuncio: quem anuncia é a região
   // #anuncio-estado (aria-live="off" aqui evita o anúncio duplo pela pilha, que também é polite)
   const t = el("div", {
-    class: `toast ${tipo}` + (opcoes.linha ? " linha" : "") + (opcoes.fixo ? " fixo" : "") + (acoes.length > 1 ? " varias-acoes" : ""),
+    class: `toast ${tipo}` + (opcoes.linha ? " linha" : "") + (opcoes.fixo ? " fixo" : "") + (acoes.length > 1 ? " varias-acoes" : "") + (opcoes.inteiro ? " inteiro" : ""),
     role: opcoes.semAnuncio ? undefined : tipo === "erro" ? "alert" : "status", "aria-live": opcoes.semAnuncio ? "off" : undefined,
     "data-msg": msg, "data-tipo": tipo,
   },
     el("span", { class: "toast-ic" }, icone(icones[tipo] || "info")),
     el("div", { class: "toast-msg" }, opcoes.fixo ? el("span", { class: "toast-txt" }, msg) : msg, el("span", { class: "toast-n" }),
       opcoes.sub ? el("span", { class: "toast-sub" }, opcoes.sub) : null,
-      acoes.length > 1 ? el("div", { class: "toast-acoes" }, ...botoes) : null),
-    acoes.length === 1 ? botoes[0] : null,
+      embaixo ? el("div", { class: "toast-acoes" }, ...botoes) : null),
+    embaixo ? null : botoes[0],
     el("button", { class: "btn-icone", type: "button", "aria-label": tx("dispensar"), onclick: () => { sair(); opcoes.aoDispensar?.(); } }, icone("x")),
   );
   let timer;

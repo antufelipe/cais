@@ -467,7 +467,7 @@ const Compositor = (() => {
     guardarHistorico(envio.texto);
     if (faltam.length && outroTexto) {
       if (daCaixa) largarParcial(t);
-      toast(txp("cmpEnviadoFalta", faltam.length, { abas: nomesDasAbas(faltam) }), "aviso", { duracao: 15000, sub: tx("cmpEnviadoFaltaOutroSub"), acao: {
+      toast(txp("cmpEnviadoFalta", faltam.length, { abas: nomesDasAbas(faltam) }), "aviso", { duracao: 15000, inteiro: true, sub: tx("cmpEnviadoFaltaOutroSub"), acao: {
         rotulo: tx("cmpRepetirFaltam"), fn: () => {
           const vivas = faltam.map((tid) => estado.terminais.get(tid)).filter(Boolean);
           if (vivas.length) mandarPara(t, c, envio, vivas, false);
@@ -480,7 +480,7 @@ const Compositor = (() => {
       c.destinoTids = faltam;
       pintarDestino(t);
       pintarEnviar(t);
-      toast(txp("cmpEnviadoFalta", faltam.length, { abas: nomesDasAbas(faltam) }), "aviso", { duracao: 8000, sub: tx("cmpEnviadoFaltaSub") });
+      toast(txp("cmpEnviadoFalta", faltam.length, { abas: nomesDasAbas(faltam) }), "aviso", { duracao: 8000, inteiro: true, sub: tx("cmpEnviadoFaltaSub") });
       return;
     }
     const n = envio.recebidas.size, antes = envio.antes;
@@ -502,7 +502,7 @@ const Compositor = (() => {
       c.destinoModo = "aba";
       c.destinoTids = [];
       pintarDestino(t);
-      toast(tx("cmpEnviadoVarias", { n }), "ok", { duracao: 5000, sub: tx("cmpDestinoVoltou"), acao: { rotulo: tx("cmpDestinoManter"), fn: () => {
+      toast(tx("cmpEnviadoVarias", { n }), "ok", { duracao: 5000, inteiro: true, sub: tx("cmpDestinoVoltou"), acao: { rotulo: tx("cmpDestinoManter"), fn: () => {
         if (t.cmp !== c) return;
         c.destinoModo = antes.modo;
         c.destinoTids = antes.tids;
