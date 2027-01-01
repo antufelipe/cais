@@ -12,7 +12,7 @@
  *   - outros agentes não confirmam a entrega: o texto entra na caixa deles sem Enter (onde isso foi comprovado) ou é copiado.
  * As funções de `puro` não tocam na tela: tests/test_distribuir_js.py roda o arquivo no node.
  * Usa de app.js: el, icone, tx, txp, api, toast, copiar, estado, capsDaAba, claudeSaiu, tituloPartida, rotuloEstado,
- * temEstadoDeTurno, nomeAgente, focarTerminalDe, horaDaVolta; e de compositor.js: Compositor.
+ * temEstadoDeTurno, nomeAgente, focarTerminalDe, horaDaVolta, confirmar; e de compositor.js: Compositor.
  */
 (function (raiz) {
   "use strict";
@@ -235,8 +235,12 @@
 
   /** Com várias listas na conversa, só o botão da última fica à vista; os outros aparecem com o mouse ou o foco na mensagem. */
   function soAUltima(lista) {
-    const todos = lista.querySelectorAll(".chat-dist");
-    todos.forEach((b, i) => b.classList.toggle("anterior", i < todos.length - 1));
+    const com = [...lista.querySelectorAll(".lt-msg")].filter((m) => m.querySelector(".chat-dist"));
+    com.forEach((m, i) => {
+      const anterior = i < com.length - 1;
+      m.querySelector(".chat-dist").classList.toggle("anterior", anterior);
+      m.classList.toggle("com-dist-fora", anterior && m.matches(".cmp-chat-user"));
+    });
   }
 
   const abasDoProjeto = () => [...estado.terminais.values()].filter((t) => t.info.vivo && t.info.hub_id === D.hub && t.info.modo !== "shell");
@@ -449,7 +453,12 @@
   }
 
   async function recomecar() {
-    const d = D;
+    const d = D, talvez = contar(d.linhas).conferir;
+    if (talvez) { // pode ter chegado: esquecer isso e mandar de novo entregaria duas vezes
+      const sim = confirmar({ titulo: tx("distRecomecarTitulo"), mensagem: txp("distRecomecarMsg", talvez), ok: tx("distRecomecarOk") });
+      document.getElementById("cf-cancelar").focus(); // um Enter ainda apertado cancela, não confirma
+      if (!(await sim) || D !== d) return;
+    }
     try {
       if (!(await api("POST", "/api/distribuir/recomecar", listaDe(d))).ok) { carregar(d); return; } // outra janela tem linha a caminho
     } catch (e) { toast(e.message, "erro"); return; }

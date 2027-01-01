@@ -1,10 +1,12 @@
 /* Distribuir tarefas (static/distribuir.js): o botão no fim da mensagem com lista e o painel das linhas */
 .chat-dist { margin: var(--e-2) 0 0 var(--recuo, 0); }
 .cmp-chat-user .chat-dist { margin-left: 0; }
-/* nas mensagens anteriores ele fica logo abaixo, fora do texto, e só aparece com o mouse ou o foco nela; o Tab sempre chega.
-   Escondido, não recebe o mouse: está por cima do começo da mensagem seguinte, onde fica o Copiar dela */
+/* nas mensagens anteriores ele só aparece com o mouse ou o foco nela; o Tab sempre chega. O lugar dele continua reservado:
+   aparecer não cobre nada nem empurra a conversa. No seu balão ele passa para fora, e a margem de baixo guarda o mesmo espaço */
 @media (hover: hover) {
-  .chat-dist.anterior { position: absolute; z-index: 1; right: 0; top: 100%; margin: 0; border-radius: var(--raio-xs); background: var(--bg); opacity: 0; pointer-events: none; transition: opacity var(--rapido); }
+  .chat-dist.anterior { opacity: 0; pointer-events: none; transition: opacity var(--rapido); }
+  .cmp-chat-lista .cmp-chat-user.com-dist-fora { margin-bottom: calc(var(--e-5) + var(--e-2) + var(--ctl-sm)); }
+  .com-dist-fora > .chat-dist.anterior { position: absolute; right: 0; top: 100%; min-width: 100%; text-align: right; padding-top: 4px; margin: 0; }
   .lt-msg:hover > .chat-dist.anterior, .lt-msg:focus-within > .chat-dist.anterior { opacity: 1; pointer-events: auto; }
   .lt-msg:focus-within > .chat-dist.anterior { transition: none; } /* o anel de foco nunca num botão ainda invisível */
 }

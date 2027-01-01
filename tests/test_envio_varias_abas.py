@@ -10,7 +10,7 @@ JS = (Path(__file__).resolve().parent.parent / "static" / "compositor.js").read_
 FUNCOES = ("porNaFila", "enviarPara", "alvos", "envioDe", "largarParcial", "conferirParcial", "enviar", "mandarPara", "concluirEnvio")
 
 _BASE = r"""
-const nada = () => {}, tx = (k) => k, txp = (k, n, v) => `${k}:${n}:${v.abas}`;
+const nada = () => {}, tx = (k) => k, txp = (k, n, v) => (v ? `${k}:${n}:${v.abas}` : k);
 const montar = nada, pintarDestino = nada, pintarEnviar = nada, autoAltura = nada, fecharPop = nada, pintarFila = nada, grupoDaAba = () => null, membrosVivos = () => [];
 const historico = []; const guardarHistorico = (x) => historico.push(x);
 let avisos = []; const toast = (msg, tipo, op) => avisos.push({ msg, op });

@@ -1533,7 +1533,10 @@ CO_I18N.registrar("en", "English", {
   "cmpDestinoAba": "This tab",
   "cmpDestinoAbaSub": "only this tab's conversation",
   "cmpDestinoGrupo": "Whole group ({n})",
-  "cmpDestinoLista": "{n} chosen tabs",
+  "cmpDestinoLista": {
+    "=1": "1 chosen tab",
+    "other": "{n} chosen tabs"
+  },
   "cmpDestinoCab": "Send to",
   "cmpDestinoUsarLista": "Use the checked tabs",
   "cmpDicaPermissao": "Waiting for your answer on the card above (Esc moves the focus there)",
@@ -1542,7 +1545,10 @@ CO_I18N.registrar("en", "English", {
   "cmpDicaEncerrado": "Conversation ended",
   "cmpSemConexao": "No connection to this tab's terminal",
   "cmpAbaEncerrada": "\"{aba}\" has ended: nothing sent to it",
-  "cmpEnviadoVarias": "Sent to {n} tabs",
+  "cmpEnviadoVarias": {
+    "=1": "Sent to 1 tab",
+    "other": "Sent to {n} tabs"
+  },
   "cmpEnviadoFalta": {
     "=1": "1 tab didn't get it: {abas}",
     "other": "{n} tabs didn't get it: {abas}"
@@ -1708,6 +1714,12 @@ CO_I18N.registrar("en", "English", {
     "other": "Retry only the {n} that failed"
   },
   "distRecomecar": "Start over",
+  "distRecomecarTitulo": "Start over?",
+  "distRecomecarMsg": {
+    "=1": "1 line says “Check the tab” and may have arrived. If you send it again, the tab may get the same request twice.",
+    "other": "{n} lines say “Check the tab” and may have arrived. If you send them again, the tabs may get the same request twice."
+  },
+  "distRecomecarOk": "Start over anyway",
   "distVaiJa": "going in a moment",
   "distSit_mandando": "Checking the tab…",
   "distSit_fila": "Queued",
@@ -1736,7 +1748,7 @@ CO_I18N.registrar("en", "English", {
   "distSem_outro_projeto": "the tab belongs to another Project",
   "distSem_removida": "you removed the line from the queue",
   "distSem_erro": "choose another tab",
-  "distReaberta": "Part of this list already went. The instruction and your edits to the lines are not kept: write them again for the remaining lines.",
+  "distReaberta": "Part of this list already went. Lines already sent show the original text of the list; the tab gets what you sent. The instruction and your edits to the lines are not kept: write them again for the remaining lines.",
   "distForaDaJanela": "A tab that is not in this window",
   "distTirar": "Remove from queue",
   "distIrAba": "Go to the tab",

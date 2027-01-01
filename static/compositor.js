@@ -485,7 +485,7 @@ const Compositor = (() => {
     }
     const n = envio.recebidas.size, antes = envio.antes;
     if (!daCaixa) { // repetido pelo aviso: a caixa e o destino já são de outra mensagem
-      toast(tx("cmpEnviadoVarias", { n }), "ok", { duracao: 3000 });
+      toast(txp("cmpEnviadoVarias", n), "ok", { duracao: 3000 });
       return;
     }
     c.envio = null;
@@ -502,7 +502,7 @@ const Compositor = (() => {
       c.destinoModo = "aba";
       c.destinoTids = [];
       pintarDestino(t);
-      toast(tx("cmpEnviadoVarias", { n }), "ok", { duracao: 5000, inteiro: true, sub: tx("cmpDestinoVoltou"), acao: { rotulo: tx("cmpDestinoManter"), fn: () => {
+      toast(txp("cmpEnviadoVarias", n), "ok", { duracao: 5000, inteiro: true, sub: tx("cmpDestinoVoltou"), acao: { rotulo: tx("cmpDestinoManter"), fn: () => {
         if (t.cmp !== c) return;
         c.destinoModo = antes.modo;
         c.destinoTids = antes.tids;
@@ -873,7 +873,7 @@ const Compositor = (() => {
     if (c.destinoModo === "grupo") {
       const g = grupoDaAba(t.info.tid);
       rot = tx("cmpDestinoGrupo", { n: g ? membrosVivos(g).length : 1 });
-    } else if (c.destinoModo === "lista") rot = tx("cmpDestinoLista", { n: c.destinoTids.length });
+    } else if (c.destinoModo === "lista") rot = txp("cmpDestinoLista", c.destinoTids.length);
     else rot = tx("cmpDestinoAba");
     c.destino.replaceChildren(icone("tunel"), el("span", {}, rot));
     c.destino.classList.toggle("multi", c.destinoModo !== "aba");

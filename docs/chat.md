@@ -80,7 +80,7 @@ When a message has a list, yours or the agent's, **Distribute** at the end of it
 
 Other agents don't confirm what they receive, so Cais doesn't send to them. With Codex on Windows, **Insert in the terminal** puts the text in its box and you press **Enter** there. For the others, and on a Mac, use **Copy**.
 
-Closing the window keeps the progress: **Distribute** on the same message shows it again, also after you reload the window or restart Cais. A line that was delivered, or is still waiting, doesn't go again: to send the whole list once more, click **Start over**. Cais remembers this for 30 days and keeps no text for it, so the shared instruction and your edits to the lines don't come back.
+Closing the window keeps the progress: **Distribute** on the same message shows it again, also after you reload the window or restart Cais. A line that was delivered, or is still waiting, doesn't go again: to send the whole list once more, click **Start over**. Cais remembers this for 30 days and keeps no text for it, so the shared instruction and your edits to the lines don't come back: after a reload, a sent line shows the original text of the list, and the tab gets what you sent. If a line says **Check the tab**, **Start over** warns you first, because that line may have arrived.
 
 ## The queue
 

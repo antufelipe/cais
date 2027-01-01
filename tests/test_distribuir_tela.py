@@ -10,7 +10,7 @@ from tests.test_chat import _DOM as _DOM_DO_CHAT
 ESTATICO = Path(__file__).resolve().parent.parent / "static"
 JS = (ESTATICO / "distribuir.js").read_text(encoding="utf-8")
 
-_DOM = _DOM_DO_CHAT.replace("capsDaAba = () => ({})", 'capsDaAba = () => ({ hooks: "completo" })').replace(
+_DOM = _DOM_DO_CHAT.replace("txp = tx,", 'txp = (k, n) => (k === "distRecomecarMsg" ? [k, n] : k),').replace("capsDaAba = () => ({})", 'capsDaAba = () => ({ hooks: "completo" })').replace(
     "const el = (tag, attrs, ...f) => { const n = new No(tag, attrs || {}); n.append(...f); return n; };", r"""
 const el = (tag, attrs, ...f) => {
   const n = new No(tag, {});
@@ -28,6 +28,7 @@ Object.defineProperties(No.prototype, {
   lastChild: { get() { return this.f[this.f.length - 1]; } }, childNodes: { get() { return this.f; } }, clientWidth: { get: () => 300 },
   classList: { get() { const n = this; return { toggle(c, sim) { n.a.class = [...n.cls.filter((x) => x && x !== c), ...(sim ? [c] : [])].join(" "); } }; } },
 });
+No.prototype.matches = function (s) { return this.casa(s); };
 No.prototype.showModal = function () { this.open = true; };
 No.prototype.close = function () { this.open = false; for (const fn of this.ouvintes.close || []) fn(); };
 No.prototype.focus = function () { if (!this.disabled && !this.hidden) foco = this; };
@@ -35,6 +36,9 @@ No.prototype.focus = function () { if (!this.disabled && !this.hidden) foco = th
 
 _CASOS = r"""
 document.body = el("body");
+let avisos = [], responde; const naoReenviar = el("button", {}, "cancelar");
+const confirmar = (x) => { avisos.push(x); return new Promise((ok) => { responde = ok; }); };
+document.getElementById = (id) => (id === "cf-cancelar" ? naoReenviar : null);
 document.createElement = () => ({ getContext: () => ({ measureText: (x) => ({ width: x.length * 7 }) }) });
 window.addEventListener = () => {};
 const getComputedStyle = () => ({ font: "x" }), nada = () => {}, CO_I18N = { existe: () => false };
@@ -101,10 +105,24 @@ const Distribuir = window.Distribuir, r = {};
   await janela(["Parte A", "Parte B", "Parte C"]); escolhe(0, "c"); escolhe(1, "d"); escolhe(2, "b");
   r.nomes = [0, 1, 2].map((i) => { const n = dlg().querySelectorAll("li")[i].querySelector(".dt-nome"); return [n && !n.hidden ? n.textContent : null, seletor(i).title]; });
 
+  // começar de novo com linha que talvez tenha chegado: avisa quantas e espera a segunda ação
+  await janela(["Parte A", "Parte B", "Parte C"]); escolhe(0, "a"); escolhe(1, "b"); escolhe(2, "b");
+  const rotas = []; let vez = 0;
+  responder = (m, rota, c) => { rotas.push(rota); return rota.endsWith("/recomecar") ? { ok: true } : { linhas: c.linhas ? c.linhas.map((x) => ({ chave: x.chave, situacao: vez++ ? "conferir" : "entregue", motivo: "sem_confirmacao" })) : [] }; };
+  aperta("distEnviar"); await tique(); avisos = []; rotas.length = 0;
+  aperta("distRecomecar"); await tique();
+  r.recomecar = { aviso: [avisos[0]?.mensagem, avisos[0]?.ok], foco: foco === naoReenviar, antes: [...rotas] };
+  responde?.(false); await tique(); r.recomecar.nao = [[...rotas], campo(1).readOnly];
+  aperta("distRecomecar"); await tique(); responde?.(true); await tique(); r.recomecar.sim = [[...rotas], campo(1).readOnly];
+  await janela(["Parte A", "Parte B"]); escolhe(0, "a"); vez = 0; aperta("distEnviar"); await tique(); avisos = []; rotas.length = 0;
+  aperta("distRecomecar"); await tique(); r.recomecar.semDuvida = [avisos.length, [...rotas]];
+
   // várias listas na conversa
-  const lista = el("div"), msg = (com) => lista.append(el("article", { class: "lt-msg" }, com ? el("div", { class: "chat-dist" }, el("button")) : null));
+  const lista = el("div"), msg = (com) => lista.append(el("article", { class: com === 2 ? "lt-msg cmp-chat-user" : "lt-msg" }, com ? el("div", { class: "chat-dist" }, el("button")) : null));
   const marca = () => { Distribuir.soAUltima?.(lista); return lista.querySelectorAll(".chat-dist").map((b) => b.cls.includes("anterior")); };
   [1, 0, 1, 1, 0].forEach(msg); r.listas = [marca()]; msg(1); r.listas.push(marca());
+  lista.replaceChildren(); [2, 1, 2].forEach(msg);
+  marca(); r.fora = lista.querySelectorAll(".lt-msg").map((m) => m.cls.includes("com-dist-fora"));
   console.log(JSON.stringify(r));
   process.exit(0);
 })().catch((e) => { console.error(e); process.exit(1); });
@@ -139,13 +157,31 @@ class TelaTests(unittest.TestCase):
         longo = "Conferência do relatório semanal de indicadores da equipe de revisão "
         self.assertEqual(self.r["nomes"], [[longo + "1", longo + "1 · livre"], [longo + "2", longo + "2 · livre"], [None, "Cheia · livre"]])
 
+    def test_comecar_de_novo_avisa_do_que_talvez_chegou(self):
+        r = self.r["recomecar"]
+        self.assertEqual(r["aviso"], [["distRecomecarMsg", 2], "distRecomecarOk"], "só as duas em Confira a aba contam")
+        self.assertTrue(r["foco"], "o foco começa em Cancelar: um Enter preso não confirma")
+        self.assertEqual(r["antes"], [], "nada é esquecido antes da segunda ação")
+        self.assertEqual(r["nao"], [[], True])
+        self.assertEqual(r["sim"], [["/api/distribuir/recomecar"], False])
+        self.assertEqual(r["semDuvida"], [0, ["/api/distribuir/recomecar"]], "sem dúvida, sem pergunta a mais")
+
+    def test_textos_nos_dois_idiomas(self):
+        sem, um = {"pt-BR": "a aba recebe o que você enviou", "en": "the tab gets what you sent"}, {"pt-BR": "1 aba escolhida", "en": "1 chosen tab"}
+        for idioma in sem:
+            fonte = (ESTATICO / "i18n" / f"{idioma}.js").read_text(encoding="utf-8")
+            self.assertIn(sem[idioma], next(x for x in fonte.splitlines() if '"distReaberta"' in x))
+            self.assertIn(f'"=1": "{um[idioma]}"', fonte.split('"cmpDestinoLista"')[1][:60])
+
     def test_so_o_botao_da_ultima_lista_fica_a_vista(self):
         self.assertEqual(self.r["listas"], [[True, True, False], [True, True, True, False]])
         chat = (ESTATICO / "chat.js").read_text(encoding="utf-8")
         self.assertEqual(chat.count("soAUltima(ch.lista)"), 3, "ao abrir, ao chegar mensagem e ao carregar as anteriores")
+        self.assertEqual(self.r["fora"], [True, False, False], "no seu balão o botão anterior passa para fora; no do agente não sai do lugar")
         regras = [x for x in (ESTATICO / "distribuir.css").read_text(encoding="utf-8").splitlines() if ".chat-dist.anterior" in x]
         self.assertTrue(any("opacity: 0" in x for x in regras))
-        self.assertTrue(any("opacity: 0" in x and "pointer-events: none" in x for x in regras), "escondido, não pega o clique da mensagem de baixo")
+        self.assertTrue(any("opacity: 0" in x and "pointer-events: none" in x for x in regras), "escondido, não pega clique")
+        self.assertTrue(all(".com-dist-fora" in x for x in regras if "position: absolute" in x), "só flutua onde a margem guardou o lugar dele")
         self.assertTrue(any(":focus-within" in x and "transition: none" in x for x in regras), "com o foco, aparece na hora")
         self.assertFalse(any("display" in x or "visibility" in x for x in regras), "escondido de outro jeito, o Tab pularia o botão")
 

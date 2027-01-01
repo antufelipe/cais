@@ -1533,7 +1533,10 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "cmpDestinoAba": "Esta aba",
   "cmpDestinoAbaSub": "só a conversa desta aba",
   "cmpDestinoGrupo": "Todas do grupo ({n})",
-  "cmpDestinoLista": "{n} abas escolhidas",
+  "cmpDestinoLista": {
+    "=1": "1 aba escolhida",
+    "other": "{n} abas escolhidas"
+  },
   "cmpDestinoCab": "Enviar para",
   "cmpDestinoUsarLista": "Usar as abas marcadas",
   "cmpDicaPermissao": "Aguardando sua resposta no cartão acima (Esc leva o foco para ele)",
@@ -1542,7 +1545,10 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "cmpDicaEncerrado": "Conversa encerrada",
   "cmpSemConexao": "Sem conexão com o terminal desta aba",
   "cmpAbaEncerrada": "\"{aba}\" está encerrada: nada enviado para ela",
-  "cmpEnviadoVarias": "Enviado para {n} abas",
+  "cmpEnviadoVarias": {
+    "=1": "Enviado para 1 aba",
+    "other": "Enviado para {n} abas"
+  },
   "cmpEnviadoFalta": {
     "=1": "1 aba não recebeu: {abas}",
     "other": "{n} abas não receberam: {abas}"
@@ -1708,6 +1714,12 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
     "other": "Repetir só as {n} que falharam"
   },
   "distRecomecar": "Começar de novo",
+  "distRecomecarTitulo": "Começar de novo?",
+  "distRecomecarMsg": {
+    "=1": "1 linha está em “Confira a aba” e pode ter chegado. Se você a enviar de novo, a aba pode receber o mesmo pedido duas vezes.",
+    "other": "{n} linhas estão em “Confira a aba” e podem ter chegado. Se você as enviar de novo, as abas podem receber o mesmo pedido duas vezes."
+  },
+  "distRecomecarOk": "Começar mesmo assim",
   "distVaiJa": "vai em instantes",
   "distSit_mandando": "Conferindo a aba…",
   "distSit_fila": "Na fila",
@@ -1736,7 +1748,7 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "distSem_outro_projeto": "a aba é de outro Projeto",
   "distSem_removida": "você tirou a linha da fila",
   "distSem_erro": "escolha outra aba",
-  "distReaberta": "Parte desta lista já foi. A instrução e o que você mudou nas linhas não ficam guardados: para as que faltam, escreva de novo.",
+  "distReaberta": "Parte desta lista já foi. Nas já enviadas aparece o texto original da lista; a aba recebe o que você enviou. A instrução e o que você mudou nas linhas não ficam guardados: para as que faltam, escreva de novo.",
   "distForaDaJanela": "Aba que não está nesta janela",
   "distTirar": "Tirar da fila",
   "distIrAba": "Ir para a aba",
