@@ -306,12 +306,24 @@ class AssuntosTests(BaseTorre):
         self.assertEqual(self.cli.get("/api/torre").json()["assuntos"][0]["coluna"], "andando")
         self.chegou(mid)
         self.assertFalse(self.cli.get("/api/torre").json()["assuntos"][0]["pergunta"])
+        self.assunto(assunto="a", pergunta="Qual?")
+        self.assertFalse(self.cli.get("/api/torre").json()["assuntos"][0]["resposta_incerta"], "a mesma pergunta, feita de novo, começa limpa")
+
+    def test_o_aviso_vai_embora_com_a_pergunta(self):
+        ver = lambda: [self.cli.get("/api/torre").json()["assuntos"][0][k] for k in ("pergunta", "resposta_incerta")]  # noqa: E731
+        aid = self.respondida_sem_confirmar()
+        self.assunto(assunto="a", proximo="Outra coisa do cartão")
+        self.assertEqual(ver(), ["Qual?", True], "mexer no resto do cartão não tira o aviso")
+        self.cli.patch(f"/api/assuntos/{aid}", json={"respondida": True})
+        self.assunto(assunto="a", pergunta="Qual?")
+        self.assertEqual(ver(), ["Qual?", False])
 
     def test_chave_estranha_ou_erro_no_cartao_nao_param_a_fila(self):
         fila, avisos = self.app.state.fila, []
         self.assunto(assunto="a", titulo="Tema", pergunta="Qual?")
         for chave in ("as-abcdefgh", "as-1-xyz-12345678", "as-" + "9" * 40, "as-1-0123456789abcdef-1234567", "outra-coisa-1"):
-            fila.ao_chegar({"chave": chave, "tid": self.tid})
+            for confirmada in (True, False):
+                fila.ao_chegar({"chave": chave, "tid": self.tid}, confirmada)
             self.chegou(fila.por(self.tid, "oi", chave=chave)["id"])
         self.assertEqual(self.cli.get("/api/torre").json()["assuntos"][0]["pergunta"], "Qual?")
         with mock.patch.object(fila, "ao_chegar", side_effect=ValueError("x")), mock.patch.object(hook, "_log_excecao") as log, \

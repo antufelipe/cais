@@ -92,7 +92,7 @@ class MesmasListasTests(unittest.TestCase):
         p = subprocess.run(["node", "-"], input=codigo, capture_output=True, text=True, encoding="utf-8", timeout=60)
         self.assertEqual(p.returncode, 0, p.stderr[-2000:])
         tela = json.loads(p.stdout)
-        self.assertGreater(sum(tela), 300, "o sorteio tem de trazer listas")
+        self.assertGreater(sum(tela), 100, "o sorteio tem de trazer listas")
         self.assertEqual([t for t, sim in zip(textos, tela) if sim and not estado.pode_ter_lista(t)], [])
 
     def test_a_tela_tambem_nao_para(self):

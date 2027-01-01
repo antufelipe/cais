@@ -87,7 +87,7 @@ class Fila:
         self.livre_desde: dict[str, float] = {}
         self.envios: dict[int, dict[str, Any]] = {}  # id → {marca, em, reenter}: só da mensagem "enviando"
         self.fins: OrderedDict[str, dict[str, Any]] = OrderedDict()  # chave → {situacao, tid}
-        self.ao_chegar: Callable[[dict[str, Any]], None] | None = None  # a mensagem com chave chegou, e o agente confirmou (co/torre.py)
+        self.ao_chegar: Callable[[dict[str, Any], bool], None] | None = None  # a mensagem com chave saiu para o agente; ele confirmou? (co/torre.py)
         self._trava = threading.RLock()
         self._acordar = threading.Event()
         self._parar = threading.Event()
@@ -119,11 +119,6 @@ class Fila:
                 m = self.fins.get(chave) or self.st()._one("SELECT 0 AS id, tid, situacao, NULL AS motivo FROM distribuicoes "
                                                            "WHERE chave = ? AND situacao IS NOT NULL", (chave,))
             return dict(m) if m else None
-
-    def incertas(self) -> list[str]:
-        """As chaves das mensagens que saíram da fila sem o agente confirmar."""
-        with self._trava:
-            return [c for c, x in self.fins.items() if x["situacao"] == INCERTA]
 
     def _fim(self, m: dict[str, Any], situacao: str) -> None:
         """Chamar com a trava, junto do DELETE: entregue e tirada pelo usuário somem da tabela do mesmo jeito."""
@@ -328,9 +323,9 @@ class Fila:
             self._exec("DELETE FROM fila_mensagens WHERE id = ?", (m["id"],))
             self._fim(m, ENTREGUE if confirmado else INCERTA)  # sem o hook, há turno rodando mas não se sabe de qual pedido
             self.envios.pop(m["id"], None)
-            if confirmado and m["chave"] and self.ao_chegar:
+            if m["chave"] and self.ao_chegar:
                 try:
-                    self.ao_chegar(m)
+                    self.ao_chegar(m, confirmado)
                 except Exception:  # noqa: BLE001 — a mensagem já saiu da fila: a tela tem de saber, com ou sem isto
                     from . import hook
                     hook._log_excecao()

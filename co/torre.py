@@ -278,6 +278,7 @@ class Assuntos:
 
     def __init__(self, st: Callable[[], Any]) -> None:
         self.st = st
+        self.incertas: set[int] = set()  # cartões cuja pergunta recebeu uma resposta que o agente não confirmou
 
     def _um(self, sql: str, args: tuple) -> dict[str, Any] | None:
         r = self.st()._one(sql, args)
@@ -366,6 +367,8 @@ class Assuntos:
             conn.execute(f"UPDATE assuntos SET {', '.join(f'{c} = ?' for c in mudou)}, atualizado_em = ? WHERE id = ?",
                          (*valores, agora, atual["id"]))
             conn.commit()
+            if "pergunta" in mudou:
+                self.incertas.discard(atual["id"])
         return self.um(atual["id"])  # type: ignore[return-value]
 
     def respondida(self, aid: int, pergunta: str) -> bool:
@@ -374,12 +377,15 @@ class Assuntos:
         n = conn.execute("UPDATE assuntos SET pergunta = NULL, opcoes = '[]', atualizado_em = ? WHERE id = ? AND pergunta = ?",
                          (estado.iso(time.time()), aid, pergunta)).rowcount
         conn.commit()
+        if n:
+            self.incertas.discard(aid)
         return n > 0
 
     def apagar(self, aid: int) -> bool:
         conn = self.st().conn
         n = conn.execute("DELETE FROM assuntos WHERE id = ?", (aid,)).rowcount
         conn.commit()
+        self.incertas.discard(aid)
         return n > 0
 
     def da_ponte(self, *, sid: str, hub_id: int | None, tid: str, cartoes: list[Any], completo: bool) -> bool:
@@ -622,18 +628,16 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
         vivos = {x.tid for x in terms if not x.encerrado}
         lista = []
         respostas = _respostas_na_fila()
-        incertas = {_pergunta_da_chave(c) for c in app.state.fila.incertas()}
         nomes_bots = {SID_BOT + m["agente_id"]: m["nome"] for m in st()._all("SELECT agente_id, nome FROM membros_externos")}
         for a in assuntos.listar():
             dona = por_sessao.get(a["session_id"]) or (a["tid"] if a["tid"] in vivos else None)
             if tid and dona != tid:
                 continue
             upd = estado._ts(a["atualizado_em"]) or 0
-            chave = _chave_resposta(a) if a["coluna"] == "voce" else None
-            m = respostas.get(chave)
+            m = respostas.get(_chave_resposta(a)) if a["coluna"] == "voce" else None
             if m and not m["presa"]:
                 a["coluna"] = "andando"  # respondida, e a resposta a caminho: já não espera você
-            lista.append({**a, "tid": dona, "resposta": m, "resposta_incerta": chave is not None and chave in incertas, "projeto": hubs.get(a["hub_id"]),
+            lista.append({**a, "tid": dona, "resposta": m, "resposta_incerta": bool(a["pergunta"]) and a["id"] in assuntos.incertas, "projeto": hubs.get(a["hub_id"]),
                           "bot": {"agente_id": a["session_id"][len(SID_BOT):], "nome": nomes_bots.get(a["session_id"]) or "OpenBot"}
                           if a["origem"] == "openbot" else None,
                           "talvez_respondida": bool(a["pergunta"] and dona and a["origem"] != "openbot" and ultimo_prompt.get(dona, 0) > upd + 2)})
@@ -725,13 +729,18 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
                                "texto": m["texto"].partition("] ")[2] or m["texto"]}
         return r
 
-    def _resposta_chegou(m: dict[str, Any]) -> None:
+    def _resposta_chegou(m: dict[str, Any], confirmada: bool) -> None:
         pergunta = _pergunta_da_chave(m["chave"])
         if pergunta is None:
             return
         a = assuntos.um(int(pergunta.split("-")[1]))
-        if a is None or not a["pergunta"] or _chave_resposta(a) != pergunta or not assuntos.respondida(a["id"], a["pergunta"]):
+        if a is None or not a["pergunta"] or _chave_resposta(a) != pergunta:
             return  # apagado, ou o agente já fez outra pergunta
+        if not confirmada:
+            assuntos.incertas.add(a["id"])
+            return
+        if not assuntos.respondida(a["id"], a["pergunta"]):
+            return  # outra pergunta, feita neste instante
         _op(a, {"op": "respondida"})
         _publicar(m["tid"])
 
