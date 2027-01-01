@@ -231,7 +231,7 @@ const Compositor = (() => {
     const rot = tx(modo ? `cmpModo_${modo}` : "cmpModo");
     c.bModo.dataset.modo = modo || "";
     c.bModo.replaceChildren(icone(modo === "plano" ? "eye" : modo === "editar" ? "edit" : modo === "auto" || modo === "naoperguntar" ? "play" : modo === "bypass" ? "alert" : "check-circle"), el("span", {}, rot));
-    c.bModo.title = tx("cmpModoTitulo", { modo: rot });
+    c.bModo.title = modo ? tx("cmpModoTitulo", { modo: rot }) : tx("cmpModoTituloSem"); // ainda não se leu qual: o rótulo já é "Modo de permissão"
     c.bModo.setAttribute("aria-label", c.bModo.title);
     c.bModelo.replaceChildren(icone("cpu"), el("span", {}, modelo || tx("cmpModelo")));
     c.bModelo.setAttribute("aria-label", `${tx("cmpModeloTitulo")}: ${modelo || "?"}`);
@@ -314,6 +314,7 @@ const Compositor = (() => {
     pintarDica(t);
     Chat.aoAtualizar(t);
     pintarFila(t);
+    pintarPopFila(t);
   }
 
   // ---- envio --------------------------------------------------------------------------------------
@@ -517,7 +518,7 @@ const Compositor = (() => {
   function motivoDaFila(t, m) {
     if (m.situacao === "enviando") return tx("filaEnviando");
     if (m.motivo === "limite") return tx("filaMotivo_limite", { hora: horaDaVolta(t.info.limite_volta_em) });
-    return tx(m.motivo ? `filaMotivo_${m.motivo}` : "filaMotivo_ocupada");
+    return tx(m.motivo ? `filaMotivo_${m.motivo}` : "distVaiJa"); // sem motivo, nada a segura
   }
 
   async function acaoDaFila(t, metodo, sufixo, corpo) {
@@ -526,20 +527,20 @@ const Compositor = (() => {
     finally { sincronizarTerminais().catch(() => {}); }
   }
 
-  /** A fila da aba (compositor e Modo Torre usam a mesma lista). `editar(texto)`: para onde vai o texto ao editar. */
-  function linhasDaFila(t, editar) {
-    const itens = t.info.fila || [];
+  /** A fila da aba (compositor, cabeçalho e Modo Torre usam a mesma lista). `editar(texto)`: para onde vai o texto ao editar.
+   *  `itens`: só estas, quando o resto já está à vista noutro cartão. */
+  function linhasDaFila(t, editar, itens = t.info.fila || []) {
     if (!itens.length) return [];
     const retidas = itens.some((m) => m.situacao === "retida");
     const linhas = itens.map((m, i) => {
       const enviando = m.situacao === "enviando";
-      const botao = (rot, fn, classe = "") => el("button", { class: `cmp-fila-ac ${classe}`.trim(), type: "button", disabled: enviando, onclick: fn }, rot);
+      const botao = (rot, fn, classe = "", dica) => el("button", { class: `cmp-fila-ac ${classe}`.trim(), type: "button", disabled: enviando, title: dica, onclick: fn }, rot);
       return el("div", { class: "cmp-fila-item", "data-situacao": m.situacao },
         el("span", { class: "cmp-fila-n" }, String(i + 1)),
         m.de ? el("span", { class: "cmp-fila-de", title: tx("filaDeBot") }, icone("plug")) : null,
-        el("span", { class: "cmp-fila-txt", title: m.texto }, m.texto.replace(/\s+/g, " ").slice(0, 160)),
+        el("span", { class: "cmp-fila-txt", title: m.texto }, m.texto.replace(/\s+/g, " ") + (m.cortada ? "…" : "")),
         i === 0 || m.situacao !== "espera" ? el("span", { class: "cmp-fila-mot" }, motivoDaFila(t, m)) : null,
-        botao(tx("filaEnviarJa"), () => acaoDaFila(t, "POST", `/${m.id}/agora`)),
+        botao(tx("filaEnviarJa"), () => acaoDaFila(t, "POST", `/${m.id}/agora`), "", tx("filaEnviarJaDica")),
         editar && !m.de ? botao(tx("filaEditar"), async () => {
           const inteiras = await acaoDaFila(t, "GET", "");
           const x = (inteiras || []).find((y) => y.id === m.id);
@@ -560,17 +561,79 @@ const Compositor = (() => {
     const sig = JSON.stringify([t.info.fila || [], t.info.limite_volta_em, idiomaAtual()]);
     if (sig === c.sigFila) return;
     c.sigFila = sig;
-    c.fila.replaceChildren(...linhasDaFila(t, !Chat.pode(t) && !Chat.ligado(t) ? null : (texto) => {
-      if (!Chat.ligado(t)) Chat.alternar(t, true); // editar é na caixa, e ela mora no Chat
-      c.texto.value = c.texto.value.trim() ? `${texto}\n${c.texto.value}` : texto;
-      autoAltura(t);
-      pintarEnviar(t);
-      c.texto.focus();
-    }));
+    c.fila.replaceChildren(...linhasDaFila(t, editarNaCaixa(t)));
     c.fila.hidden = !(t.info.fila || []).length;
     aplicarVisivel(t);
     requestAnimationFrame(() => { if (t.cmp === c) autoAltura(t); });
   }
+
+  /** Para onde vai o texto de "Editar": a caixa, que mora no Chat. null = esta aba não tem Chat. */
+  function editarNaCaixa(t) {
+    if (!Chat.pode(t) && !Chat.ligado(t)) return null;
+    return (texto) => {
+      const c = t.cmp;
+      if (!Chat.ligado(t)) Chat.alternar(t, true);
+      c.texto.value = c.texto.value.trim() ? `${texto}\n${c.texto.value}` : texto;
+      autoAltura(t);
+      pintarEnviar(t);
+      c.texto.focus();
+    };
+  }
+
+  // ---- a fila com a aba no terminal: "1 na fila" no cabeçalho, e a lista num painel por cima ----------
+  // Por cima, e não embaixo do terminal: abrir espaço mudaria a altura dele a cada mensagem que entra e sai.
+  let popFila = null; // { no, tid, sig }
+
+  function botaoDaFila(t) {
+    const n = (t.info.fila || []).length;
+    if (!n || Chat.ligado(t)) return null; // no Chat a lista já está em cima da caixa
+    const rot = txp("filaN", n);
+    return el("button", { class: "btn btn-sm ps-fila", type: "button", title: tx("filaVerDica"), "aria-haspopup": "dialog", "aria-label": `${rot}. ${tx("filaVerDica")}`,
+      onclick: () => { if (popFila?.tid === t.info.tid) fecharPopFila(); else abrirPopFila(t); } }, icone("inbox"), el("span", { class: "ps-fila-n" }, String(n)), el("span", { class: "ps-fila-rot" }, tx("filaNaFila")));
+  }
+
+  function abrirPopFila(t) {
+    fecharMenuContexto(false);
+    fecharPopTunel(false);
+    fecharPopFila(false);
+    const no = el("div", { class: "tun-pop fila-pop", role: "dialog", "aria-modal": "false", "aria-labelledby": "fila-pop-titulo", tabindex: "-1" });
+    no.addEventListener("keydown", (ev) => teclasDoPop(ev, fecharPopFila));
+    document.body.append(no);
+    popFila = { no, tid: t.info.tid, sig: "" };
+    pintarPopFila(t);
+    no.focus({ preventScroll: true });
+  }
+
+  function pintarPopFila(t) {
+    if (popFila?.tid !== t.info.tid) return;
+    const itens = t.info.fila || [];
+    if (!itens.length || Chat.ligado(t)) { fecharPopFila(); return; }
+    const sig = JSON.stringify([itens, t.info.limite_volta_em, idiomaAtual()]), no = popFila.no;
+    if (sig === popFila.sig) return;
+    popFila.sig = sig;
+    const dentro = no.contains(document.activeElement);
+    const editar = editarNaCaixa(t);
+    const [cab, ...linhas] = linhasDaFila(t, editar && ((texto) => { fecharPopFila(false); editar(texto); }));
+    cab.firstChild.replaceWith(el("h2", { id: "fila-pop-titulo" }, tx("filaPopTitulo"), el("span", { class: "contador" }, String(itens.length))));
+    cab.append(el("button", { class: "btn-icone btn-icone-sm", type: "button", "aria-label": tx("fechar2"), title: tx("fechar2"), onclick: () => fecharPopFila() }, icone("x")));
+    no.replaceChildren(cab, el("div", { class: "fila-pop-lista" }, ...linhas));
+    encaixarPop(no, t.passe.querySelector(".ps-fila") || t.passe);
+    if (dentro && !no.contains(document.activeElement)) no.focus({ preventScroll: true });
+  }
+
+  function fecharPopFila(foco = true) {
+    const p = popFila;
+    if (!p) return;
+    popFila = null;
+    p.no.remove();
+    const t = estado.terminais.get(p.tid);
+    if (!foco || !t) return;
+    const b = (t.info.fila || []).length && !Chat.ligado(t) && t.passe.querySelector(".ps-fila");
+    if (b) b.focus({ preventScroll: true });
+    else if (!Chat.ligado(t)) focarTerminalDe(t); // saiu a última: o botão vai sumir com ela
+  }
+  document.addEventListener("pointerdown", (ev) => { if (popFila && !ev.target.closest?.(".fila-pop, .ps-fila, .menu, dialog")) fecharPopFila(false); }, true);
+  window.addEventListener("resize", () => { const t = popFila && estado.terminais.get(popFila.tid); if (t) encaixarPop(popFila.no, t.passe.querySelector(".ps-fila") || t.passe); });
 
   // ---- histórico ----------------------------------------------------------------------------------
   function guardarHistorico(texto) {
@@ -872,11 +935,13 @@ const Compositor = (() => {
     let rot;
     if (c.destinoModo === "grupo") {
       const g = grupoDaAba(t.info.tid);
-      rot = tx("cmpDestinoGrupo", { n: g ? membrosVivos(g).length : 1 });
+      rot = tx("cmpDestinoOGrupo", { n: g ? membrosVivos(g).length : 1 });
     } else if (c.destinoModo === "lista") rot = txp("cmpDestinoLista", c.destinoTids.length);
-    else rot = tx("cmpDestinoAba");
-    c.destino.replaceChildren(icone("tunel"), el("span", {}, rot));
+    else rot = tx("cmpDestinoEstaAba");
+    c.destino.replaceChildren(icone("tunel"), el("span", {}, tx("cmpDestinoPara", { destino: rot })), icone("chevron-down", "ic cmp-seta"));
     c.destino.classList.toggle("multi", c.destinoModo !== "aba");
+    c.destino.title = `${tx("cmpDestinoTitulo")}\n${tx("cmpDestinoPara", { destino: rot })}`;
+    c.destino.setAttribute("aria-label", c.destino.title.replace("\n", ". "));
   }
 
   function abrirDestino(t) {
@@ -890,14 +955,19 @@ const Compositor = (() => {
     ].filter(Boolean);
     const marcadas = new Set(c.destinoModo === "lista" ? c.destinoTids : [t.info.tid]);
     const caixas = [];
-    for (const o of estado.terminais.values()) {
-      if (!o.info.vivo) continue;
+    // as do mesmo Projeto primeiro, e o Projeto escrito em todas: o título sozinho não diz de onde a aba é
+    const abas = [...estado.terminais.values()].filter((o) => o.info.vivo);
+    for (const o of [...abas.filter((o) => o.info.hub_id === t.info.hub_id), ...abas.filter((o) => o.info.hub_id !== t.info.hub_id)]) {
       const cb = el("input", { type: "checkbox", value: o.info.tid });
       cb.checked = marcadas.has(o.info.tid);
       caixas.push(cb);
-      itens.push({ no: el("label", { class: "cmp-item cmp-item-cb" }, cb,
-        el("span", { class: "cmp-item-rot" }, o.info.titulo_sessao || o.info.titulo),
-        el("span", { class: "cmp-item-sub" }, o.info.modo === "shell" ? tx("cmpTerminal") : nomeAgente(o))), escolher: null });
+      const nome = o.info.titulo_sessao || o.info.titulo, projeto = o.info.hub_nome || "", quem = o.info.modo === "shell" ? tx("cmpTerminal") : nomeAgente(o);
+      const no = el("label", { class: "cmp-item cmp-item-cb cmp-item-aba", title: [nome, projeto, quem].filter(Boolean).join("\n") }, cb,
+        el("span", { class: "cmp-item-rot" }, nome, o === t ? el("span", { class: "cmp-item-eu" }, tx("distEstaAba")) : null),
+        el("span", { class: "cmp-item-proj" }, el("span", { class: "pt-cor", "aria-hidden": "true" }), el("span", { class: "cmp-item-hub" }, projeto)),
+        el("span", { class: "cmp-item-sub" }, quem));
+      pintarCorProjeto(no, corDaAba(o));
+      itens.push({ no, escolher: null });
     }
     const ok = el("button", { class: "cmp-btn", type: "button" }, icone("check"), tx("cmpDestinoUsarLista"));
     ok.addEventListener("click", () => {
@@ -939,7 +1009,7 @@ const Compositor = (() => {
   }
 
   return { carregar, montar, aplicarVisivel, focar, visivel, aoAtualizar, receberAnexo, aoFechar, salvar, tecla, livre, comando, preencher,
-    dialogoAberto, linhasDaFila, novaChave, pintar: pintarDica, retraduzir: (t) => { if (t.cmp) { delete t.cmp.bEnviar.dataset.parar; pintarDestino(t); pintarDica(t); } }, alternarChat: (t, forcar) => Chat.alternar(t, forcar),
+    dialogoAberto, linhasDaFila, motivoDaFila, botaoDaFila, novaChave, pintar: pintarDica, retraduzir: (t) => { if (t.cmp) { delete t.cmp.bEnviar.dataset.parar; pintarDestino(t); pintarDica(t); } }, alternarChat: (t, forcar) => Chat.alternar(t, forcar),
     get prefs() { return prefs; }, get carregado() { return carregado; } };
 })();
 

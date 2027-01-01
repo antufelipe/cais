@@ -1567,6 +1567,12 @@ function pedidoDe(texto) {
   if (plugin) return { rot: `${plugin[1]}:`, texto: s.slice(plugin[0].length), seu: false };
   return { rot: tx("bordoVoce"), texto: s, seu: true };
 }
+/** Uma mensagem sua que ainda vai chegar ao agente desta aba. A retida não vai sozinha, nem o que espera atrás dela; a de um
+ *  bot não é sua. */
+const aCaminho = (t) => {
+  const minhas = (t.info.fila || []).filter((m) => !m.de);
+  return minhas.find((m) => m.situacao === "enviando") || (minhas.some((m) => m.situacao === "retida") ? null : minhas[0]) || null;
+};
 const turnoCortado = (t) => !!t.info.cortado && !t.info.dispensado && !claudeSaiu(t);
 
 function rotuloEstado(t, k = codigoPartida(t)) {
@@ -1732,7 +1738,7 @@ function pintarPartida(li, t, k) {
   const painel = painelDe(i.tid);
   const g = grupoDaAba(i.tid);
   const cor = corDaAba(t);
-  const sig = JSON.stringify([k, rotulo, titulo, i.hub_nome, tempo, i.cli, i.modo, i.cli_nome, estado.abaAtiva === i.tid, painel, detalheDe(i), faltaResposta(t) && i.pergunta.texto, g?.nome ?? null, g?.destacado ?? null, cor.e, cor.c, sigSubagentes(t), sigTunel(t), i.segundo_plano?.shells || 0, idiomaAtual(), window.BotsAba?.sig(t), i.choques || 0]);
+  const sig = JSON.stringify([k, rotulo, titulo, i.hub_nome, tempo, i.cli, i.modo, i.cli_nome, estado.abaAtiva === i.tid, painel, detalheDe(i), faltaResposta(t) && i.pergunta.texto, g?.nome ?? null, g?.destacado ?? null, cor.e, cor.c, sigSubagentes(t), sigTunel(t), i.segundo_plano?.shells || 0, idiomaAtual(), window.BotsAba?.sig(t), i.choques || 0, i.fila]);
   if (b.dataset.sig === sig) return;
   pintarCorProjeto(b, cor);
   pintarTunelPartida(li, t);
@@ -1754,6 +1760,7 @@ function pintarPartida(li, t, k) {
   $(".pt-titulo", b).textContent = titulo;
   // projeto (com o quadradinho da cor dele) · grupo da aba — clicar leva ao grupo certo; ↳ subagente rodando; ⧉ n em 2º plano
   const sub = chipsSubagentes(t, "pt-sub");
+  const naFila = i.fila?.length ? txp("filaN", i.fila.length) : ""; // pedidos esperando o agente; os recados do túnel têm o balão deles
   $(".pt-projeto", b).replaceChildren(...[
     el("span", { class: "pt-cor", "aria-hidden": "true" }),
     el("span", { class: "pt-hub" }, i.hub_nome || ""),
@@ -1761,6 +1768,7 @@ function pintarPartida(li, t, k) {
     sub,
     turnoCortado(t) ? el("span", { class: "pt-cortado" }, tx("rotEstCortado")) : null,
     faltaResposta(t) ? el("span", { class: "pt-cortado", title: i.pergunta.texto }, tx("rotEstPergunta")) : null,
+    naFila ? el("span", { class: "pt-fila" }, naFila) : null,
     window.BotsAba?.rostos(t),
     seloChoque(t),
     seloSegundoPlano(t, "pt-plano")].filter(Boolean));
@@ -1768,7 +1776,7 @@ function pintarPartida(li, t, k) {
   const agente = i.modo === "shell" ? tx("terminal") : nomeAgente(t);
   const noGrupo = g ? tx("noGrupo", { nome: g.nome }) : "";
   const subTxt = textoSubagentes(t);
-  const planoTxt = textoSegundoPlano(t);
+  const planoTxt = [naFila, textoSegundoPlano(t)].filter(Boolean).join(", ");
   b.title = `${titulo}\n${rotulo}${desdeDaAba(t) ? tx("desde", { dataAbsoluta: dataAbsoluta(desdeDaAba(t)) }) : ""}\n${agente}${i.hub_nome ? ` · ${i.hub_nome}` : ""}${noGrupo ? ` · ${noGrupo}` : ""}${subTxt ? `\n${subTxt}` : ""}${planoTxt ? `\n${planoTxt}` : ""}${detalheDe(i) ? `\n${detalheDe(i)}` : ""}`;
   b.setAttribute("aria-label", `${titulo}, ${rotulo}${tempo && tempo !== tx("agora") ? ` ${tx("haTempo", { tempo })}` : ""}, ${agente}${i.hub_nome ? `, ${i.hub_nome}` : ""}${noGrupo ? `, ${noGrupo}` : ""}${subTxt ? `, ${subTxt}` : ""}${planoTxt ? `, ${planoTxt}` : ""}${painel >= 0 ? tx("painel", { v: painel + 1 }) : ""}`);
 }
@@ -1778,7 +1786,7 @@ function renderPartidas() {
   if (!ul) return;
   const itens = partidasOrdenadas();
   const sig = JSON.stringify([estado.abaAtiva, grade.modo, grade.paineis, assinaturaGrupos(), idiomaAtual(),
-    itens.map(({ t, k }) => [t.info.tid, k, rotuloEstado(t, k), tituloPartida(t), t.info.hub_nome, tempoCurto(desdeDaAba(t)), t.info.cli, t.info.modo, detalheDe(t.info), corDaAba(t).e, sigSubagentes(t), sigTunel(t), t.info.segundo_plano?.shells || 0, window.BotsAba?.sig(t), t.info.choques || 0, faltaResposta(t) && t.info.pergunta.texto])]);
+    itens.map(({ t, k }) => [t.info.tid, k, rotuloEstado(t, k), tituloPartida(t), t.info.hub_nome, tempoCurto(desdeDaAba(t)), t.info.cli, t.info.modo, detalheDe(t.info), corDaAba(t).e, sigSubagentes(t), sigTunel(t), t.info.segundo_plano?.shells || 0, window.BotsAba?.sig(t), t.info.choques || 0, faltaResposta(t) && t.info.pergunta.texto, t.info.fila])]);
   if (sig === estado.assinaturaPartidas) return;
   estado.assinaturaPartidas = sig;
   $("#partidas-vazia").hidden = itens.length > 0;
@@ -5506,7 +5514,7 @@ async function sincronizarTerminaisAgora() {
       || JSON.stringify(antes.subagentes_ativos ?? []) !== JSON.stringify(info.subagentes_ativos ?? [])
       || JSON.stringify(antes.segundo_plano ?? null) !== JSON.stringify(info.segundo_plano ?? null)
       || JSON.stringify(antes.pergunta ?? null) !== JSON.stringify(info.pergunta ?? null)
-      || JSON.stringify(antes.fila ?? []) !== JSON.stringify(info.fila ?? [])
+      || JSON.stringify([antes.fila ?? [], antes.respondendo ?? null, antes.lista ?? null]) !== JSON.stringify([info.fila ?? [], info.respondendo ?? null, info.lista ?? null])
       || JSON.stringify([antes.bots ?? [], antes.bots_passaram ?? [], antes.choques ?? 0]) !== JSON.stringify([info.bots ?? [], info.bots_passaram ?? [], info.choques ?? 0])
       || sigTunelInfo(antes) !== sigTunelInfo(info);
     t.info = info;
@@ -9016,6 +9024,7 @@ function duracaoCurta(iso) {
 }
 
 async function carregarContextoAba(t, { forcar = false } = {}) {
+  window.Distribuir?.acompanhar(t); // a aba que acabou de ficar à vista
   if (gaveta.aberta && estado.abaAtiva === t.info.tid) return carregarBordo(t, { forcar }); // uma requisição por ciclo
   return carregarArquivosAba(t, { forcar });
 }
@@ -9076,7 +9085,7 @@ function pintarPasse(t) {
   const rotEst = rotuloEstado(t, k);
   const detN1 = ehN1(k) ? detalheCurto(t, 140) : "";
   const sp = i.segundo_plano || null;
-  const sig = JSON.stringify([k, rotEst, detN1, sp?.subagentes || 0, sp?.shells || 0, textoSegundoPlano(t), shell, i.cli, i.cli_nome, hub?.nome, hub?.pasta, branch, modelo, custo, duracao, nArq, ler, bordo.aberto, g?.layout ?? "1", g?.id ?? null, semGpu, idiomaAtual(), sigSubagentes(t), sigTunel(t), abaLigavel(t), podeChat, chatOn, window.BotsAba?.sig(t)]);
+  const sig = JSON.stringify([k, rotEst, detN1, sp?.subagentes || 0, sp?.shells || 0, textoSegundoPlano(t), shell, i.cli, i.cli_nome, hub?.nome, hub?.pasta, branch, modelo, custo, duracao, nArq, ler, bordo.aberto, g?.layout ?? "1", g?.id ?? null, semGpu, idiomaAtual(), sigSubagentes(t), sigTunel(t), abaLigavel(t), podeChat, chatOn, window.BotsAba?.sig(t), (i.fila || []).length, window.Distribuir?.sigDoTopo(t)]);
   if (p.dataset.sig === sig) return;
   p.dataset.sig = sig;
 
@@ -9144,6 +9153,9 @@ function pintarPasse(t) {
     // túnel: fila desta aba e selos dos canais — no canhoto, que nunca é cortado quando o painel estreita
     !shell && (pendentesDaAba(t) || canaisDaAba(t).length)
       ? el("span", { class: "ps-tunel" }, contadorTunel(t, "ps-tun-n"), ...canaisDaAba(t).map((c) => seloCanal(t, c))) : null,
+    // o que esta aba tem para você ver sem abrir o Chat: pedidos na fila e a lista da última resposta
+    typeof Compositor !== "undefined" ? Compositor.botaoDaFila(t) : null,
+    window.Distribuir?.botaoDoTopo(t),
     semGpu ? el("span", { class: "ps-dom", title: tx("gpuIndisponivelDom"), "aria-label": tx("gpuIndisponivelDom") }, "DOM") : null,
     hub ? botaoPasse("code", tx("abrirProjetoVsCode"), () => abrirExterno("vscode", hub.pasta), { class: "btn-icone btn-icone-xs ps-acao ps-sec" }) : null,
     hub ? botaoPasse("folder", tx("abrirPastaExplorer"), () => abrirExterno("pasta", hub.pasta), { class: "btn-icone btn-icone-xs ps-acao ps-sec" }) : null,
@@ -10775,6 +10787,12 @@ function posicionarPopTunel() {
     const alvo = t && ($(".tun-n", t.passe) || (t.host.classList.contains("ativo") ? t.passe : null) || $(`#partidas-lista li[data-tid="${CSS.escape(p.tid)}"]`));
     r = alvo?.getBoundingClientRect() || { left: innerWidth / 2 - 180, right: innerWidth / 2 + 180, top: 120, bottom: 120 };
   }
+  encaixarPop(pop, r);
+}
+
+/** Painel solto embaixo de `alvo` (um nó ou o retângulo dele), sem sair da janela. */
+function encaixarPop(pop, alvo) {
+  const r = alvo.getBoundingClientRect ? alvo.getBoundingClientRect() : alvo;
   const w = pop.offsetWidth, h = pop.offsetHeight, m = 8;
   let x = r.left, y = r.bottom + 6;
   if (x + w > innerWidth - m) x = Math.max(m, r.right - w);
@@ -10879,8 +10897,10 @@ async function entregarTodasTunel(tid) {
   toast(ok ? txp("tunelEntreguesN", ok, { aba: rotuloMembro(tid) }) : tx("tunelNenhumaEntregue"), ok ? "ok" : "aviso", { duracao: 3200 });
 }
 
-$("#tun-pop").addEventListener("keydown", (ev) => {
-  if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); fecharPopTunel(true); return; }
+$("#tun-pop").addEventListener("keydown", (ev) => teclasDoPop(ev, fecharPopTunel));
+/** Esc fecha; Tab dá a volta dentro do painel. */
+function teclasDoPop(ev, fechar) {
+  if (ev.key === "Escape") { ev.preventDefault(); ev.stopPropagation(); fechar(true); return; }
   if (ev.key === "Tab") {
     const focaveis = $$("button:not([disabled]), [href], input, textarea, [tabindex='0']", ev.currentTarget).filter((x) => x.offsetParent !== null);
     if (!focaveis.length) return;
@@ -10888,7 +10908,7 @@ $("#tun-pop").addEventListener("keydown", (ev) => {
     if (ev.shiftKey && i <= 0) { ev.preventDefault(); focaveis[focaveis.length - 1].focus(); }
     else if (!ev.shiftKey && i === focaveis.length - 1) { ev.preventDefault(); focaveis[0].focus(); }
   }
-});
+}
 document.addEventListener("pointerdown", (ev) => {
   if (!tunel.pop || ev.target.closest?.("#tun-pop, .tun-n, .menu, dialog")) return;
   fecharPopTunel(false);

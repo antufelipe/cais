@@ -18,6 +18,8 @@ Open it with the **Tower** button at the top right or **Ctrl+Shift+L**. **Esc** 
 
 A permission can also be answered in the terminal. The first answer wins.
 
+After you answer a question, its card says **Answer sent**, with your text, until the agent gets it. **Remove** takes it back to the field. If it doesn't get there, the question stays open, with your text and what to do.
+
 ## Next to one conversation
 
 ![The Tower view of the right panel, next to the terminal](img/torre-painel.png)

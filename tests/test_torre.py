@@ -103,6 +103,14 @@ class BaseTorre(TesteApi):
     def eu(self, metodo, rota, tid=None, **k):
         return self.cli.request(metodo, f"/api/torre/eu/{rota}", headers={"X-CO-Tid": tid or self.tid}, **k)
 
+    def chegou(self, mid):
+        """A mensagem da fila vai para o terminal e o agente a recebe."""
+        fila, term = self.app.state.fila, self.app.state.terminais.obter(self.tid)
+        fila._escrever(term, fila._linha(mid))
+        self.hook(self.tid, "UserPromptSubmit", self.sid, prompt="x")
+        fila.passo()
+        self.assertIsNone(fila._linha(mid))
+
     def assunto(self, tid=None, **campos):
         r = self.eu("POST", "assunto", tid, json=campos)
         self.assertEqual(r.status_code, 200, r.text)
@@ -245,7 +253,38 @@ class AssuntosTests(BaseTorre):
         r = self.cli.post(f"/api/assuntos/{aid}/responder", json={"texto": "X"})
         self.assertEqual(r.status_code, 200, r.text)
         self.assertEqual(self.app.state.fila.da_aba(self.tid)[0]["texto"], "[Tema] X")
-        self.assertEqual(self.cli.get("/api/torre").json()["assuntos"][0]["coluna"], "andando")
+        x = self.cli.get("/api/torre").json()["assuntos"][0]
+        self.assertEqual((x["coluna"], x["pergunta"], x["resposta"]["texto"]), ("andando", "Qual?", "X"), "respondida, e a resposta a caminho")
+
+    def test_a_pergunta_so_sai_quando_a_resposta_chega(self):
+        """Se a entrega falhar, a pergunta e o texto continuam: a baixa é da chegada, não do envio."""
+        fila, cartao = self.app.state.fila, lambda: self.cli.get("/api/torre").json()["assuntos"][0]
+        self.hook(self.tid, "UserPromptSubmit", self.sid, prompt="x")
+        self.assunto(assunto="a", titulo="Tema", pergunta="Qual?", opcoes=["X"])
+        aid = cartao()["id"]
+        responder = lambda t: self.cli.post(f"/api/assuntos/{aid}/responder", json={"texto": t}).json()["id"]  # noqa: E731
+        mid = responder("X")
+        fila._exec("UPDATE fila_mensagens SET situacao = 'retida', motivo = 'sem_confirmacao' WHERE id = ?", (mid,))
+        x = cartao()
+        self.assertEqual((x["coluna"], x["pergunta"], x["opcoes"], x["resposta"]["id"]), ("voce", "Qual?", ["X"], mid))
+        self.assertEqual(responder("Y") > mid and cartao()["coluna"], "voce", "a segunda espera atrás da retida: não está a caminho")
+        self.cli.delete(f"/api/terminais/{self.tid}/fila/{mid}")
+        self.assertEqual((cartao()["coluna"], cartao()["resposta"]["texto"]), ("andando", "Y"))
+        segunda = cartao()["resposta"]["id"]
+        self.cli.delete(f"/api/terminais/{self.tid}/fila/{segunda}")
+        self.assertEqual((cartao()["coluna"], cartao()["resposta"]), ("voce", None), "tirada antes de ir: pergunta aberta")
+        self.chegou(responder("Z"))
+        self.assertEqual((cartao()["coluna"], cartao()["pergunta"] or ""), ("andando", ""))
+
+    def test_pergunta_nova_nao_sai_com_a_resposta_da_antiga(self):
+        self.hook(self.tid, "UserPromptSubmit", self.sid, prompt="x")
+        self.assunto(assunto="a", titulo="Tema", pergunta="Qual?")
+        aid = self.cli.get("/api/torre").json()["assuntos"][0]["id"]
+        mid = self.cli.post(f"/api/assuntos/{aid}/responder", json={"texto": "X"}).json()["id"]
+        self.assunto(assunto="a", pergunta="E a outra?")
+        self.assertEqual(self.cli.get("/api/torre").json()["assuntos"][0]["coluna"], "voce")
+        self.chegou(mid)
+        self.assertEqual(self.cli.get("/api/torre").json()["assuntos"][0]["pergunta"], "E a outra?")
 
     def test_bot_escrever_nao_parece_resposta_sua(self):
         self.assunto(assunto="a", titulo="Tema", pergunta="Qual?")
@@ -399,6 +438,8 @@ class PonteTests(BaseTorre):
         self.cli.patch(f"/api/assuntos/{x['id']}", json={"respondida": True})
         self.assertEqual([o["op"] for o in self.snap([c])["ops"]], ["respondida"])
         self.assertEqual(self.cli.post(f"/api/assuntos/{x['id']}/responder", json={"texto": "Sim"}).status_code, 200)
+        self.assertEqual(self.snap([c])["ops"], [], "a baixa vai quando a resposta chega")
+        self.chegou(self.app.state.fila.da_aba(self.tid)[0]["id"])
         self.assertEqual([o["op"] for o in self.snap([c])["ops"]], ["respondida"])
 
     def test_sumiu_da_sessao_some_daqui_menos_no_cortado(self):

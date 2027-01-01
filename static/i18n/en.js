@@ -1531,6 +1531,9 @@ CO_I18N.registrar("en", "English", {
   "cmpAlca": "Drag to change the height · double-click for automatic size",
   "cmpDestinoTitulo": "Where the message goes",
   "cmpDestinoAba": "This tab",
+  "cmpDestinoEstaAba": "this tab",
+  "cmpDestinoPara": "To: {destino}",
+  "cmpDestinoOGrupo": "whole group ({n})",
   "cmpDestinoAbaSub": "only this tab's conversation",
   "cmpDestinoGrupo": "Whole group ({n})",
   "cmpDestinoLista": {
@@ -1540,7 +1543,7 @@ CO_I18N.registrar("en", "English", {
   "cmpDestinoCab": "Send to",
   "cmpDestinoUsarLista": "Use the checked tabs",
   "cmpDicaPermissao": "Waiting for your answer on the card above (Esc moves the focus there)",
-  "cmpDicaFila": "Goes to the queue · Alt+Enter sends now",
+  "cmpDicaFila": "Goes to the queue · Alt+Enter sends now, without interrupting",
   "cmpDicaTrabalhando": "The message joins the current turn",
   "cmpDicaEncerrado": "Conversation ended",
   "cmpSemConexao": "No connection to this tab's terminal",
@@ -1576,7 +1579,7 @@ CO_I18N.registrar("en", "English", {
   "cmpOpFila": "Queue: wait for the agent to finish its turn",
   "cmpOpLimparHistorico": "Clear history ({n})",
   "cmpHistoricoLimpo": "Composer history cleared",
-  "cmpAtalhos": "↑/↓ history · @ file · Ctrl+Space snippets · Alt+Enter skips the queue · Esc, or Ctrl+C in an empty box, interrupts",
+  "cmpAtalhos": "↑/↓ history · @ file · Ctrl+Space snippets · Alt+Enter sends now, without waiting for the queue or interrupting · Esc, or Ctrl+C in an empty box, interrupts",
   "cmpAtalhoDlg": "Turns the tab's Chat mode on or off, message box included",
   "cmpDialogoAberto": "\"{aba}\": the agent has a dialog open (trust, permission or picker). Answer it in the terminal; nothing was sent",
   "cmpIrTerminal": "Go to terminal",
@@ -1733,7 +1736,7 @@ CO_I18N.registrar("en", "English", {
   "distFalhou_comando": "the agent would read the text as a command",
   "distFalhou_agente": "this agent doesn't confirm delivery",
   "distFalhou_parada": "the agent isn't running in the tab",
-  "distFalhou_cheia": "the tab's queue is full",
+  "distFalhou_cheia": "this tab's queue is full. Choose another tab: retrying as is hits the same queue",
   "distFalhou_grande": "the text is too large",
   "distFalhou_recusada": "Cais refused the request",
   "distFalhou_nao_chegou": "the request didn't reach Cais",
@@ -1775,8 +1778,12 @@ CO_I18N.registrar("en", "English", {
     "other": "{n} delivered"
   },
   "distN_espera": {
-    "=1": "1 on its way",
-    "other": "{n} on their way"
+    "=1": "1 queued",
+    "other": "{n} queued"
+  },
+  "distN_falta": {
+    "=1": "1 left",
+    "other": "{n} left"
   },
   "distN_falhou": {
     "=1": "1 failed",
@@ -1804,6 +1811,7 @@ CO_I18N.registrar("en", "English", {
   "chatSugestao2": "Summarize what changed in the latest commits",
   "chatSugestao3": "Run the tests and tell me what failed",
   "cmpModo": "Permission mode",
+  "cmpModoTituloSem": "Permission mode. Click for the next one (Shift+Tab)",
   "cmpModoTitulo": "Permission mode: {modo}. Click for the next one (Shift+Tab)",
   "cmpModo_manual": "Asks first",
   "cmpModo_editar": "Accepts edits",
@@ -1966,6 +1974,14 @@ CO_I18N.registrar("en", "English", {
   "filaMotivo_reaberta": "left over from before the app closed",
   "filaMotivo_sem_confirmacao": "the agent didn't confirm: check the terminal",
   "filaEnviarJa": "Send now",
+  "filaEnviarJaDica": "Sends it now, without waiting for the turn to end. It does not interrupt: the agent keeps working and reads the message next.",
+  "filaN": {
+    "=1": "1 queued",
+    "other": "{n} queued"
+  },
+  "filaNaFila": "queued",
+  "filaPopTitulo": "Queued for this tab",
+  "filaVerDica": "See what is waiting for this tab's agent",
   "filaEditar": "Edit",
   "filaTirar": "Remove",
   "filaSoltar": "Release held messages",
@@ -2030,6 +2046,9 @@ CO_I18N.registrar("en", "English", {
   "twContinuarTexto": "Continue from where you stopped.",
   "twEnviada": "Message queued for the tab",
   "twResponder": "Reply",
+  "twRespostaEnviada": "Answer sent:",
+  "twMensagemEnviada": "Message sent:",
+  "twTirarDica": "Does not send it: removes it from the queue, and the text goes back to the field",
   "twResponderDica": "Write your answer",
   "twRespondida": "Answer on its way to the tab",
   "twJaRespondi": "Already answered",

@@ -65,6 +65,10 @@
 .tw-botoes:empty { display: none; }
 .tw-botoes .btn { white-space: normal; height: auto; min-height: var(--ctl-sm); text-align: left; }
 .tw-rodape { justify-content: flex-end; }
+.tw-acao .tw-enviada-txt, .tw-assunto .tw-enviada-txt { display: flex; align-items: flex-start; gap: 6px; margin: 0; padding: 6px 10px; background: var(--sup-3); border-radius: var(--raio-xs); font-size: var(--fs-md); line-height: 1.5; overflow-wrap: anywhere; }
+.tw-enviada-txt .ic { flex: none; width: 14px; height: 14px; margin-top: 3px; color: var(--texto-2); }
+.tw-enviada-mot { flex: 1; min-width: 0; align-self: center; }
+.tw-retida { display: flex; flex-direction: column; }
 .tw-escrever { display: flex; align-items: flex-end; gap: 6px; }
 .tw-escrever .btn { flex: none; height: 30px; }
 .tw-campo {
@@ -224,6 +228,7 @@
 .tl-fila .cmp-fila-item { flex-wrap: wrap; height: auto; padding: 4px 2px 2px 8px; }
 .tl-fila .cmp-fila-txt { flex: 1 1 calc(100% - 40px); white-space: normal; font: var(--fs-sm)/1.4 var(--fonte); display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .tl-fila .cmp-fila-mot { flex: 1 1 120px; max-width: none; padding-left: 14px; }
+.tw-retida .cmp-fila-mot { flex-basis: 100%; white-space: normal; } /* o porquê inteiro: é o que decide o que fazer */
 .tl-fila .cmp-fila-item > .cmp-fila-ac:first-of-type { margin-left: auto; }
 .tl-fila .cmp-fila-cab { color: var(--texto); font-size: var(--fs-sm); letter-spacing: 0; padding: 0; min-height: 24px; }
 .tl-vigias { display: flex; flex-direction: column; gap: 6px; font-size: var(--fs-sm); }

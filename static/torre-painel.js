@@ -112,7 +112,7 @@
     P.paraPainel(() => {
       renderVoce(t, d);
       renderAssuntos(t, d);
-      renderFila(t);
+      renderFila(t, d);
       renderPlano(t, d);
       renderHistorico(t, k, d);
       renderPe(t, k);
@@ -123,9 +123,10 @@
     const x = pn.x;
     const chat = noChat(t);
     const itens = itensDe(t, d || { pedidos: {} }).filter((i) => !(chat && ["pedido", "espera"].includes(i.tipo)));
-    x.voceSec.hidden = !itens.length;
-    x.voceTit.textContent = `${tx("twEsperandoVoce")} (${itens.length})`;
-    P.porCartoes(x.voce, itens.map((i) => P.CARTAO[i.tipo](i)), pn.voce, null, pn.calma);
+    const enviadas = P.enviadas([{ t, k: codigoPartida(t) }]);
+    x.voceSec.hidden = !itens.length && !enviadas.length;
+    x.voceTit.textContent = itens.length ? `${tx("twEsperandoVoce")} (${itens.length})` : tx("twRespostaEnviada");
+    P.porCartoes(x.voce, [...enviadas, ...itens.map((i) => P.CARTAO[i.tipo](i))], pn.voce, null, pn.calma);
   }
 
   // ---- assuntos ---------------------------------------------------------------------------------------
@@ -135,6 +136,7 @@
     const linha = (rot, texto) => (texto ? el("p", { class: "tw-as-linha" }, el("span", { class: "tw-as-rot" }, rot), " ", texto) : null);
     const mudar = (campos, ok) => P.chamar("PATCH", `/api/assuntos/${a.id}`, campos, ok);
     const pergunta = a.coluna === "voce", pode = podeReceber(t);
+    const indo = P.avisoDoAssunto(a), nao = P.retidasDoCartao(a);
     const titulo = el("strong", {}, a.titulo);
     const cab = el("div", { class: "tl-as-cab", tabindex: "-1" }, pergunta ? celulaCodigo("aguarda") : null, titulo, el("span", { class: "tw-as-quando" }));
     const renomear = () => editarInline(titulo, { linha: cab, valor: a.titulo, rotulo: tx("tpNomeAssunto"), aoSalvar: (novo) => mudar({ titulo: novo }) });
@@ -163,7 +165,8 @@
     bEscrever?.setAttribute("aria-expanded", caixa.hidden ? "false" : "true");
     return el("article", { class: "tw-assunto tl-assunto", "data-c": a.coluna },
       cab,
-      pergunta ? el("p", { class: "tw-acao-txt" }, a.pergunta) : null,
+      pergunta || indo.length ? el("p", { class: "tw-acao-txt" }, a.pergunta) : null, ...indo,
+      nao.length ? P.naoChegou(t, `a${a.id}`) : null,
       pergunta && a.talvez_respondida ? el("p", { class: "tw-nota" }, tx("twTalvezRespondida")) : null,
       pergunta && pode && a.opcoes.length ? el("div", { class: "tw-botoes" }, ...a.opcoes.map((o) => P.botao(o, () => P.responder(a, o)))) : null,
       pode ? caixa : null,
@@ -197,7 +200,7 @@
     const pos = foco && [foco.dataset.chave, foco.selectionStart, foco.selectionEnd];
     const editando = estado.editando && x.ass.contains(estado.editando.input); // renomeando: espera acabar
     if (!editando) {
-      P.porCartoes(x.ass, abertos.map((a) => [`${a.id}|${a.atualizado_em}|${a.coluna}|${a.talvez_respondida}|${pode}`, () => cartaoAssunto(t, a)]), pn.assuntos, () => {
+      P.porCartoes(x.ass, abertos.map((a) => [`${a.id}|${a.atualizado_em}|${a.coluna}|${a.talvez_respondida}|${pode}|${JSON.stringify(a.resposta && t.info.fila)}`, () => cartaoAssunto(t, a)]), pn.assuntos, () => {
         pn.vazio ||= el("p", { class: "tw-vazio" });
         pn.vazio.textContent = tx(pode ? "tpSemAssuntos" : "tpSemAssuntosBasica");
         return pn.vazio;
@@ -217,10 +220,12 @@
   }
 
   // ---- fila, segundo plano, histórico -------------------------------------------------------------------
-  function renderFila(t) {
-    const fila = noChat(t) ? [] : t.info.fila || [];
+  function renderFila(t, d) {
+    // no Chat ela está em cima da caixa; a resposta a uma pergunta já está no cartão dela, a caminho ou sem ter chegado
+    const nosCartoes = new Set([...(d?.assuntos || []).flatMap((a) => (P.retidasDoCartao(a).length ? P.retidas(t).map((m) => m.id) : [a.resposta?.id])), ...(t.info.respondendo ? [aCaminho(t)?.id] : []), ...(faltaResposta(t) ? P.retidas(t).map((m) => m.id) : [])]);
+    const fila = noChat(t) ? [] : (t.info.fila || []).filter((m) => !nosCartoes.has(m.id));
     pn.x.fila.hidden = !fila.length;
-    P.pintar(pn.x.fila, [t.info.tid, fila, t.info.limite_volta_em], () => (fila.length ? Compositor.linhasDaFila(t, null) : []));
+    P.pintar(pn.x.fila, [t.info.tid, fila, t.info.limite_volta_em], () => (fila.length ? Compositor.linhasDaFila(t, null, fila) : []));
   }
 
   function renderPlano(t, d) {

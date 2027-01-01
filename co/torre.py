@@ -19,10 +19,12 @@ front só o põe na tela como texto.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
 import time
+import uuid
 from collections import deque
 from dataclasses import dataclass
 from typing import Any, Callable
@@ -610,13 +612,17 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
         hubs = {h["id"]: h["nome"] for h in st().listar_hubs()}
         vivos = {x.tid for x in terms if not x.encerrado}
         lista = []
+        respostas = _respostas_na_fila()
         nomes_bots = {SID_BOT + m["agente_id"]: m["nome"] for m in st()._all("SELECT agente_id, nome FROM membros_externos")}
         for a in assuntos.listar():
             dona = por_sessao.get(a["session_id"]) or (a["tid"] if a["tid"] in vivos else None)
             if tid and dona != tid:
                 continue
             upd = estado._ts(a["atualizado_em"]) or 0
-            lista.append({**a, "tid": dona, "projeto": hubs.get(a["hub_id"]),
+            m = respostas.get(_chave_resposta(a)) if a["coluna"] == "voce" else None
+            if m and not m["presa"]:
+                a["coluna"] = "andando"  # respondida, e a resposta a caminho: já não espera você
+            lista.append({**a, "tid": dona, "resposta": m, "projeto": hubs.get(a["hub_id"]),
                           "bot": {"agente_id": a["session_id"][len(SID_BOT):], "nome": nomes_bots.get(a["session_id"]) or "OpenBot"}
                           if a["origem"] == "openbot" else None,
                           "talvez_respondida": bool(a["pergunta"] and dona and a["origem"] != "openbot" and ultimo_prompt.get(dona, 0) > upd + 2)})
@@ -647,7 +653,6 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
         """Cartão do plugin torre: a mudança também vai para a sessão, senão o próximo snapshot a desfaz."""
         term = _aba_de(a)
         if a["origem"] == "torre" and term is not None:
-            import uuid
             app.state.torre_ops.setdefault(term.tid, deque(maxlen=50)).append(
                 {"opId": f"cais-{uuid.uuid4().hex}", "slug": a["slug"], **op})
 
@@ -688,6 +693,35 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
         _publicar(None)
         return {"ok": True, "tid": None, "bot": True, "na_frente": 0}
 
+    # A pergunta de um cartão só sai dele quando a resposta chega ao agente: se a entrega falhar, ela continua lá. Quem liga as
+    # duas é a chave da mensagem na fila, que sobrevive ao app fechar.
+    def _chave_resposta(a: dict[str, Any]) -> str:
+        return f"as-{a['id']}-{hashlib.sha256(a['pergunta'].encode()).hexdigest()[:16]}"
+
+    def _respostas_na_fila() -> dict[str, dict[str, Any]]:
+        r: dict[str, dict[str, Any]] = {}
+        presas: set[str] = set()  # abas com uma retida na frente: o que vem atrás não sai sozinho
+        for m in st()._all("SELECT id, tid, texto, situacao, chave FROM fila_mensagens ORDER BY id"):
+            if m["situacao"] == "retida":
+                presas.add(m["tid"])
+            if (m["chave"] or "").startswith("as-"):
+                r[m["chave"].rsplit("-", 1)[0]] = {"id": m["id"], "presa": m["situacao"] != "enviando" and m["tid"] in presas,
+                                                   "texto": m["texto"].partition("] ")[2] or m["texto"]}
+        return r
+
+    def _resposta_chegou(m: dict[str, Any]) -> None:
+        if not m["chave"].startswith("as-"):
+            return
+        a = assuntos.um(int(m["chave"].split("-")[1]))
+        if a is None or not a["pergunta"] or _chave_resposta(a) != m["chave"].rsplit("-", 1)[0]:
+            return  # apagado, ou o agente já fez outra pergunta
+        assuntos.gravar(sid=a["session_id"], slug=a["slug"], hub_id=a["hub_id"], tid=a["tid"], origem=a["origem"], atual=a,
+                        campos={"pergunta": ""})
+        _op(a, {"op": "respondida"})
+        _publicar(m["tid"])
+
+    app.state.fila.ao_chegar = _resposta_chegou
+
     @app.post("/api/assuntos/{aid}/responder")
     def responder_assunto(aid: int, body: RespostaIn) -> dict[str, Any]:
         """A resposta vira mensagem na aba do assunto, pela fila: ocupada ou em limite, ela espera a vez."""
@@ -700,11 +734,8 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
         term = _aba_de(a)
         if term is None:
             raise HTTPException(409, M("assunto.sem_aba"))
-        r = app.state.fila.por(term.tid, f"[{a['titulo']}] {texto}")
-        if a["pergunta"]:
-            assuntos.gravar(sid=a["session_id"], slug=a["slug"], hub_id=a["hub_id"], tid=a["tid"], origem=a["origem"], atual=a,
-                            campos={"pergunta": ""})
-            _op(a, {"op": "respondida"})
+        chave = f"{_chave_resposta(a)}-{uuid.uuid4().hex[:8]}" if a["pergunta"] else None
+        r = app.state.fila.por(term.tid, f"[{a['titulo']}] {texto}", chave=chave)
         _publicar(term.tid)
         return {"ok": True, "tid": term.tid, **r}
 

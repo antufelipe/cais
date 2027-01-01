@@ -36,12 +36,12 @@ No.prototype.focus = function () { if (!this.disabled && !this.hidden) foco = th
 
 _CASOS = r"""
 document.body = el("body");
-let avisos = [], responde; const naoReenviar = el("button", {}, "cancelar");
+let visiveis = [], avisos = [], responde; const naoReenviar = el("button", {}, "cancelar");
 const confirmar = (x) => { avisos.push(x); return new Promise((ok) => { responde = ok; }); };
 document.getElementById = (id) => (id === "cf-cancelar" ? naoReenviar : null);
 document.createElement = () => ({ getContext: () => ({ measureText: (x) => ({ width: x.length * 7 }) }) });
 window.addEventListener = () => {};
-const getComputedStyle = () => ({ font: "x" }), nada = () => {}, CO_I18N = { existe: () => false };
+const getComputedStyle = () => ({ font: "x" }), nada = () => {}, pintarPasse = nada, terminaisVisiveis = () => visiveis, CO_I18N = { existe: () => false };
 const tituloPartida = (t) => t.info.titulo, rotuloEstado = () => "livre", temEstadoDeTurno = () => true, horaDaVolta = () => "";
 const toast = nada, copiar = nada, focarTerminalDe = nada, sincronizarTerminais = async () => {};
 const LONGO = "Conferência do relatório semanal de indicadores da equipe de revisão ";
@@ -172,6 +172,18 @@ class TelaTests(unittest.TestCase):
             fonte = (ESTATICO / "i18n" / f"{idioma}.js").read_text(encoding="utf-8")
             self.assertIn(sem[idioma], next(x for x in fonte.splitlines() if '"distReaberta"' in x))
             self.assertIn(f'"=1": "{um[idioma]}"', fonte.split('"cmpDestinoLista"')[1][:60])
+
+    def test_dicas_dizem_o_que_acontece(self):
+        fonte = {i: (ESTATICO / "i18n" / f"{i}.js").read_text(encoding="utf-8") for i in ("pt-BR", "en")}
+        linha = lambda i, k: next(x for x in fonte[i].splitlines() if f'"{k}":' in x)  # noqa: E731
+        for i, outra, nao in (("pt-BR", "Escolha outra aba", "nterrompe"), ("en", "Choose another tab", "nterrupt")):
+            self.assertIn(outra, linha(i, "distFalhou_cheia"))
+            for k in ("filaEnviarJaDica", "cmpDicaFila", "cmpAtalhos"):
+                self.assertIn(nao, linha(i, k).replace("nterromper", "nterrompe"), k)
+            self.assertNotIn("{modo}", linha(i, "cmpModoTituloSem"))
+        comp = (ESTATICO / "compositor.js").read_text(encoding="utf-8")
+        self.assertIn('tx("filaEnviarJaDica")', comp)
+        self.assertIn('modo ? tx("cmpModoTitulo", { modo: rot }) : tx("cmpModoTituloSem")', comp, "sem saber o modo, o nome não se repete")
 
     def test_so_o_botao_da_ultima_lista_fica_a_vista(self):
         self.assertEqual(self.r["listas"], [[True, True, False], [True, True, True, False]])

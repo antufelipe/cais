@@ -5,12 +5,13 @@ from __future__ import annotations
 import os
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
-from tests.fakes import a, escrever_jsonl, u
+from tests.fakes import TesteApi, a, escrever_jsonl, u
 
-from co import estado, membros
+from co import estado, membros, sessions
 
 
 class PerguntaTests(unittest.TestCase):
@@ -67,6 +68,38 @@ class PerguntaTests(unittest.TestCase):
         self.assertFalse(estado.de_outro('<pasted_content id="d5">\n[OpenBot · Hal] x\n</pasted_content>\npode seguir'), "colou e respondeu")
         escrever_jsonl(arq, [u("[Nome do botão] sim, troca"), a("Troquei.")], anexar=True)
         self.assertIsNone(aberta(), "a resposta da pessoa, mesmo a que sai da Torre com o nome do assunto, dá baixa")
+
+
+class RespondendoTests(TesteApi):
+    def test_a_resposta_a_caminho_nao_apaga_nem_repete_a_pergunta(self):
+        """Respondida: sai de "espera você" e fica à parte até chegar. Não chegou: volta, com o texto na fila."""
+        tid = self.abrir()["tid"]
+        sid = self.app.state.terminais.obter(tid).lancamento.session_id
+        agora = estado.iso(time.time())
+        escrever_jsonl(sessions.transcript_esperado(str(self.pasta_hub), sid), [u("faz", ts=agora), a("Pronto. Verde ou azul?", ts=agora)])
+        self.hook(tid, "UserPromptSubmit", sid, prompt="faz")
+        self.hook(tid, "Stop", sid, last_assistant_message="Pronto. Verde ou azul?")
+        ver = lambda: [bool(self.terminais()[tid][k]) for k in ("pergunta", "respondendo")]  # noqa: E731
+        fila = self.app.state.fila
+        self.assertEqual(ver(), [True, False])
+        fila.por(tid, "recado", de="ob:Hal")
+        self.assertEqual(ver(), [True, False], "um bot não responde por você")
+        mid = fila.por(tid, "Verde")["id"]
+        self.assertEqual(ver(), [False, True])
+        term = self.app.state.terminais.obter(tid)
+        fila._escrever(term, fila._linha(mid))
+        self.assertEqual((self.terminais()[tid]["estado"], ver()), ("trabalhando", [False, True]), "no terminal e sem confirmação: ainda a caminho")
+        term.otimista = None
+        fila._exec("UPDATE fila_mensagens SET situacao = 'retida', motivo = 'sem_confirmacao' WHERE id = ?", (mid,))
+        self.assertEqual(ver(), [True, False])
+        self.assertEqual([m["texto"] for m in self.terminais()[tid]["fila"]], ["recado", "Verde"])
+        fila.por(tid, "Azul")
+        self.assertEqual(ver(), [True, False], "presa atrás da retida, não está a caminho")
+        fila.soltar(tid)
+        self.assertEqual(ver(), [False, True])
+        for m in fila.da_aba(tid):
+            fila.tirar(tid, m["id"])
+        self.assertEqual(ver(), [True, False])
 
 
 class AtalhoTests(unittest.TestCase):

@@ -1531,6 +1531,9 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "cmpAlca": "Arraste para mudar a altura · duplo clique volta ao tamanho automático",
   "cmpDestinoTitulo": "Para onde a mensagem vai",
   "cmpDestinoAba": "Esta aba",
+  "cmpDestinoEstaAba": "esta aba",
+  "cmpDestinoPara": "Para: {destino}",
+  "cmpDestinoOGrupo": "todas do grupo ({n})",
   "cmpDestinoAbaSub": "só a conversa desta aba",
   "cmpDestinoGrupo": "Todas do grupo ({n})",
   "cmpDestinoLista": {
@@ -1540,7 +1543,7 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "cmpDestinoCab": "Enviar para",
   "cmpDestinoUsarLista": "Usar as abas marcadas",
   "cmpDicaPermissao": "Aguardando sua resposta no cartão acima (Esc leva o foco para ele)",
-  "cmpDicaFila": "Vai para a fila · Alt+Enter envia já",
+  "cmpDicaFila": "Vai para a fila · Alt+Enter envia já, sem interromper",
   "cmpDicaTrabalhando": "A mensagem entra no meio do turno",
   "cmpDicaEncerrado": "Conversa encerrada",
   "cmpSemConexao": "Sem conexão com o terminal desta aba",
@@ -1576,7 +1579,7 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "cmpOpFila": "Fila: esperar o agente terminar o turno",
   "cmpOpLimparHistorico": "Limpar histórico ({n})",
   "cmpHistoricoLimpo": "Histórico do compositor limpo",
-  "cmpAtalhos": "↑/↓ histórico · @ arquivo · Ctrl+Espaço snippets · Alt+Enter fura a fila · Esc ou Ctrl+C na caixa vazia interrompe",
+  "cmpAtalhos": "↑/↓ histórico · @ arquivo · Ctrl+Espaço snippets · Alt+Enter envia já, sem esperar a fila nem interromper · Esc ou Ctrl+C na caixa vazia interrompe",
   "cmpAtalhoDlg": "Liga ou desliga o modo Chat da aba, com a caixa de mensagem",
   "cmpDialogoAberto": "\"{aba}\": o agente está com um diálogo aberto (confiança, permissão ou seletor). Responda no terminal; nada foi enviado",
   "cmpIrTerminal": "Ir ao terminal",
@@ -1733,7 +1736,7 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "distFalhou_comando": "o agente leria o texto como comando",
   "distFalhou_agente": "este agente não confirma a entrega",
   "distFalhou_parada": "o agente não está rodando na aba",
-  "distFalhou_cheia": "a fila da aba está cheia",
+  "distFalhou_cheia": "a fila desta aba está cheia. Escolha outra aba: repetir sem trocar cai na mesma fila",
   "distFalhou_grande": "o texto é grande demais",
   "distFalhou_recusada": "o Cais recusou o pedido",
   "distFalhou_nao_chegou": "o pedido não chegou ao Cais",
@@ -1775,8 +1778,12 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
     "other": "{n} entregues"
   },
   "distN_espera": {
-    "=1": "1 a caminho",
-    "other": "{n} a caminho"
+    "=1": "1 na fila",
+    "other": "{n} na fila"
+  },
+  "distN_falta": {
+    "=1": "1 falta",
+    "other": "{n} faltam"
   },
   "distN_falhou": {
     "=1": "1 falhou",
@@ -1804,6 +1811,7 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "chatSugestao2": "Resuma o que mudou nos últimos commits",
   "chatSugestao3": "Rode os testes e me diga o que falhou",
   "cmpModo": "Modo de permissão",
+  "cmpModoTituloSem": "Modo de permissão. Clique para passar ao próximo (Shift+Tab)",
   "cmpModoTitulo": "Modo de permissão: {modo}. Clique para passar ao próximo (Shift+Tab)",
   "cmpModo_manual": "Pergunta antes",
   "cmpModo_editar": "Aceita edições",
@@ -1966,6 +1974,14 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "filaMotivo_reaberta": "ficou de antes de fechar o app",
   "filaMotivo_sem_confirmacao": "o agente não confirmou: confira o terminal",
   "filaEnviarJa": "Enviar já",
+  "filaEnviarJaDica": "Manda agora, sem esperar o turno acabar. Não interrompe: o agente continua o que está fazendo e lê a mensagem em seguida.",
+  "filaN": {
+    "=1": "1 na fila",
+    "other": "{n} na fila"
+  },
+  "filaNaFila": "na fila",
+  "filaPopTitulo": "Na fila desta aba",
+  "filaVerDica": "Ver o que espera o agente desta aba",
   "filaEditar": "Editar",
   "filaTirar": "Tirar",
   "filaSoltar": "Liberar as retidas",
@@ -2030,6 +2046,9 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "twContinuarTexto": "Continue de onde parou.",
   "twEnviada": "Mensagem na fila da aba",
   "twResponder": "Responder",
+  "twRespostaEnviada": "Resposta enviada:",
+  "twMensagemEnviada": "Mensagem enviada:",
+  "twTirarDica": "Não manda: tira da fila, e o texto volta para o campo",
   "twResponderDica": "Escreva a resposta",
   "twRespondida": "Resposta a caminho da aba",
   "twJaRespondi": "Já respondi",

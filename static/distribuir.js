@@ -1,7 +1,8 @@
 /*
  * Distribuir tarefas: uma lista da conversa (do agente ou da pessoa) vira linhas, e cada linha vai para a aba escolhida.
  *
- * Abre pelo botão "Distribuir" no fim da mensagem com lista, pelo menu "Mais" do Chat e pela paleta (sem atalho próprio).
+ * Abre pelo botão "Distribuir" do cabeçalho da aba (com ou sem o Chat), pelo do fim da mensagem com lista, pelo menu "Mais"
+ * do Chat e pela paleta (sem atalho próprio).
  *   - o destino é a conversa da aba (tid + session_id), nunca o título. Aba fechada ou com outra conversa: a linha fica
  *     sem destino, e linha sem destino não vai;
  *   - abas do Claude recebem pela fila do servidor (co/distribuir.py, co/fila.py) e cada linha mostra como ficou.
@@ -12,7 +13,7 @@
  *   - outros agentes não confirmam a entrega: o texto entra na caixa deles sem Enter (onde isso foi comprovado) ou é copiado.
  * As funções de `puro` não tocam na tela: tests/test_distribuir_js.py roda o arquivo no node.
  * Usa de app.js: el, icone, tx, txp, api, toast, copiar, estado, capsDaAba, claudeSaiu, tituloPartida, rotuloEstado,
- * temEstadoDeTurno, nomeAgente, focarTerminalDe, horaDaVolta, confirmar; e de compositor.js: Compositor.
+ * temEstadoDeTurno, nomeAgente, focarTerminalDe, horaDaVolta, confirmar, pintarPasse, terminaisVisiveis; e de compositor.js: Compositor.
  */
 (function (raiz) {
   "use strict";
@@ -164,16 +165,22 @@
 
   const itensDe = (x) => x.slice(0, MAX_LINHAS);
   const listaDe = (d) => ({ origem: d.origem, itens: itensDe(d.listas[d.i]) });
+  const chaveDe = (t, listas) => JSON.stringify([t.info.tid, t.info.session_id, listas]); // a mesma lista, aberta do cabeçalho ou do Chat
   const jaFoi = (d) => d.linhas.some((l) => l.sit && l.sit !== "sem_destino");
 
   function abrir(t, { listas = [], fonte = "" } = {}) {
     if (!dlg) {
       dlg = el("dialog", { class: "dlg-largo dt-dlg", id: "dlg-distribuir", "aria-labelledby": "dt-titulo" });
       document.body.append(dlg);
-      dlg.addEventListener("close", () => { clearTimeout(timer); timer = 0; });
+      dlg.addEventListener("close", () => {
+        clearTimeout(timer);
+        timer = 0;
+        const t = estado.terminais.get(D?.tid), b = t?.passe?.querySelector(".ps-dist");
+        if (b && document.activeElement === document.body) b.focus(); // o botão que abriu pode ter sido refeito com o andamento
+      });
       raiz.addEventListener("resize", () => { if (dlg.open && D?.nos && D.linhas.length) pintarNomes(); });
     }
-    const chave = fonte && `${t.info.tid}|${t.info.session_id}|${fonte}`;
+    const chave = fonte && chaveDe(t, listas);
     D = (chave && memoria.get(chave)) || { chave, tid: t.info.tid, hub: t.info.hub_id,
       origem: t.info.session_id || t.info.tid, listas, i: Math.max(0, listas.length - 1), guardadas: [], comum: "", linhas: [], voo: false, lendo: false };
     if (!D.linhas.length) usarLista();
@@ -217,7 +224,7 @@
     if (!t) return;
     const rascunho = Compositor.visivel(t) ? t.cmp.texto.value : "";
     const falas = t.chat ? [...t.chat.lista.querySelectorAll(".lt-msg")].map((n) => n.chatTexto).filter(Boolean).reverse() : [];
-    for (const fonte of [rascunho, ...falas]) {
+    for (const fonte of [rascunho, ...falas, t.dist?.fonte]) {
       const listas = listasDoTexto(fonte);
       if (listas.length) { abrir(t, { listas, fonte }); return; }
     }
@@ -356,6 +363,8 @@
 
   function atualizar() {
     if (D?.nos && D.linhas.length) semPerderOFoco(pintarTudo);
+    const t = estado.terminais.get(D?.tid);
+    if (t) pintarPasse(t);
   }
 
   function pintarTudo() {
@@ -511,15 +520,19 @@
     clearTimeout(timer);
     timer = 0;
     const d = D;
-    const abertas = () => d.linhas.filter((l) => l.chave && (l.sit === "fila" || l.sit === "enviando" || l.sit === "conferir"));
-    if (!dlg?.open || !abertas().length) return;
+    if (!dlg?.open || !abertas(d).length) return;
     timer = setTimeout(async () => {
-      const linhas = abertas();
-      if (!d.voo && linhas.length) {
-        try { const r = await situacaoDe(linhas); if (!d.voo) receber(linhas.filter((l) => l.chave), r); } catch { /* tenta na próxima */ }
-      }
+      try { await reler(d); } catch { /* tenta na próxima */ }
       if (D === d && dlg.open) { atualizar(); agendar(); }
     }, ms);
+  }
+
+  const abertas = (d) => d.linhas.filter((l) => l.chave && (l.sit === "fila" || l.sit === "enviando" || l.sit === "conferir"));
+  async function reler(d) {
+    const linhas = abertas(d);
+    if (d.voo || !linhas.length) return;
+    const r = await situacaoDe(linhas);
+    if (!d.voo) receber(linhas.filter((l) => l.chave), r);
   }
 
   async function cancelar(l) {
@@ -544,9 +557,81 @@
     atualizar();
   }
 
+  // ---- cabeçalho da aba -----------------------------------------------------------------------------
+  // t.dist = { sid, em, fonte, listas, guardadas, filas, voo }: a última resposta com lista, no terminal e no Chat. Só das abas
+  // à vista, e só no compasso da sincronização: nada aqui roda ao digitar nem quando o terminal escreve.
+
+  /** As linhas da lista em uso: as desta janela (só ela sabe o que falhou) ou as que o servidor lembra. */
+  function linhasDoTopo(t) {
+    const d = memoria.get(chaveDe(t, t.dist.listas));
+    if (d) return d.linhas;
+    const g = t.dist.guardadas;
+    if (!g || g.i == null) return null;
+    const linhas = itensDe(t.dist.listas[g.i]).map(novaLinha);
+    restaurar(linhas, g.listas[g.i]);
+    return linhas;
+  }
+
+  /** O que o cabeçalho mostra: null (nada), ou o andamento em números. A lista de uma resposta que já não é a última só fica
+   *  enquanto faltar alguma coisa nela: mandar uma linha para a própria aba faz nascer uma resposta nova. */
+  function topo(t) {
+    const p = t.dist;
+    if (!p?.listas.length || p.sid !== t.info.session_id || t.info.hub_id == null) return null;
+    const linhas = linhasDoTopo(t), n = linhas && linhas.some((l) => l.sit && l.sit !== "sem_destino") ? contar(linhas) : null;
+    const falta = n ? n.total - n.entregue - n.espera - n.falhou - n.conferir - n.inserida : 0;
+    if (p.em !== t.info.lista && !(n && (falta || n.espera || n.falhou || n.conferir))) return null;
+    return n ? { ...n, falta } : { total: 0 };
+  }
+
+  const partesDe = (n) => [["entregue", "distN_entregue"], ["espera", "distN_espera"], ["falhou", "distN_falhou"], ["conferir", "distN_conferir"], ["inserida", "distN_inserida"], ["falta", "distN_falta"]]
+    .filter(([k]) => n[k]).map(([k, c]) => txp(c, n[k]));
+
+  /** "Distribuir" e, se a lista já começou a sair, como ela está. Conferir e falhou levam o triângulo de aviso, em tinta. */
+  function botaoDoTopo(t) {
+    const n = topo(t);
+    if (!n) return null;
+    const txt = partesDe(n).join(" · ");
+    const b = el("button", { class: "btn btn-sm ps-dist", type: "button", title: [tx("distBotaoDica"), txt].filter(Boolean).join("\n"),
+      "aria-label": [tx("distTitulo"), txt].filter(Boolean).join(": "), "aria-haspopup": "dialog" }, icone("columns3"), el("span", { class: "ps-dist-rot" }, tx("distBotao")));
+    if (txt) b.append(...[n.falhou || n.conferir ? icone("alert", "ic ps-dist-aviso") : null, el("span", { class: "ps-dist-n" }, txt),
+      el("span", { class: "ps-dist-c", "aria-hidden": "true" }, `${n.entregue}/${n.total}`)].filter(Boolean));
+    b.addEventListener("click", () => { if (t.dist) abrir(t, { listas: t.dist.listas, fonte: t.dist.fonte }); });
+    return b;
+  }
+
+  /** Muda quando uma mensagem entra, sai ou muda de situação em qualquer fila: é aí que o andamento de uma lista muda. */
+  const sigFilas = () => JSON.stringify([...estado.terminais.values()].map((t) => [t.info.tid, t.info.vivo, (t.info.fila || []).map((m) => [m.id, m.situacao])]));
+
+  async function acompanhar(t) {
+    const i = t.info;
+    if (t.dist && t.dist.sid !== i.session_id) t.dist = null;
+    if (t.dist?.voo || (!t.dist && !i.lista)) return;
+    const p = t.dist ||= { sid: i.session_id, em: null, fonte: "", listas: [], guardadas: null, filas: "", voo: false };
+    p.voo = true;
+    try {
+      if (i.lista && i.lista !== p.em) {
+        const r = await api("GET", `/api/terminais/${encodeURIComponent(i.tid)}/lista`), listas = listasDoTexto(r.texto);
+        if (listas.length) Object.assign(p, { em: r.em, fonte: r.texto, listas, guardadas: null, filas: "" });
+        else if (!topo(t)) Object.assign(p, { em: r.em, fonte: "", listas: [] });
+      }
+      for (let filas = sigFilas(); p.listas.length && p.filas !== filas; filas = sigFilas()) {
+        p.filas = filas;
+        const d = memoria.get(chaveDe(t, p.listas));
+        if (!d) p.guardadas = await api("POST", "/api/distribuir/andamento", { origem: p.sid || i.tid, listas: p.listas.slice(0, 100).map(itensDe) });
+        else if (!(dlg?.open && D === d)) await reler(d); // aberta, a janela acompanha por conta própria
+      }
+    } catch { p.filas = ""; /* na próxima sincronização */ }
+    p.voo = false;
+    if (estado.terminais.get(i.tid) === t) pintarPasse(t);
+  }
+
   raiz.Distribuir = {
-    puro, abrir, daAba, botaoDaMensagem, soAUltima,
-    aoSincronizar: () => { if (dlg?.open && !D?.voo) atualizar(); },
+    puro, abrir, daAba, botaoDaMensagem, soAUltima, botaoDoTopo, acompanhar,
+    sigDoTopo: (t) => { const n = topo(t); return n && partesDe(n).join("|"); },
+    aoSincronizar: () => {
+      if (dlg?.open && !D?.voo) atualizar();
+      for (const t of terminaisVisiveis()) acompanhar(t);
+    },
     acoesPaleta: () => {
       const t = estado.terminais.get(estado.abaAtiva);
       if (!t || t.info.modo === "shell" || t.info.hub_id == null) return [];

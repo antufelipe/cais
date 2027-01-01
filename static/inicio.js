@@ -188,7 +188,8 @@ window.Inicio = (() => {
       criar: () => ESPERANDO[x.tipo](x) })));
     const de = (ks) => lista.filter(({ k }) => ks.includes(k));
     secao("terminou", tx("twTerminou"), de(["pronto"]).filter(({ t }) => !faltaResposta(t)).map(({ t, k }) => {
-      const resposta = resumoResposta(ini.dados?.abas[t.info.tid]?.ultima_resposta, 280);
+      // você acabou de responder: a pergunta antiga aqui pareceria descartada
+      const resposta = t.info.respondendo && aCaminho(t) ? `${tx("twRespostaEnviada")} ${aCaminho(t).texto}` : resumoResposta(ini.dados?.abas[t.info.tid]?.ultima_resposta, 280);
       return { chave: t.info.tid, sig: [base(t, k), resposta], criar: () => deAba(t, k, [{ texto: resposta || rotuloEstado(t, k) }]) };
     }));
     secao("trabalhando", tx("inTrabalhando"), de(["ativo", "subag", "limite"]).map((x) => {

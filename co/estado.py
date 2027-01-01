@@ -314,14 +314,16 @@ def _procurar_resposta(bruto: bytes, cortado: bool) -> tuple[bool, dict[str, Any
             return True, None
         if msg.get("stop_reason") == "tool_use" or any(isinstance(b, dict) and b.get("type") == "tool_use" for b in blocos):
             return True, None
-        texto = "\n".join(_textos_mensagem(msg.get("content"))).strip()
+        partes = _textos_mensagem(msg.get("content"))
+        texto = "\n".join(partes).strip()
         if texto:
-            return True, {"texto": texto, "ts": obj.get("timestamp")}
+            return True, {"texto": texto, "ts": obj.get("timestamp"), "partes": partes}
     return False, None
 
 
 def resposta_final(caminho: str | os.PathLike | None) -> dict[str, Any] | None:
-    """{texto, ts} da resposta que fechou o último turno; None se depois dela veio um pedido, ou se o turno não acabou.
+    """{texto, ts, partes} da resposta que fechou o último turno; None se depois dela veio um pedido, ou se o turno não
+    acabou. `partes`: os blocos de texto como foram gravados, que é como o Chat os mostra.
 
     Vale para qualquer conversa, com ou sem evento de fim (segundo plano, turno que acabou com o Cais fechado)."""
     if not caminho:
@@ -349,7 +351,14 @@ def resposta_final(caminho: str | os.PathLike | None) -> dict[str, Any] | None:
 
 
 _RE_LISTA = re.compile(r"^\s*(?:[-*+•]|\d+[.)]|[a-zA-Z][.)])\s+")
+_RE_ITEM = re.compile(r"^\s*(?:[-*+•]|\d{1,9}[.)])\s+\S", re.M)  # o RE_ITEM de static/distribuir.js
 _RE_FIM_PERGUNTA = re.compile(r"\?[\s*_`\"'”’)\]]*$")
+
+
+def pode_ter_lista(texto: str) -> bool:
+    """Peneira barata: pelo menos dois itens. Quem diz se é uma lista que se distribui é static/distribuir.js."""
+    itens = _RE_ITEM.finditer(texto)
+    return next(itens, None) is not None and next(itens, None) is not None
 
 
 def pergunta_final(texto: str | None, maximo: int = 400) -> str | None:

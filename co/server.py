@@ -1211,6 +1211,15 @@ def criar_app(
         fim = chat.fim_seguro(caminho)
         return {"session_id": sid, **chat.janela(caminho, fim if antes_de is None else min(antes_de, fim), turnos)}
 
+    @app.get("/api/terminais/{tid}/lista")
+    def lista_da_aba(tid: str) -> dict[str, Any]:
+        """O texto da última resposta, quando ela pode ter uma lista (`lista` no resumo da aba): o botão Distribuir do cabeçalho."""
+        term = app.state.terminais.obter(tid)
+        if term is None:
+            raise HTTPException(404, M("aba.nao_encontrada"))
+        _, em, texto = getattr(term, "lista_memo", None) or (None, None, None)
+        return {"em": em if texto else None, "texto": texto}
+
     @app.get("/api/terminais/{tid}/chat/agente/{agente}")
     def chat_do_agente(tid: str, agente: str, wf: str | None = None, antes_de: int | None = None,
                        desde: int | None = None) -> dict[str, Any]:
@@ -2440,12 +2449,19 @@ def criar_app(
         if r["abrindo"]:
             _pergunta_ao_abrir(term, r)
         r["abrindo"] = r["abrindo"] and time.time() - term.partida_em < ABRINDO_S
-        r["cortado"] = r["parado_desde"] = r["pergunta"] = None
-        if r.get("estado") in ("concluido", "ocioso") and caminho and perfil.caps.ler_conversa and all(m.get("de") for m in r["fila"]):
+        r["cortado"] = r["parado_desde"] = r["pergunta"] = r["respondendo"] = None
+        le = bool(caminho and perfil.caps.ler_conversa)
+        parada = le and r.get("estado") in ("concluido", "ocioso")
+        r["lista"] = _lista_da_aba(term, sid, caminho if parada else None)
+        minhas = [m["situacao"] for m in r["fila"] if not m.get("de")]
+        if parada or (le and "enviando" in minhas):  # já no terminal e sem confirmação: ainda pode não ter chegado
             # a resposta acabou numa pergunta: a aba parece livre, mas é você que falta. Só as do último dia
             p = estado.pergunta_aberta(caminho)
             if p and time.time() - (estado._ts(p["em"]) or 0) < PERGUNTA_VALE_S and _perguntas_dispensadas().get(r.get("session_id")) != p["em"]:
-                r["pergunta"] = p
+                # com uma mensagem sua a caminho, ela está sendo respondida. A retida não está, nem o que espera atrás dela: a
+                # pergunta segue aberta
+                indo = "enviando" in minhas or (bool(minhas) and "retida" not in minhas)
+                r["respondendo" if indo else "pergunta"] = p
         if r.get("estado") == "ocioso" and sid and term.lancamento.modo == "resume":
             # reabrir o Cais não é trabalho: "parada há" conta da última fala da conversa (ela pode ter terminado com o Cais
             # fechado, sem evento nenhum), não da abertura da aba
@@ -2946,6 +2962,19 @@ def criar_app(
         except OSError as exc:
             raise HTTPException(500, M("externo.falha_abrir", alvo=alvo, erro=exc.strerror or exc)) from exc
         return {"ok": True, "id": anexo_id, "nivel": nivel, "nome": a.get("nome") or os.path.basename(alvo)}
+
+    def _lista_da_aba(term, sid: str | None, caminho) -> str | None:
+        """Quando a última resposta da aba foi dada, se ela pode ter uma lista para distribuir. `caminho` None (o agente está
+        trabalhando): vale a resposta que já se conhecia, sem ler o arquivo que não para de crescer."""
+        memo = getattr(term, "lista_memo", None)
+        if memo is None or memo[0] != sid:
+            memo = (sid, None, None)
+        fala = estado.resposta_final(caminho) if caminho else None
+        if fala and fala["ts"] != memo[1]:
+            # o bloco de texto inteiro, cortado onde o Chat corta: a mesma lista lida daqui ou de lá tem de ser a mesma
+            memo = (sid, fala["ts"], next((chat._cortar(x, chat.TEXTO_MAX) for x in reversed(fala["partes"]) if estado.pode_ter_lista(x)), None))
+        term.lista_memo = memo
+        return memo[1] if memo[2] else None
 
     def _otimista_valido(term) -> float | None:
         """Quando o front marcou "trabalhando" (POST /estado), se ainda vale.

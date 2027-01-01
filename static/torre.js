@@ -23,7 +23,7 @@
   const CHAVE_HORAS = "co-torre-horas", CHAVE_VISITA = "co-torre-visita";
   const tw = {
     raiz: null, aberta: false, dados: null, horas: 6, hub: null, timer: 0, debounce: 0, buscando: false, denovo: false,
-    focoAntes: null, linhas: new Map(), acoes: new Map(), prontas: new Map(), rascunhos: new Map(), abertas: new Set(), visita: 0, perguntas: null, partes: null,
+    focoAntes: null, linhas: new Map(), acoes: new Map(), prontas: new Map(), rascunhos: new Map(), enviados: new Map(), abertas: new Set(), visita: 0, perguntas: null, partes: null,
   };
 
   // =====================================================================
@@ -248,13 +248,71 @@
     return el("div", { class: "tw-acao-cab" }, celulaCodigo(k), el("strong", {}, tituloPartida(t)), el("span", { class: "tw-sub" }, projetoDe(t)));
   }
 
+  /** A mensagem vai pela fila da aba. Só se dá por enviada depois de a tela saber disso: o cartão passa direto da pergunta
+   *  para "Enviado", sem voltar por um instante ao que era. Falhou: null, e o texto continua no campo. */
+  async function mandarParaAba(t, texto) {
+    const r = await chamar("POST", `/api/terminais/${enc(t.info.tid)}/fila`, { texto });
+    if (!r) return null;
+    tw.enviados.set(`t${t.info.tid}`, { id: r.id, texto });
+    await sincronizarTerminais();
+    return r;
+  }
+  /** O texto de volta ao campo daquela pergunta: o que já está na tela e o que vier a ser desenhado. */
+  function devolver(chave, texto) {
+    tw.rascunhos.set(chave, texto);
+    for (const c of document.querySelectorAll(`textarea[data-chave="${chave}"]`)) { c.value = texto; c.dispatchEvent(new Event("input")); c.focus({ preventScroll: true }); }
+  }
+
+  /** Respondida ou mandada daqui, e ainda a caminho do agente: o que foi, por que espera, e Tirar (o texto volta ao campo
+   *  `chave`). */
+  function aviso(t, m, chave, rotulo) {
+    const guardado = tw.enviados.get(chave);
+    const tirar = async () => {
+      if (!await chamar("DELETE", `/api/terminais/${enc(t.info.tid)}/fila/${m.id}`)) return;
+      devolver(chave, guardado?.id === m.id ? guardado.texto : m.texto);
+      await sincronizarTerminais();
+    };
+    return [el("p", { class: "tw-enviada-txt" }, icone("send"), el("span", {}, el("strong", {}, rotulo), " ", m.texto + (m.cortada ? "…" : ""))),
+      el("div", { class: "tw-botoes tw-rodape" }, el("span", { class: "tw-sub tw-enviada-mot", role: "status" }, Compositor.motivoDaFila(t, m)),
+        m.situacao === "espera" ? botao(tx("filaTirar"), tirar, { classe: "btn-fantasma", titulo: tx("twTirarDica") }) : null, botaoVer(t.info.tid))];
+  }
+  const cartaoEnviada = (t, m, sobre) => el("div", { class: "tw-acao tw-enviada" }, cabecalhoDe(t, codigoPartida(t)), el("p", { class: "tw-acao-txt" }, sobre),
+    ...aviso(t, m, `t${t.info.tid}`, t.info.respondendo ? tx("twRespostaEnviada") : tx("twMensagemEnviada")));
+  const chaveEnviada = (t, m) => `m${t.info.tid}|${m.id}|${m.situacao}|${m.motivo}`;
+
+  /** A resposta de um cartão de assunto enquanto está na fila: a situação dela é a da fila da aba, que chega antes. */
+  const respostaDoCartao = (a) => {
+    const t = a.resposta && estado.terminais.get(a.tid), m = t && (t.info.fila || []).find((x) => x.id === a.resposta.id);
+    return m ? { t, m: { ...m, texto: a.resposta.texto, cortada: false } } : null;
+  };
+  const avisoDoAssunto = (a) => { const r = a.coluna === "andando" && respostaDoCartao(a); return r ? aviso(r.t, r.m, `a${a.id}`, tx("twRespostaEnviada")) : []; };
+
+  /** Respondidas que ainda não chegaram ao agente: ficam no lugar da pergunta, sem contar como algo que espera você. */
+  function enviadas(lista, lista2 = []) {
+    const abas = lista.filter(({ t, k }) => t.info.respondendo && (["pronto", "livre"].includes(k) ? aCaminho(t) : aCaminho(t)?.situacao === "enviando"))
+      .map(({ t }) => [chaveEnviada(t, aCaminho(t)), () => cartaoEnviada(t, aCaminho(t), t.info.respondendo.texto), t]);
+    const cartoes = lista2.map((a) => [a, a.coluna === "andando" && respostaDoCartao(a)]).filter(([, r]) => r).map(([a, { t, m }]) => [`${chaveEnviada(t, m)}|a${a.id}`,
+      () => el("div", { class: "tw-acao tw-enviada" }, cabecalhoDoAssunto(a), el("p", { class: "tw-acao-txt" }, a.pergunta), ...avisoDoAssunto(a)), a]);
+    return [...abas, ...cartoes];
+  }
+
+  /** O que não chegou ao agente (sem confirmação, conversa trocada, app reiniciado) e o que ficou preso atrás: o texto fica no
+   *  cartão, com o que fazer. */
+  const retidas = (t) => { const m = (t.info.fila || []).filter((x) => !x.de); return m.some((x) => x.situacao === "retida") ? m : []; };
+  const retidasDoCartao = (a) => { const r = a.coluna === "voce" && respostaDoCartao(a); return r ? retidas(r.t) : []; };
+  function naoChegou(t, chave) {
+    const itens = retidas(t);
+    if (!itens.length || (noPainel && Chat.ligado(t))) return null; // no Chat a lista já está em cima da caixa
+    return el("div", { class: "tl-fila tw-retida" }, ...Compositor.linhasDaFila(t, (texto) => devolver(chave, chave[0] === "a" ? texto.replace(/^\[.*?\] /, "") : texto), itens));
+  }
+
   /** Terminou e você ainda não olhou: a última resposta, uma caixa para seguir dali e "Visto". */
   function cartaoTerminou(t, resposta) {
     const tid = t.info.tid;
     const pode = t.info.vivo && !claudeSaiu(t) && !abaBasica(t);
     return el("div", { class: "tw-acao tw-terminou" }, cabecalhoDe(t, "pronto"),
-      el("p", { class: "tw-acao-resp" }, resposta || rotuloEstado(t, "pronto")),
-      pode ? campo(`t${tid}`, tx("twMandarDica"), (texto) => chamar("POST", `/api/terminais/${enc(tid)}/fila`, { texto }), tx("twMandar")) : null,
+      el("p", { class: "tw-acao-resp" }, resposta || rotuloEstado(t, "pronto")), naoChegou(t, `t${tid}`),
+      pode ? campo(`t${tid}`, tx("twMandarDica"), (texto) => mandarParaAba(t, texto), tx("twMandar")) : null,
       el("div", { class: "tw-botoes tw-rodape" },
         botao(tx("twVisto"), () => { marcarVisto(t); render(); }, { ic: "check", titulo: tx("twVistoDica") }),
         botao(tx("twVerAba"), () => verAba(tid), { classe: "btn-fantasma", ic: "arrow-right" })));
@@ -289,15 +347,25 @@
     const tid = t.info.tid;
     const pode = t.info.vivo && !abaBasica(t);
     const dispensar = () => chamar("POST", `/api/terminais/${enc(tid)}/dispensado`, { estado_desde: t.info.estado_desde });
-    return el("div", { class: "tw-acao" }, cabecalhoDe(t, codigoPartida(t)), el("p", { class: "tw-acao-txt" }, t.info.pergunta.texto),
-      pode ? campo(`t${tid}`, tx("twResponderDica"), (texto) => chamar("POST", `/api/terminais/${enc(tid)}/fila`, { texto }), tx("twResponder")) : null,
+    return el("div", { class: "tw-acao" }, cabecalhoDe(t, codigoPartida(t)), el("p", { class: "tw-acao-txt" }, t.info.pergunta.texto), naoChegou(t, `t${tid}`),
+      pode ? campo(`t${tid}`, tx("twResponderDica"), (texto) => mandarParaAba(t, texto), tx("twResponder")) : null,
       el("div", { class: "tw-botoes tw-rodape" },
         botao(tx("dispensar"), dispensar, { classe: "btn-fantasma", titulo: tx("twRespostaDispensarDica") }), botaoVer(tid)));
   }
 
   function responder(a, texto) {
     if (!texto.trim()) return null;
-    return chamar("POST", `/api/assuntos/${a.id}/responder`, { texto }, tx("twRespondida")).then((r) => { if (r) tw.rascunhos.delete(`a${a.id}`); return r; });
+    return chamar("POST", `/api/assuntos/${a.id}/responder`, { texto }, tx("twRespondida")).then(async (r) => {
+      if (!r) return r;
+      tw.rascunhos.delete(`a${a.id}`);
+      if (r.id) { // já na fila: o cartão diz "enviada" agora, sem esperar a próxima leitura
+        Object.assign(a, { coluna: "andando", resposta: { id: r.id, texto: texto.trim() } });
+        await sincronizarTerminais();
+        if (tw.aberta) render();
+        window.TorrePainel?.render();
+      }
+      return r;
+    });
   }
   function campo(chave, dica, enviar, rotulo) {
     const ta = el("textarea", { class: "tw-campo", rows: "1", "data-chave": chave, placeholder: dica, "aria-label": dica, oninput: () => { tw.rascunhos.set(chave, ta.value); altura(); } });
@@ -308,7 +376,8 @@
       const r = await enviar(ta.value);
       ta.disabled = false;
       if (r) { ta.value = ""; tw.rascunhos.delete(chave); altura(); }
-      ta.focus({ preventScroll: true });
+      if (ta.isConnected) ta.focus({ preventScroll: true });
+      else if (tw.aberta && document.activeElement === document.body) tw.raiz.focus({ preventScroll: true }); // o cartão já é outro: Esc e as setas seguem na sala
     };
     ta.value = tw.rascunhos.get(chave) || "";
     ta.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); mandar(); } });
@@ -317,13 +386,14 @@
 
   const verBot = (a) => botao(tx("botConversa"), () => { fechar({ foco: false }); window.OpenBot?.abrir(a.bot.agente_id); }, { classe: "btn-fantasma", ic: "arrow-right" });
 
+  const cabecalhoDoAssunto = (a, codigo = null) => el("div", { class: "tw-acao-cab" }, codigo, a.bot ? BotsAba.rosto(a.bot.agente_id, 20) : null, el("strong", {}, a.titulo),
+    el("span", { class: "tw-sub" }, [a.bot?.nome, a.projeto].filter(Boolean).join(" · ")));
   function cartaoPerguntaAssunto(a) {
     const retomar = () => { fechar({ foco: false }); abrirTerminal("resume", a.session_id, a.hub_id); };
     const vivo = a.tid || a.bot; // o cartão de um bot responde pelo OpenBot, sem aba
-    return el("div", { class: "tw-acao" },
-      el("div", { class: "tw-acao-cab" }, celulaCodigo("aguarda"), a.bot ? BotsAba.rosto(a.bot.agente_id, 20) : null, el("strong", {}, a.titulo),
-        el("span", { class: "tw-sub" }, [a.bot?.nome, a.projeto].filter(Boolean).join(" · "))),
-      el("p", { class: "tw-acao-txt" }, a.pergunta),
+    const nao = retidasDoCartao(a);
+    return el("div", { class: "tw-acao" }, cabecalhoDoAssunto(a, celulaCodigo("aguarda")),
+      el("p", { class: "tw-acao-txt" }, a.pergunta), nao.length ? naoChegou(estado.terminais.get(a.tid), `a${a.id}`) : null,
       a.talvez_respondida ? el("p", { class: "tw-nota" }, tx("twTalvezRespondida")) : null,
       vivo ? el("div", { class: "tw-botoes" }, ...a.opcoes.map((o) => botao(o, () => responder(a, o)))) : null,
       vivo ? campo(`a${a.id}`, tx("twResponderDica"), (texto) => responder(a, texto), tx("twResponder")) : el("p", { class: "tw-nota" }, tx("twConversaFechada")),
@@ -366,17 +436,21 @@
     pedido: ({ t, p }) => [`p${p.id}|${p.segurando}|${ligada(t)}`, () => cartaoPermissao(t, p)],
     espera: ({ t }) => [`g${t.info.tid}|${t.info.estado_desde}|${ligada(t)}`, () => cartaoPermissao(t, null)],
     cortado: ({ t }) => [`c${t.info.tid}|${t.info.estado_desde}`, () => cartaoCortado(t)],
-    resposta: ({ t }) => [`r${t.info.tid}|${t.info.pergunta.em}`, () => cartaoResposta(t)],
+    resposta: ({ t }) => [`r${t.info.tid}|${t.info.pergunta.em}|${JSON.stringify(retidas(t))}`, () => cartaoResposta(t)],
     erro: ({ t }) => [`e${t.info.tid}|${chaveAvisoN1(t)}|${detalheDe(t.info)}`, () => cartaoErro(t)],
-    pergunta: ({ a }) => [`a${a.id}|${a.atualizado_em}|${a.tid}|${a.talvez_respondida}`, () => cartaoPerguntaAssunto(a)],
+    pergunta: ({ a }) => [`a${a.id}|${a.atualizado_em}|${a.tid}|${a.talvez_respondida}|${JSON.stringify(retidasDoCartao(a))}`, () => cartaoPerguntaAssunto(a)],
     bot: ({ b }) => [`b${b.id}|${b.pendencias}`, () => cartaoPedidoBot(b)],
   };
 
   function renderVoce(lista) {
-    const itens = itensVoce(lista, tw.dados, tw.hub).map((x) => CARTAO[x.tipo](x));
+    const itens = itensVoce(lista, tw.dados, tw.hub);
     const x = tw.partes;
+    // a respondida fica onde a pergunta estava: a ordem é a das abas, e depois a dos cartões
+    const lugar = (y) => { const i = lista.findIndex(({ t }) => t === y), j = (tw.dados?.assuntos || []).indexOf(y); return i >= 0 ? i : j >= 0 ? lista.length + j : Infinity; };
+    const todos = [...itens.map((y) => [...CARTAO[y.tipo](y), lugar(y.t || y.a)]), ...enviadas(lista, assuntosVisiveis()).map(([c, criar, y]) => [c, criar, lugar(y)])]
+      .sort((y, z) => (y[2] === z[2] ? 0 : y[2] - z[2]));
     x.voceTit.textContent = itens.length ? `${tx("twEsperandoVoce")} (${itens.length})` : tx("twEsperandoVoce");
-    porCartoes(x.voce, itens, tw.acoes, () => {
+    porCartoes(x.voce, todos, tw.acoes, () => {
       tw.vazioVoce ||= el("p", { class: "tw-vazio" });
       tw.vazioVoce.textContent = tx("twNadaEspera");
       return tw.vazioVoce;
@@ -384,9 +458,12 @@
   }
 
   function renderTerminou(lista) {
-    const itens = lista.filter(({ t, k }) => k === "pronto" && !faltaResposta(t)).map(({ t }) => {
+    const nosCartoes = new Set((tw.dados?.assuntos || []).map((a) => a.coluna === "andando" && a.resposta?.id)); // já aparecem com a pergunta delas
+    const itens = lista.filter(({ t, k }) => k === "pronto" && !faltaResposta(t) && !t.info.respondendo && !nosCartoes.has(aCaminho(t)?.id)).map(({ t }) => {
       const resposta = tw.dados?.abas[t.info.tid]?.ultima_resposta || "";
-      return [`${t.info.tid}|${t.info.estado_desde}|${resposta.length}|${tituloPartida(t)}`, () => cartaoTerminou(t, resposta)];
+      const m = aCaminho(t);
+      if (m) return [chaveEnviada(t, m), () => cartaoEnviada(t, m, resposta)];
+      return [`${t.info.tid}|${t.info.estado_desde}|${JSON.stringify(retidas(t))}|${resposta.length}|${tituloPartida(t)}`, () => cartaoTerminou(t, resposta)];
     });
     const x = tw.partes;
     x.terminouSec.hidden = !itens.length;
@@ -614,7 +691,7 @@
     fechar();
   });
 
-  const pecas = { paraPainel, CARTAO, porCartoes, pintar, botao, campo, chamar, responder, faixa, fraseDe, hhmm, assuntosEsperando: () => [...(tw.perguntas?.values() || [])] };
+  const pecas = { paraPainel, enviadas, avisoDoAssunto, retidasDoCartao, retidas, naoChegou, CARTAO, porCartoes, pintar, botao, campo, chamar, responder, faixa, fraseDe, hhmm, assuntosEsperando: () => [...(tw.perguntas?.values() || [])] };
   window.Torre = { pecas, atualizar: buscar, itensVoce, guardarPerguntas, abrir, fechar, alternar, aoPush, aoSincronizar, acoesPaleta, aberta: () => tw.aberta, _tw: tw };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", montar);
   else montar();

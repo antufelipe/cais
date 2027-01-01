@@ -87,6 +87,7 @@ class Fila:
         self.livre_desde: dict[str, float] = {}
         self.envios: dict[int, dict[str, Any]] = {}  # id → {marca, em, reenter}: só da mensagem "enviando"
         self.fins: OrderedDict[str, dict[str, Any]] = OrderedDict()  # chave → {situacao, tid}
+        self.ao_chegar: Callable[[dict[str, Any]], None] | None = None  # a mensagem com chave chegou ao agente (co/torre.py)
         self._trava = threading.RLock()
         self._acordar = threading.Event()
         self._parar = threading.Event()
@@ -322,6 +323,8 @@ class Fila:
             self._exec("DELETE FROM fila_mensagens WHERE id = ?", (m["id"],))
             self._fim(m, ENTREGUE if confirmado else INCERTA)  # sem o hook, há turno rodando mas não se sabe de qual pedido
             self.envios.pop(m["id"], None)
+            if m["chave"] and self.ao_chegar:
+                self.ao_chegar(m)
             return True
         digitou = float(getattr(term, "ultima_digitacao", 0) or 0) > e["em"]
         if passou >= CONFIRMAR_S:
