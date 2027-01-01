@@ -154,6 +154,8 @@ class DestinoTests(BaseDistribuir):
 
         def troca_antes(*args, **kw):
             self.hook(self.a, "SessionStart", "conversa-nova", source="clear")
+            fila.bloqueio(self.term(self.a))  # a janela lê o estado das abas o tempo todo: é aí que a aba assume a conversa nova
+            self.assertEqual(self.sid(self.a), "conversa-nova")
             return por(*args, **kw)
 
         with mock.patch.object(fila, "por", troca_antes):
