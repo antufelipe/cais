@@ -145,6 +145,8 @@ class TelaTests(unittest.TestCase):
         self.assertEqual(chat.count("soAUltima(ch.lista)"), 3, "ao abrir, ao chegar mensagem e ao carregar as anteriores")
         regras = [x for x in (ESTATICO / "distribuir.css").read_text(encoding="utf-8").splitlines() if ".chat-dist.anterior" in x]
         self.assertTrue(any("opacity: 0" in x for x in regras))
+        self.assertTrue(any("opacity: 0" in x and "pointer-events: none" in x for x in regras), "escondido, não pega o clique da mensagem de baixo")
+        self.assertTrue(any(":focus-within" in x and "transition: none" in x for x in regras), "com o foco, aparece na hora")
         self.assertFalse(any("display" in x or "visibility" in x for x in regras), "escondido de outro jeito, o Tab pularia o botão")
 
 
