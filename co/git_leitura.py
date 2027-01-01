@@ -8,7 +8,8 @@ curto e saída limitada; o caminho de arquivo pedido pelo front passa por `camin
 
 A leitura só usa programas que a própria pessoa configurou (nível do sistema ou do usuário). O que
 vem da config da pasta aberta não é iniciado: `_PREFIXO`, `_DIFF` e `_env` desligam o que tem opção
-própria, e `_programas_da_pasta` devolve os filtros ao valor do usuário.
+própria, e `_programas_da_pasta` devolve os filtros ao valor do usuário. Se isso não der certo (git anterior ao
+2.31, nome de filtro que não é UTF-8), a pasta não é lida.
 """
 
 from __future__ import annotations
@@ -41,15 +42,20 @@ _PREFIXO = ["--no-pager", "--no-optional-locks", "--literal-pathspecs",
 _DIFF = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short", "--ignore-submodules=dirty"]
 # o `status` entraria em cada submódulo e leria a config dele; assim só compara o commit apontado
 _STATUS = ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"]
-_FILTRO = re.compile(r"(filter|lfs\.extension)\.(.+)\.(clean|smudge|process|required)", re.S)
-# o que o `git lfs install` grava: um programa do PATH da pessoa, mesmo quando a gravação foi na pasta (--local)
-_LFS_PADRAO = {"clean": ("git-lfs clean -- %f", "git-lfs clean %f"), "smudge": ("git-lfs smudge -- %f", "git-lfs smudge %f"),
-               "process": ("git-lfs filter-process",)}
+# o nome pode ser vazio: [filter ""] vale para `filter=` no .gitattributes
+_FILTRO = re.compile(r"(filter|lfs\.extension)\.(.*)\.(clean|smudge|process|required)", re.S)
+# o que o `git lfs install` grava: um programa do PATH da pessoa, mesmo quando a gravação foi na pasta (--local).
+# `--skip` é o `git lfs install --skip-smudge`
+_LFS_PADRAO = {"clean": ("git-lfs clean -- %f", "git-lfs clean %f"),
+               "smudge": ("git-lfs smudge -- %f", "git-lfs smudge %f", "git-lfs smudge --skip -- %f", "git-lfs smudge --skip %f"),
+               "process": ("git-lfs filter-process", "git-lfs filter-process --skip")}
 MAX_FILTROS = 100
+VERSAO_MINIMA = (2, 31)  # a primeira que lê GIT_CONFIG_COUNT: antes dela os filtros da pasta continuariam valendo
+_versao_ok: set[str] = set()  # executáveis já conferidos (só os que servem: um git antigo pode ser atualizado)
 
 
 class ErroGit(Exception):
-    """motivo: sem_git | nao_repo | tempo | falha | caminho_invalido (o front traduz o código)."""
+    """motivo: sem_git | git_antigo | nao_repo | tempo | filtro | falha | caminho_invalido (o front traduz o código)."""
 
     def __init__(self, motivo: str, detalhe: str = "") -> None:
         super().__init__(detalhe or motivo)
@@ -193,19 +199,36 @@ def raiz(pasta: str) -> str:
     return os.path.normpath(r)
 
 
-def _programas_da_pasta(r: str) -> bool:
-    """Filtros (clean/smudge/process) definidos na config da pasta voltam ao valor do usuário, ou ficam vazios se só
-    a pasta os define. Vale até o fim da leitura. True = algum ficou vazio: arquivo com esse filtro é comparado como
-    está no disco."""
+def _conferir_versao(r: str) -> None:
+    git = _executavel()
+    if git in _versao_ok:
+        return
+    texto = _txt(rodar(r, ["version"])[0]).strip()
+    m = re.match(r"git version (\d+)\.(\d+)", texto)
+    if not m or (int(m[1]), int(m[2])) < VERSAO_MINIMA:
+        raise ErroGit("git_antigo", texto.removeprefix("git version ")[:60] or "?")
+    _versao_ok.add(git)
+
+
+def _config(r: str) -> list[tuple[str, str, str]]:
+    """(escopo, chave, valor) na ordem em que o git aplica: o último vale. Um byte que não é UTF-8 fica marcado
+    (surrogateescape), e não trocado por outro caractere."""
     saida, cortado = rodar(r, ["config", "--show-scope", "-z", "--includes", "--list"])
     if cortado:
         raise ErroGit("falha", "config do repositório grande demais")
+    partes = saida.decode("utf-8", "surrogateescape").split("\0")
+    return [(escopo, *reg.partition("\n")[::2]) for escopo, reg in zip(partes[::2], partes[1::2])]
+
+
+def _programas_da_pasta(r: str) -> bool:
+    """Filtros (clean/smudge/process) definidos na config da pasta voltam ao valor do usuário, ou ficam vazios se só
+    a pasta os define. Vale até o fim da leitura. True = algum ficou vazio: arquivo com esse filtro é comparado como
+    está no disco. Filtro que não dá para desligar: ErroGit("filtro"), e nada da pasta é lido."""
+    _conferir_versao(r)
     usuario: dict[tuple[str, str], str] = {}
     pasta: set[tuple[str, str]] = set()
     lfs, extensao = {"lfs"}, False
-    partes = _txt(saida).split("\0")
-    for escopo, reg in zip(partes[::2], partes[1::2]):
-        chave, _, valor = reg.partition("\n")
+    for escopo, chave, valor in _config(r):
         m = _FILTRO.fullmatch(chave)
         if not m:
             continue
@@ -228,8 +251,18 @@ def _programas_da_pasta(r: str) -> bool:
     if len(pasta) > MAX_FILTROS:
         raise ErroGit("falha", "filtros demais na config do repositório")
     vazios = {k[0] for k in pasta if not usuario.get(k)}
-    _operacao.config = [(f"filter.{n}.{c}", usuario.get((n, c), "")) for n, c in sorted(pasta)] \
+    troca = [(f"filter.{n}.{c}", usuario.get((n, c), "")) for n, c in sorted(pasta)] \
         + [(f"filter.{n}.required", "false") for n in sorted(vazios)]  # obrigatório e vazio = erro do git
+    for chave, valor in troca:
+        try:
+            (chave + valor).encode("utf-8")
+        except UnicodeEncodeError:  # no ambiente iria com outros bytes, e o git desligaria outro filtro
+            raise ErroGit("filtro") from None
+    _operacao.config = troca
+    if troca:  # o git aceitou mesmo? O que vale é o que ele responde, não o que foi pedido
+        vale = {chave: valor for _, chave, valor in _config(r)}
+        if any(vale.get(chave) != valor for chave, valor in troca):
+            raise ErroGit("filtro")
     return bool(vazios)
 
 

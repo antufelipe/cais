@@ -1394,6 +1394,8 @@ CO_I18N.registrar("en", "English", {
   "gitConferindo": "Checking…",
   "gitConferidoAs": "checked at {hora}",
   "gitSemGit": "git is not installed (or not on PATH).",
+  "gitAntigo": "Cais needs git 2.31 or newer to read the folder without starting its programs. Installed: {versao}. Update git and check again.",
+  "gitFiltro": "Folder not read: its git configuration has a filter that Cais can't turn off. Look at the [filter] sections of .git/config.",
   "gitNaoRepo": "This folder is not a git repository.",
   "gitSemPasta": "The tab's folder no longer exists.",
   "gitTempo": "git took too long to answer and was stopped. Try again.",

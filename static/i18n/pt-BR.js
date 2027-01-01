@@ -1394,6 +1394,8 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "gitConferindo": "Conferindo…",
   "gitConferidoAs": "conferido às {hora}",
   "gitSemGit": "O git não está instalado (ou não está no PATH).",
+  "gitAntigo": "O Cais precisa do git 2.31 ou mais novo para ler a pasta sem iniciar programas dela. O instalado é o {versao}. Atualize o git e confira de novo.",
+  "gitFiltro": "Não li esta pasta: a configuração git dela tem um filtro que o Cais não consegue desligar. Veja as seções [filter] do .git/config.",
   "gitNaoRepo": "Esta pasta não é um repositório git.",
   "gitSemPasta": "A pasta da aba não existe mais.",
   "gitTempo": "O git demorou demais para responder e foi interrompido. Tente de novo.",

@@ -18,7 +18,7 @@ cursor-agent --version
 gemini --version
 ```
 
-`git` is optional. Cais uses it to [compare changes](bordo.md#check-against-git) and to list files in the message box.
+`git` is optional. Cais uses it to [compare changes](bordo.md#check-against-git) and to list files in the message box. Comparing needs git 2.31 or newer.
 
 ## 1. Install
 

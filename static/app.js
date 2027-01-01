@@ -9765,8 +9765,8 @@ async function alternarDiffGit(t, m, idx) {
 }
 
 function motivoGit(r) {
-  const chave = { sem_git: "gitSemGit", nao_repo: "gitNaoRepo", sem_pasta: "gitSemPasta", tempo: "gitTempo", desconectado: "gitDesconectado", diretorio: "gitDiretorio" }[r?.motivo];
-  return chave ? tx(chave) : tx("gitFalha", { detalhe: r?.detalhe || "?" });
+  const chave = { sem_git: "gitSemGit", git_antigo: "gitAntigo", filtro: "gitFiltro", nao_repo: "gitNaoRepo", sem_pasta: "gitSemPasta", tempo: "gitTempo", desconectado: "gitDesconectado", diretorio: "gitDiretorio" }[r?.motivo];
+  return chave ? tx(chave, { versao: r?.detalhe || "?" }) : tx("gitFalha", { detalhe: r?.detalhe || "?" });
 }
 
 // cabeçalho ("m") só antes do primeiro @@ de cada bloco "diff --git": depois dele, uma linha de conteúdo

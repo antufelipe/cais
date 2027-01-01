@@ -5,7 +5,7 @@
 - Windows 10 or 11 with WebView2 (built into Windows 11 and Edge). On a Mac, follow [Cais on macOS](macos.md#for-developers) instead.
 - Python 3.12 or newer on the `PATH` (`python` or `py`).
 - At least one agent on the `PATH` to open conversations: `claude`, `codex`, `cursor-agent` or `gemini`. Without one, the app opens but agents show as "not found" (the Terminal still works).
-- `git` is optional: only [Check against git](bordo.md#check-against-git) uses it.
+- `git` is optional. [Check against git](bordo.md#check-against-git) needs version 2.31 or newer.
 
 ## Set up and run
 

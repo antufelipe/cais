@@ -292,7 +292,7 @@ class ProgramasConfiguradosTests(TesteIsolado):
 
     def test_filtro_so_da_pasta_nao_inicia(self):
         for campo in ("clean", "process"):
-            for nome in ("simples", "com=igual", "com.ponto"):
+            for nome in ("simples", "com=igual", "com.ponto", "ação", ""):
                 with self.subTest(campo=campo, nome=nome):
                     cmd, marca = self.programa("filtro")
                     (self.repo / ".gitattributes").write_text("", encoding="utf-8")
@@ -308,6 +308,64 @@ class ProgramasConfiguradosTests(TesteIsolado):
                     self.assertTrue(r["sem_filtro"])
                     self.assertNotIn("a.py", [m["caminho"] for m in r["mudados"]])
                     _git(self.repo, "config", "--remove-section", f"filter.{nome}")
+
+    def test_filtro_com_nome_que_nao_e_utf8_recusa_a_leitura(self):
+        for campo in ("clean", "process"):
+            for nome in (b"fa\xe7a", b"a\xed\xa0\x80b"):
+                with self.subTest(campo=campo, nome=nome):
+                    cmd, marca = self.programa("bytes")
+                    conf = self.repo / ".git" / "config"
+                    original = conf.read_bytes()
+                    (self.repo / ".gitattributes").write_text("", encoding="utf-8")
+                    _git(self.repo, "add", ".")
+                    _git(self.repo, "commit", "-q", "--allow-empty", "-m", "x")
+                    (self.repo / ".gitattributes").write_bytes(b"*.py filter=" + nome + b"\n")
+                    conf.write_bytes(original + b'[filter "' + nome + b'"]\n\t' + f'{campo} = "{cmd}"\n'.encode())
+                    self.tocar()
+                    self.referencia(marca, "status", "--short")
+                    for ler in (lambda: git_leitura.conferir(str(self.repo)), lambda: git_leitura.diff_arquivo(str(self.repo), "a.py"),
+                                lambda: git_leitura.diff_absoluto(str(self.repo), str(self.repo / "a.py"))):
+                        with self.assertRaises(git_leitura.ErroGit) as cm:
+                            ler()
+                        self.assertEqual(cm.exception.motivo, "filtro")
+                    self.assertFalse(marca.exists())
+                    conf.write_bytes(original)
+
+    def test_filtro_que_o_git_nao_desligou_recusa_a_leitura(self):
+        """O que vale é a resposta do git: sem a troca no ambiente (git antigo, por exemplo), nada é lido."""
+        cmd, marca = self.programa("sobra")
+        (self.repo / ".gitattributes").write_text("*.py filter=f\n", encoding="utf-8")
+        self.commit()
+        _git(self.repo, "config", "filter.f.clean", cmd)
+        self.tocar()
+        env = git_leitura._env
+        sem = lambda: {k: v for k, v in env().items() if k != "GIT_CONFIG_COUNT"}  # noqa: E731
+        with mock.patch.object(git_leitura, "_env", sem), self.assertRaises(git_leitura.ErroGit) as cm:
+            self.ler_tudo()
+        self.assertEqual(cm.exception.motivo, "filtro")
+        self.assertFalse(marca.exists())
+
+    def test_git_antigo_recusa_a_leitura(self):
+        rodar = git_leitura.rodar
+        for texto, serve in (("git version 2.30.9", False), ("git version 1.9.5.msysgit.0", False), ("outra coisa", False), ("git version 2.31.0", True),
+                             ("git version 2.39.5 (Apple Git-154)", True), ("git version 3.0.0", True)):
+            pedidos = []
+
+            def falso(pasta, args, *a, **k):
+                pedidos.append(args[0])
+                return (texto.encode() + b"\n", False) if args == ["version"] else rodar(pasta, args, *a, **k)
+
+            with self.subTest(texto=texto), mock.patch.object(git_leitura, "_versao_ok", set()), mock.patch.object(git_leitura, "rodar", falso):
+                if serve:
+                    self.assertTrue(git_leitura.conferir(str(self.repo))["ok"])
+                    git_leitura.conferir(str(self.repo))
+                    self.assertEqual(pedidos.count("version"), 1, "não pergunta a versão a cada leitura")
+                    continue
+                for ler in (lambda: git_leitura.conferir(str(self.repo)), lambda: git_leitura.diff_arquivo(str(self.repo), "a.py")):
+                    with self.assertRaises(git_leitura.ErroGit) as cm:
+                        ler()
+                    self.assertEqual((cm.exception.motivo, cm.exception.detalhe), ("git_antigo", texto.removeprefix("git version ")))
+                self.assertEqual(set(pedidos), {"rev-parse", "version"}, "nada que leia os arquivos")
 
     def test_filtro_da_pessoa_continua_valendo(self):
         """O caso do Git LFS: o filtro global roda, o arquivo não aparece como mudado, e a pasta não troca o comando."""
@@ -337,6 +395,14 @@ class ProgramasConfiguradosTests(TesteIsolado):
         with git_leitura._leitura():
             self.assertFalse(git_leitura._programas_da_pasta(str(self.repo)))
             self.assertEqual(git_leitura._operacao.config, [])
+            for smudge, process in (("git-lfs smudge --skip -- %f", "git-lfs filter-process --skip"), ("git-lfs smudge --skip %f", "git-lfs filter-process --skip")):
+                _git(self.repo, "config", "filter.lfs.smudge", smudge)  # git lfs install --local --skip-smudge
+                _git(self.repo, "config", "filter.lfs.process", process)
+                self.assertFalse(git_leitura._programas_da_pasta(str(self.repo)))
+                self.assertEqual(git_leitura._operacao.config, [])
+            _git(self.repo, "config", "filter.lfs.process", "git-lfs filter-process --skip; outro")
+            self.assertTrue(git_leitura._programas_da_pasta(str(self.repo)))
+            _git(self.repo, "config", "filter.lfs.process", "git-lfs filter-process")
             _git(self.repo, "config", "filter.lfs.clean", "outro-programa")
             self.assertTrue(git_leitura._programas_da_pasta(str(self.repo)))
             self.assertIn(("filter.lfs.clean", ""), git_leitura._operacao.config)

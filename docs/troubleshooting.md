@@ -18,6 +18,8 @@
 | The antivirus blocks Cais | Don't turn it off. Follow [these steps](security-software.md#if-it-was-blocked) |
 | The window is blank | Check that WebView2 is installed. From source, open with `--navegador` and look at the browser console (F12) |
 | "The server disconnected" | Cais reconnects by itself. If the server restarted, your tabs come back |
+| "Cais needs git 2.31 or newer" | Your git can't turn off the filters a folder defines, so Cais doesn't compare that folder. Update [git](https://git-scm.com/downloads) |
+| "Folder not read: its git configuration has a filter that Cais can't turn off" | Look at the `[filter]` sections of `.git/config` and remove the one you don't use |
 | Nothing happens when you paste | The clipboard has no text or image. Copy it again as plain text |
 | An attachment went to another folder | Cais couldn't create `C:\Cais`. Choose a folder with `CO_ANEXOS_DIR` |
 | Clicking a notification doesn't open the tab | The `cais://` link isn't registered. See [how to register it](tab-states.md#click-a-notification-to-open-the-tab) |
