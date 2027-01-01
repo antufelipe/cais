@@ -1545,6 +1545,9 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
     "other": "{n} abas não receberam: {abas}"
   },
   "cmpEnviadoFaltaSub": "O texto continua na caixa. Enviar de novo vai só para quem falta.",
+  "cmpEnviadoFaltaOutroSub": "Você já escreveu outra coisa, e ela não vai para quem faltou. O texto anterior está no histórico (↑).",
+  "cmpRepetirFaltam": "Repetir o anterior só para quem falta",
+  "cmpFaltamFecharam": "As abas que faltavam fecharam. O texto está no histórico (↑).",
   "cmpDestinoFechou": "A aba de destino fechou. Nada foi enviado; o destino voltou para esta aba.",
   "cmpNaFila": "Na fila: vai quando o agente terminar o turno",
   "cmpFilaCab": "Na fila ({n})",

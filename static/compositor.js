@@ -79,7 +79,9 @@ const Compositor = (() => {
     t.cmp = { raiz, texto, pop, fila, dica, destino, bEnviar, arquivo, bModo, bModelo, itens: [], sel: -1, popTipo: null,
       hist: -1, rascunho: "", sigFila: "", enviandoAgora: false, destinoModo: "aba", destinoTids: [], envio: null, timerArq: 0, buscaArq: 0 };
 
-    texto.addEventListener("input", () => { if (!texto.value) largarParcial(t); autoAltura(t); t.cmp.hist = -1; detectarArroba(t); pintarEnviar(t); });
+    let trocaTudo = false; // tudo selecionado e reescrito: é outra mensagem, não a correção da que faltava enviar
+    texto.addEventListener("beforeinput", () => { trocaTudo = texto.selectionStart === 0 && texto.selectionEnd === texto.value.length; });
+    texto.addEventListener("input", () => { if (!texto.value || trocaTudo) largarParcial(t); trocaTudo = false; autoAltura(t); t.cmp.hist = -1; detectarArroba(t); pintarEnviar(t); });
     texto.addEventListener("keydown", (ev) => teclas(t, ev));
     texto.addEventListener("paste", (ev) => colar(t, ev));
     texto.addEventListener("blur", () => setTimeout(() => { if (!t.cmp.raiz.contains(document.activeElement)) fecharPop(t); }, 150));
@@ -275,6 +277,7 @@ const Compositor = (() => {
   function preencher(t, texto) {
     if (!visivel(t)) return;
     t.cmp.texto.value = texto;
+    conferirParcial(t);
     autoAltura(t);
     pintarEnviar(t);
     t.cmp.texto.focus();
@@ -356,8 +359,9 @@ const Compositor = (() => {
   }
 
   /** "ok" | "fila" = recebido; null = não saiu. `chave`: repetir com ela não põe outra mensagem na fila do servidor.
-   *  `aoForcar`: a pessoa mandou "mesmo assim" pelo aviso, depois de o envio já ter terminado. */
-  async function enviarPara(t, texto, { agora, chave, aoForcar }) {
+   *  `aoForcar`: a pessoa mandou "mesmo assim" pelo aviso, depois de o envio já ter terminado; `jaRecebeu`: uma repetição
+   *  chegou antes desse clique. */
+  async function enviarPara(t, texto, { agora, chave, aoForcar, jaRecebeu }) {
     montar(t);
     if (!t.info.vivo) { toast(tx("cmpAbaEncerrada", { aba: t.info.titulo_sessao || t.info.titulo }), "aviso"); return null; }
     if (!agora && temFila(t) && (ocupado(t) || (t.info.fila || []).length || dialogoAberto(t))) return porNaFila(t, texto, chave);
@@ -365,7 +369,7 @@ const Compositor = (() => {
       toast(tx("cmpDialogoAberto", { aba: t.info.titulo_sessao || t.info.titulo }), "aviso", {
         acoes: [
           { rotulo: tx("cmpIrTerminal"), icone: "terminal", fn: () => { if (Chat.ligado(t)) Chat.alternar(t, false); focarTerminalDe(t); } },
-          { rotulo: tx("cmpEnviarMesmoAssim"), icone: "send", fn: () => { if (escreverNoPty(t, texto)) aoForcar?.(); } },
+          { rotulo: tx("cmpEnviarMesmoAssim"), icone: "send", fn: () => { if (!jaRecebeu?.() && escreverNoPty(t, texto)) aoForcar?.(); } },
         ],
       });
       return null;
@@ -390,21 +394,28 @@ const Compositor = (() => {
     return c.envio;
   }
 
-  /** A caixa foi esvaziada com um envio pela metade: as abas que faltavam não ficam armadas para a próxima mensagem. */
+  const semCursor = (texto) => texto.replace(/\{\{cursor\}\}/g, "");
+
+  /** A caixa foi esvaziada ou reescrita com um envio pela metade: as abas que faltavam não ficam armadas para a próxima
+   *  mensagem. Com o servidor ainda respondendo, quem resolve é concluirEnvio, que já sabe quem faltou. */
   function largarParcial(t) {
     const c = t.cmp;
-    if (!c?.envio) return;
+    if (!c?.envio || c.enviandoAgora) return;
     c.envio = null;
     c.destinoModo = "aba";
     c.destinoTids = [];
     pintarDestino(t);
   }
 
+  /** O texto da caixa foi trocado pelo app (histórico, texto sugerido). */
+  function conferirParcial(t) {
+    if (t.cmp.envio && semCursor(t.cmp.texto.value) !== t.cmp.envio.texto) largarParcial(t);
+  }
+
   async function enviar(t, { agora }) {
     const c = t.cmp;
-    let texto = c.texto.value;
-    if (!texto.trim()) return;
-    texto = texto.replace(/\{\{cursor\}\}/g, "");
+    if (!c.texto.value.trim()) return;
+    const texto = semCursor(c.texto.value);
     if (c.enviandoAgora) return; // Enter repetido enquanto o servidor responde: não duplica
     const todos = alvos(t);
     if (!todos.length) { // só restavam abas que já fecharam
@@ -414,8 +425,12 @@ const Compositor = (() => {
       toast(tx("cmpDestinoFechou"), "aviso");
       return;
     }
+    await mandarPara(t, c, envioDe(c, texto), todos, agora);
+  }
+
+  async function mandarPara(t, c, envio, todos, agora) {
+    if (c.enviandoAgora) return;
     c.enviandoAgora = true;
-    const envio = envioDe(c, texto);
     let naFila = 0;
     try {
       for (const d of todos) {
@@ -423,7 +438,10 @@ const Compositor = (() => {
         if (envio.recebidas.has(tid)) continue; // repetir vai só para quem ainda não recebeu
         if (!envio.chaves.has(tid)) envio.chaves.set(tid, novaChave());
         let r = null;
-        try { r = await enviarPara(d, texto, { agora, chave: envio.chaves.get(tid), aoForcar: () => { envio.recebidas.add(tid); concluirEnvio(t, c, envio); } }); }
+        try {
+          r = await enviarPara(d, envio.texto, { agora, chave: envio.chaves.get(tid), jaRecebeu: () => envio.recebidas.has(tid),
+            aoForcar: () => { envio.recebidas.add(tid); concluirEnvio(t, c, envio); } });
+        }
         catch (e) { toast(e.message, "erro"); }
         if (r) envio.recebidas.add(tid);
         if (r === "fila") naFila++;
@@ -433,31 +451,52 @@ const Compositor = (() => {
     concluirEnvio(t, c, envio, { naFila });
   }
 
+  const nomesDasAbas = (tids) => tids.map((tid) => { const o = estado.terminais.get(tid); return o ? o.info.titulo_sessao || o.info.titulo : "?"; }).join(", ");
+
   // getRandomValues, e não randomUUID: o WebKit do Mac só dá o segundo a páginas https
   const novaChave = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
 
-  /** Depois de um envio: se todos receberam, a caixa esvazia; se falta alguém, o texto fica e o destino passa a ser só quem falta. */
+  /** Depois de um envio: se todos receberam, a caixa esvazia; se falta alguém, o texto fica e o destino passa a ser só quem falta.
+   *  A caixa só é mexida se ainda tem o texto enviado: o que a pessoa escreveu enquanto o servidor respondia fica, e não herda
+   *  as abas que faltavam. Nesse caso o texto que faltou entregar se repete pelo aviso. */
   function concluirEnvio(t, c, envio, { naFila = 0 } = {}) {
-    if (t.cmp !== c || c.envio !== envio || c.enviandoAgora || !envio.recebidas.size) return; // nada saiu: fica tudo como estava
+    if (t.cmp !== c || c.enviandoAgora) return;
+    const daCaixa = c.envio === envio, outroTexto = !daCaixa || semCursor(c.texto.value) !== envio.texto;
+    if (!envio.recebidas.size) { if (outroTexto) guardarHistorico(envio.texto); return; } // nada saiu: fica tudo como estava
     const faltam = envio.todos.filter((tid) => !envio.recebidas.has(tid));
     guardarHistorico(envio.texto);
+    if (faltam.length && outroTexto) {
+      if (daCaixa) largarParcial(t);
+      toast(txp("cmpEnviadoFalta", faltam.length, { abas: nomesDasAbas(faltam) }), "aviso", { duracao: 15000, sub: tx("cmpEnviadoFaltaOutroSub"), acao: {
+        rotulo: tx("cmpRepetirFaltam"), fn: () => {
+          const vivas = faltam.map((tid) => estado.terminais.get(tid)).filter(Boolean);
+          if (vivas.length) mandarPara(t, c, envio, vivas, false);
+          else toast(tx("cmpFaltamFecharam"), "aviso");
+        } } });
+      return;
+    }
     if (faltam.length) {
       c.destinoModo = "lista";
       c.destinoTids = faltam;
       pintarDestino(t);
       pintarEnviar(t);
-      const nomes = faltam.map((tid) => { const o = estado.terminais.get(tid); return o ? o.info.titulo_sessao || o.info.titulo : "?"; }).join(", ");
-      toast(txp("cmpEnviadoFalta", faltam.length, { abas: nomes }), "aviso", { duracao: 8000, sub: tx("cmpEnviadoFaltaSub") });
+      toast(txp("cmpEnviadoFalta", faltam.length, { abas: nomesDasAbas(faltam) }), "aviso", { duracao: 8000, sub: tx("cmpEnviadoFaltaSub") });
+      return;
+    }
+    const n = envio.recebidas.size, antes = envio.antes;
+    if (!daCaixa) { // repetido pelo aviso: a caixa e o destino já são de outra mensagem
+      toast(tx("cmpEnviadoVarias", { n }), "ok", { duracao: 3000 });
       return;
     }
     c.envio = null;
-    c.texto.value = "";
-    c.hist = -1;
-    c.rascunho = "";
-    autoAltura(t);
+    if (!outroTexto) {
+      c.texto.value = "";
+      c.hist = -1;
+      c.rascunho = "";
+      autoAltura(t);
+      fecharPop(t);
+    }
     pintarEnviar(t);
-    fecharPop(t);
-    const n = envio.recebidas.size, antes = envio.antes;
     if (n > 1) {
       // o destino múltiplo vale para um envio: armado, a próxima resposta ("sim, pode apagar") iria a todas
       c.destinoModo = "aba";
@@ -549,6 +588,7 @@ const Compositor = (() => {
     if (i < 0) return true;
     if (i >= h.length) { c.hist = -1; c.texto.value = c.rascunho; }
     else { c.hist = i; c.texto.value = h[i]; }
+    conferirParcial(t);
     autoAltura(t);
     pintarEnviar(t);
     const fim = c.texto.value.length;

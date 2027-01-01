@@ -40,7 +40,7 @@ Some questions still need the terminal: those with several parts or several choi
 | Bring back an earlier message | **↑** on the first line. Cais keeps the last 200 |
 | Mention a file | type **@** and part of its name |
 | Attach a file | the paperclip, paste, or drop it on the tab |
-| Send to several tabs | the destination button: this tab, the whole group, or the ones you choose. If a tab doesn't get the message, the text stays in the box, and sending again goes only to the tabs that are missing |
+| Send to several tabs | the destination button: this tab, the whole group, or the ones you choose. If a tab doesn't get the message, the text stays in the box, and sending again goes only to the tabs that are missing. If you already wrote something else, the new text stays and the notice offers the retry |
 | Send each item of a list to a different tab | [Distribute](#distribute-a-list) |
 | Reuse a text | **Ctrl+Space** opens your snippets |
 | Interrupt the agent | **Esc**, or **Ctrl+C** with the box empty |

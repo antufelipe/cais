@@ -1545,6 +1545,9 @@ CO_I18N.registrar("en", "English", {
     "other": "{n} tabs didn't get it: {abas}"
   },
   "cmpEnviadoFaltaSub": "The text stays in the box. Sending again goes only to the ones missing.",
+  "cmpEnviadoFaltaOutroSub": "You already wrote something else, and it won't go to the missing ones. The previous text is in the history (↑).",
+  "cmpRepetirFaltam": "Retry the previous one only for the missing",
+  "cmpFaltamFecharam": "The missing tabs were closed. The text is in the history (↑).",
   "cmpDestinoFechou": "The destination tab was closed. Nothing was sent; the destination is this tab again.",
   "cmpNaFila": "Queued: goes out when the agent finishes its turn",
   "cmpFilaCab": "Queued ({n})",
