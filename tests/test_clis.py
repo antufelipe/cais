@@ -43,7 +43,7 @@ class RegistroTests(TesteIsolado):
             self.assertTrue({"id", "nome", "disponivel", "caps"} <= set(p))
             self.assertIsInstance(p["caps"], dict)
             self.assertEqual(set(p["caps"]), {"id_controlavel", "retomar", "bifurcar", "hooks", "ler_conversa",
-                                              "bifurcar_em_turno", "busca", "titulo_remoto"})
+                                              "bifurcar_em_turno", "busca", "titulo_remoto", "colar_sem_enviar"})
         self.assertEqual(itens["codex"]["modos"], ["novo", "shell"])
         self.assertEqual(itens["claude"]["modos"], ["novo", "resume", "fork", "shell"])
 
