@@ -6,6 +6,8 @@
  *     sem destino, e linha sem destino não vai;
  *   - abas do Claude recebem pela fila do servidor (co/distribuir.py, co/fila.py) e cada linha mostra como ficou.
  *     "Repetir" manda só as que falharam, com a mesma chave; a entregue e a incerta não entram;
+ *   - o servidor lembra o que já saiu de cada lista (sem guardar o texto): recarregar a janela e reabrir mostra o andamento,
+ *     e ele não aceita a mesma linha duas vezes. Mandar tudo outra vez é "Começar de novo";
  *   - outros agentes não confirmam a entrega: o texto entra na caixa deles sem Enter (onde isso foi comprovado) ou é copiado.
  * As funções de `puro` não tocam na tela: tests/test_distribuir_js.py roda o arquivo no node.
  * Usa de app.js: el, icone, tx, txp, api, toast, copiar, estado, capsDaAba, claudeSaiu, tituloPartida, rotuloEstado,
@@ -15,8 +17,8 @@
   "use strict";
   const MAX_LINHAS = 50; // co/distribuir.py
   const POLL_MS = 1500;
-  const RE_ITEM = /^(\s*)([-*+•]|\d{1,3}[.)])\s+(\S.*)$/;
-  const RE_CERCA = /^\s*(```|~~~)/;
+  const RE_ITEM = /^(\s*)([-*+•]|\d{1,9}[.)])\s+(\S.*)$/; // até 9 algarismos, como no Markdown
+  const RE_CERCA = /^\s*(`{3,}(?=[^`]*$)|~{3,})(.*)$/;
 
   // ---- puro ----------------------------------------------------------------------------------------
   const recuo = (s) => s.replace(/\t/g, "    ").length;
@@ -34,7 +36,7 @@
         const dentro = lista && (cerca ? cerca.dentro : recuo(/^\s*/.exec(linha)[0]) > lista.base);
         if (!dentro) fechar(); else lista.itens[lista.itens.length - 1].push(linha);
         if (!cerca) cerca = { marca: c[1], dentro };
-        else if (c && c[1] === cerca.marca) cerca = null;
+        else if (c && !c[2] && c[1].startsWith(cerca.marca)) cerca = null; // fecha com a mesma marca, do mesmo tamanho ou maior, e mais nada
         branco = false;
         continue;
       }
@@ -78,15 +80,14 @@
     return (viraComando(corpo) ? "- " : "") + corpo + (instrucao ? `\n\n${instrucao}` : "");
   }
 
-  const novaLinha = (texto) => ({ texto, destino: null, sit: "", motivo: null, chave: null, anterior: null, aceita: false, enviado: null,
-    mandada: null, antes: null }); // para onde foi, e para onde tinha ido antes de trocar
+  /** `n`: a posição na lista, que é como o servidor reconhece a linha depois de recarregar. */
+  const novaLinha = (texto, n = 0) => ({ texto, n, destino: null, sit: "", motivo: null, chave: null, aceita: false, enviado: null });
 
   const ESPERANDO = new Set(["mandando", "fila", "enviando"]);
   const FEITAS = new Set([...ESPERANDO, "entregue", "conferir", "inserida"]); // estas não mudam de destino nem de texto
 
-  /** Escolher (ou trocar) a aba. A mensagem antiga, se chegou à fila, sai de lá no próximo envio (`anterior`). */
+  /** Escolher (ou trocar) a aba. A mensagem antiga, se ficou na fila sem destino, o servidor tira no próximo envio. */
   function escolher(l, destino) {
-    if (l.chave && l.aceita) { l.anterior = l.chave; l.antes = l.mandada; }
     Object.assign(l, { destino, chave: null, aceita: false, sit: "", motivo: null });
   }
 
@@ -105,26 +106,37 @@
   const paraEnviar = (linhas) => linhas.filter((l) => l.destino?.tipo === "fila" && l.sit === "" && l.texto.trim());
   const paraRepetir = (linhas) => linhas.filter((l) => l.destino?.tipo === "fila" && l.sit === "falhou" && l.texto.trim());
 
-  function pedido(hub, linhas, comum, novaChave) {
-    return { hub_id: hub, linhas: linhas.map((l) => {
+  function pedido(hub, lista, linhas, comum, novaChave) {
+    return { hub_id: hub, ...lista, linhas: linhas.map((l) => {
       if (!l.chave) l.chave = novaChave();
       l.enviado = compor(l.texto, comum);
       l.sit = "mandando";
       l.motivo = null;
-      l.mandada = l.destino;
-      return { chave: l.chave, tid: l.destino.tid, session_id: l.destino.sid || "", texto: l.enviado, anterior: l.anterior };
+      return { chave: l.chave, n: l.n, tid: l.destino.tid, session_id: l.destino.sid || "", texto: l.enviado };
     }) };
   }
 
   /** A resposta do servidor sobre uma linha. */
   function aplicar(l, r) {
-    if (r.vale) Object.assign(l, { chave: r.vale, anterior: null, destino: l.antes, mandada: l.antes }); // a tentativa antiga já tinha saído: é ela que conta, e na aba dela
     let { situacao: sit, motivo } = r;
+    if (r.vale) { // o item já tinha saído (outra janela, antes de recarregar): é a mensagem de lá que conta, na aba dela
+      Object.assign(l, { chave: r.vale, enviado: null });
+      if (l.destino?.tid !== r.tid) l.destino = { tid: r.tid, sid: r.session_id, tipo: sit === "inserida" ? "manual" : "fila", nome: "" };
+    }
     if (sit === "desconhecida") [sit, motivo] = l.aceita ? ["conferir", "sem_registro"] : ["falhou", "nao_chegou"];
-    if (["fila", "enviando", "entregue", "conferir"].includes(sit)) { l.aceita = true; l.anterior = null; }
+    if (["fila", "enviando", "entregue", "conferir"].includes(sit)) l.aceita = true;
     if (sit === "sem_destino") l.destino = null;
     l.sit = sit;
     l.motivo = motivo || null;
+  }
+
+  /** O andamento que o servidor guardou, numa janela que não sabe dele. Não mexe na linha que já tem o seu. */
+  function restaurar(linhas, guardadas) {
+    for (const r of guardadas || []) {
+      const l = linhas[r.n];
+      if (!l || FEITAS.has(l.sit) || (r.situacao === "sem_destino" && (l.destino || l.sit))) continue;
+      aplicar(l, { ...r, vale: r.chave });
+    }
   }
 
   function contar(linhas) {
@@ -138,12 +150,14 @@
     return n;
   }
 
-  const puro = { listasDoTexto, itensEscritos, compor, novaLinha, escolher, conferirDestino, paraEnviar, paraRepetir, pedido, aplicar, contar };
+  const puro = { listasDoTexto, itensEscritos, compor, novaLinha, escolher, conferirDestino, paraEnviar, paraRepetir, pedido, aplicar, restaurar, contar };
 
   // ---- tela ----------------------------------------------------------------------------------------
   let dlg = null, D = null, timer = 0;
   const memoria = new Map(); // mensagem → distribuição já começada: reabrir mostra o que aconteceu, não começa outra
 
+  const itensDe = (x) => x.slice(0, MAX_LINHAS);
+  const listaDe = (d) => ({ origem: d.origem, itens: itensDe(d.listas[d.i]) });
   const jaFoi = (d) => d.linhas.some((l) => l.sit && l.sit !== "sem_destino");
 
   function abrir(t, { listas = [], fonte = "" } = {}) {
@@ -153,15 +167,39 @@
       dlg.addEventListener("close", () => { clearTimeout(timer); timer = 0; });
     }
     const chave = fonte && `${t.info.tid}|${t.info.session_id}|${fonte}`;
-    D = (chave && memoria.get(chave)) || { chave, tid: t.info.tid, hub: t.info.hub_id, listas, i: Math.max(0, listas.length - 1), comum: "", linhas: [], voo: false };
+    D = (chave && memoria.get(chave)) || { chave, tid: t.info.tid, hub: t.info.hub_id,
+      origem: t.info.session_id || t.info.tid, listas, i: Math.max(0, listas.length - 1), guardadas: [], comum: "", linhas: [], voo: false, lendo: false };
     if (!D.linhas.length) usarLista();
     pintar();
     if (!dlg.open) dlg.showModal();
     (dlg.querySelector(".dt-linha select:not(:disabled)") || dlg.querySelector("textarea") || dlg.querySelector("button"))?.focus();
-    agendar(0);
+    carregar(D);
   }
 
-  function usarLista() { D.linhas = (D.listas[D.i] || []).slice(0, MAX_LINHAS).map(novaLinha); }
+  function usarLista() {
+    D.linhas = itensDe(D.listas[D.i] || []).map(novaLinha);
+    restaurar(D.linhas, D.guardadas[D.i]);
+  }
+
+  /** Pergunta ao servidor o que já saiu destas listas. Sem resposta, segue: no envio ele confere de novo. */
+  async function carregar(d) {
+    if (d.listas.length) {
+      d.lendo = true;
+      pintarRodape();
+      try {
+        const r = await api("POST", "/api/distribuir/andamento", { origem: d.origem, listas: d.listas.slice(0, 100).map(itensDe) });
+        d.guardadas = r.listas;
+        if (D === d && r.i != null && r.i !== d.i && d.linhas.every((l) => !l.destino && !l.sit)) {
+          d.i = r.i;
+          usarLista();
+          pintar();
+          (dlg.querySelector(".dt-linha select:not(:disabled)") || dlg.querySelector(".dlg-cabecalho button")).focus();
+        } else restaurar(d.linhas, d.guardadas[d.i]);
+      } catch { /* o servidor recusa a repetida */ }
+      d.lendo = false;
+    }
+    if (D === d) { atualizar(); agendar(0); }
+  }
 
   /** Da paleta ou do menu: a lista que está na caixa de mensagem, a última da conversa, ou um campo para escrever uma. */
   function daAba(t) {
@@ -224,6 +262,7 @@
           usarLista();
           pintar();
           dlg.querySelector(".dt-linha select")?.focus();
+          carregar(D);
         } }, tx("distAbrirLinhas")));
       dlg.replaceChildren(cab, corpo, rodape);
       return;
@@ -239,6 +278,8 @@
     corpo.append(el("ol", { class: "dt-linhas", "aria-label": tx("distLinhas") }, ...D.linhas.map(montarLinha)));
     const cortadas = (D.listas[D.i] || []).length - D.linhas.length;
     if (cortadas > 0) corpo.append(el("p", { class: "dt-nota" }, txp("distCortadas", cortadas, { max: MAX_LINHAS })));
+    D.nos.nota = el("p", { class: "dt-nota", hidden: true }, tx("distReaberta"));
+    corpo.append(D.nos.nota);
     D.nos.recomecar = el("button", { class: "btn btn-fantasma", type: "button", onclick: recomecar }, tx("distRecomecar"));
     D.nos.repetir = el("button", { class: "btn", type: "button", onclick: () => mandar(paraRepetir(D.linhas)) }, icone("refresh"), el("span", {}));
     D.nos.enviar = el("button", { class: "btn primario", type: "button", onclick: () => mandar(paraEnviar(D.linhas)) }, icone("send"), el("span", {}));
@@ -296,7 +337,7 @@
     s.disabled = fixa || D.voo;
     if (l.no.texto.readOnly !== fixa) { l.no.texto.readOnly = fixa; if (fixa && l.enviado) { l.no.texto.value = l.enviado; l.no.texto.rows = linhasDe(l.enviado, 10); } pintarPrevia(l); }
     l.no.raiz.dataset.sit = l.sit;
-    const lista = l.destino && !ops.some((o) => o.tid === l.destino.tid) ? [...ops, { ...l.destino, rotulo: l.destino.nome }] : ops; // já mandada para uma aba que fechou
+    const lista = l.destino && !ops.some((o) => o.tid === l.destino.tid) ? [...ops, { ...l.destino, rotulo: l.destino.nome || tx("distForaDaJanela") }] : ops; // já mandada para uma aba que fechou
     const sig = JSON.stringify(lista.map((o) => [o.tid, o.rotulo, o.tipo]));
     if (sig !== l.no.sigOps && !(document.activeElement === s && l.destino && s.value === l.destino.tid)) { // com a lista aberta, trocar as opções a fecharia
       l.no.sigOps = sig;
@@ -345,18 +386,25 @@
       .filter(([k]) => n[k]).map(([k, c]) => txp(c, n[k]));
     const txt = partes.length ? partes.join(" · ") : opcoes().length ? tx("distN_destino", { n: n.destino, total: n.total }) : tx("distSemAbas");
     if (D.nos.resumo.textContent !== txt) D.nos.resumo.textContent = txt;
-    D.nos.enviar.disabled = !vai || D.voo;
+    D.nos.enviar.disabled = !vai || D.voo || D.lendo;
     D.nos.enviar.lastChild.textContent = vai ? txp("distEnviar", vai) : tx("distEnviarNada");
     const focoNoRepetir = document.activeElement === D.nos.repetir && !rep;
     D.nos.repetir.hidden = !rep;
     D.nos.repetir.disabled = D.voo;
     D.nos.repetir.lastChild.textContent = txp("distRepetir", rep);
+    D.nos.nota.hidden = !D.linhas.some((l) => FEITAS.has(l.sit) && !l.enviado);
     D.nos.recomecar.hidden = !jaFoi(D) || n.espera > 0;
     if (focoNoRepetir) dlg.querySelector(".dlg-cabecalho button")?.focus(); // o botão sumiu com o foco nele
   }
 
-  function recomecar() {
-    if (D.chave) memoria.delete(D.chave);
+  async function recomecar() {
+    const d = D;
+    try {
+      if (!(await api("POST", "/api/distribuir/recomecar", listaDe(d))).ok) { carregar(d); return; } // outra janela tem linha a caminho
+    } catch (e) { toast(e.message, "erro"); return; }
+    if (d.chave) memoria.delete(d.chave);
+    d.guardadas[d.i] = [];
+    if (D !== d) return;
     usarLista();
     pintar();
     dlg.querySelector(".dt-linha select")?.focus();
@@ -370,7 +418,7 @@
     if (!linhas.length || d.voo) return;
     d.voo = true;
     if (d.chave) { memoria.set(d.chave, d); while (memoria.size > 20) memoria.delete(memoria.keys().next().value); }
-    const corpo = pedido(d.hub, linhas, d.comum, Compositor.novaChave);
+    const corpo = pedido(d.hub, listaDe(d), linhas, d.comum, Compositor.novaChave);
     atualizar();
     try {
       receber(linhas, (await api("POST", "/api/distribuir", corpo)).linhas);
@@ -427,9 +475,10 @@
     else {
       const enviado = compor(l.texto, D.comum);
       try {
-        const r = await api("POST", "/api/distribuir/inserir", { hub_id: D.hub, tid: l.destino.tid, texto: enviado });
+        const r = await api("POST", "/api/distribuir/inserir", { hub_id: D.hub, ...listaDe(D), chave: Compositor.novaChave(), n: l.n, tid: l.destino.tid, texto: enviado });
         l.aviso = r.ok ? null : r.motivo;
         if (r.ok) Object.assign(l, { sit: "inserida", enviado });
+        else if (r.motivo === "ja_foi") { await carregar(D); return; }
       } catch (e) { if (e.status >= 400 && e.status < 500) l.aviso = "erro"; else Object.assign(l, { sit: "conferir", motivo: "sem_resposta", enviado }); }
     }
     atualizar();

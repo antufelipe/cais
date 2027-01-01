@@ -25,20 +25,21 @@ r.escrito = P.itensEscritos("corrigir login\n\n  escrever testes  \n- revisar");
 r.escritoLista = P.itensEscritos("- a\n  - a1\n- b");
 r.compor = [P.compor(" Parte A ", " não publicar nada "), P.compor("Parte B", ""), P.compor("/clear", "x"), P.compor("#12 corrigir", ""), P.compor("!rm", ""), P.compor("  ", "x")];
 
+const LISTA = { origem: "conv", itens: ["Parte A", "Parte B", "Parte C"] };
 let n = 0; const chave = () => `chave-${++n}`;
 const dA = { tid: "a", sid: "s1", tipo: "fila" }, dB = { tid: "b", sid: "s2", tipo: "fila" };
 const novas = () => ["Parte A", "Parte B", "Parte C"].map(P.novaLinha);
 let ls = novas(); P.escolher(ls[0], dA); P.escolher(ls[1], dB);
-let p = P.pedido(7, P.paraEnviar(ls), "não publicar", chave);
+let p = P.pedido(7, LISTA, P.paraEnviar(ls), "não publicar", chave);
 r.pedido = JSON.parse(JSON.stringify(p));
 r.duranteOEnvio = [P.paraEnviar(ls).length, P.paraRepetir(ls).length];
 P.aplicar(ls[0], { situacao: "fila" }); P.aplicar(ls[1], { situacao: "falhou", motivo: "cheia" });
 let rep = P.paraRepetir(ls); r.repetir = rep.map((l) => l.texto);
-p = P.pedido(7, rep, "não publicar", chave); r.repetida = p.linhas.map((x) => [x.chave, x.tid, x.texto]);
+p = P.pedido(7, LISTA, rep, "não publicar", chave); r.repetida = p.linhas.map((x) => [x.chave, x.tid, x.texto]);
 P.aplicar(ls[1], { situacao: "entregue" }); r.depois = [P.paraRepetir(ls).length, P.paraEnviar(ls).length];
 
 // incerta não entra; sem registro depois de aceita também é incerta; nunca aceita = falhou
-const caso = (...rs) => { const l = P.novaLinha("x"); P.escolher(l, dA); P.pedido(7, [l], "", chave); for (const x of rs) P.aplicar(l, x); return [l.sit, l.motivo, P.paraRepetir([l]).length, P.paraEnviar([l]).length]; };
+const caso = (...rs) => { const l = P.novaLinha("x"); P.escolher(l, dA); P.pedido(7, LISTA, [l], "", chave); for (const x of rs) P.aplicar(l, x); return [l.sit, l.motivo, P.paraRepetir([l]).length, P.paraEnviar([l]).length]; };
 r.incerta = caso({ situacao: "enviando" }, { situacao: "conferir", motivo: "sem_confirmacao" });
 r.reiniciou = caso({ situacao: "fila" }, { situacao: "desconhecida" });
 r.naoChegou = caso({ situacao: "desconhecida" });
@@ -50,15 +51,30 @@ r.mesma = ver(abas({ a: { sid: "s1", hub: 7 } }));
 r.fechada = ver(abas({})); r.outra = ver(abas({ a: { sid: "s9", hub: 7 } })); r.projeto = ver(abas({ a: { sid: "s1", hub: 8 } }));
 r.entregue = ver(abas({}), "entregue"); r.falhouEFechou = ver(abas({}), "falhou");
 
-// trocar o destino de uma linha que esteve na fila leva a chave antiga; se nunca entrou, não
-let l = P.novaLinha("x"); P.escolher(l, dA); P.pedido(7, [l], "", chave); P.aplicar(l, { situacao: "fila" }); const velha = l.chave;
+// trocar o destino de uma linha que esteve na fila: outra chave; quem liga as duas é a posição, no servidor
+let l = P.novaLinha("x"); P.escolher(l, dA); P.pedido(7, LISTA, [l], "", chave); P.aplicar(l, { situacao: "fila" }); const velha = l.chave;
 P.aplicar(l, { situacao: "sem_destino", motivo: "outra_conversa" }); r.semDestino = [l.destino, P.paraEnviar([l]).length];
-P.escolher(l, dB); p = P.pedido(7, [l], "", chave); r.troca = [p.linhas[0].anterior === velha, p.linhas[0].chave !== velha];
-P.aplicar(l, { situacao: "falhou", motivo: "cheia" }); P.escolher(l, dA); r.trocaDeNovo = P.pedido(7, [l], "", chave).linhas[0].anterior === velha;
-P.aplicar(l, { situacao: "entregue", vale: velha }); r.valeAntiga = [l.chave === velha, l.sit, l.destino?.tid];
+P.escolher(l, dB); p = P.pedido(7, LISTA, [l], "", chave); r.troca = [p.linhas[0].chave !== velha, p.linhas[0].n];
+P.aplicar(l, { situacao: "falhou", motivo: "cheia" }); P.escolher(l, dA); P.pedido(7, LISTA, [l], "", chave);
+P.aplicar(l, { situacao: "entregue", vale: velha, tid: "b", session_id: "s2" }); r.valeAntiga = [l.chave === velha, l.sit, l.destino?.tid];
 // outro agente nunca entra no envio
 l = P.novaLinha("x"); P.escolher(l, { tid: "c", sid: null, tipo: "manual" }); r.manual = P.paraEnviar([l]).length;
 r.contar = P.contar(ls);
+
+// janela recarregada: o servidor conta o que já saiu
+ls = novas(); P.escolher(ls[2], dA);
+P.restaurar(ls, [{ n: 0, situacao: "entregue", chave: "k0", tid: "a", session_id: "s1" }, { n: 1, situacao: "fila", motivo: "ocupada", chave: "k1", tid: "b", session_id: "s2" },
+  { n: 2, situacao: "sem_destino", motivo: "fechada", chave: "k2", tid: "z", session_id: "s9" }, { n: 9, situacao: "entregue", chave: "k9", tid: "a" }]);
+r.restaurada = ls.map((l) => [l.sit, l.destino?.tid ?? null, l.chave]);
+r.restauradaEnvio = [P.paraEnviar(ls).map((l) => l.texto), P.contar(ls).entregue, P.contar(ls).espera];
+ls = novas(); P.restaurar(ls, [{ n: 1, situacao: "sem_destino", motivo: "fechada", chave: "k1", tid: "z" }]); r.restauradaSem = [ls[1].sit, ls[1].motivo, ls[1].destino];
+
+// cercas de quatro ou mais marcas, e listas longas
+const QA = "- 🧪 Função\n  ~~~~md\n  ~~~\n  ~~~~\n- Revisar";
+r.cerca4 = [P.itensEscritos(QA), P.itensEscritos(QA.replaceAll("~", "`"))];
+r.cercaMaior = L("- a\n  ```\n  - x\n  ```js\n  - y\n  `````\n- b");
+r.cercaNaLinha = L("- use ```x``` aqui\n```y``` solto\n- b");
+const mil = P.itensEscritos(Array.from({ length: 1200 }, (_, i) => `${i + 1}. t${i}`).join("\n")); r.mil = [mil.length, mil[999], mil[1199]];
 console.log(JSON.stringify(r));
 """
 
@@ -90,9 +106,9 @@ class DistribuirJsTests(unittest.TestCase):
 
     def test_texto_de_cada_aba(self):
         self.assertEqual(self.r["compor"], ["Parte A\n\nnão publicar nada", "Parte B", "- /clear\n\nx", "- #12 corrigir", "- !rm", ""])
-        self.assertEqual(self.r["pedido"], {"hub_id": 7, "linhas": [
-            {"chave": "chave-1", "tid": "a", "session_id": "s1", "texto": "Parte A\n\nnão publicar", "anterior": None},
-            {"chave": "chave-2", "tid": "b", "session_id": "s2", "texto": "Parte B\n\nnão publicar", "anterior": None}]})
+        self.assertEqual(self.r["pedido"], {"hub_id": 7, "origem": "conv", "itens": ["Parte A", "Parte B", "Parte C"], "linhas": [
+            {"chave": "chave-1", "n": 0, "tid": "a", "session_id": "s1", "texto": "Parte A\n\nnão publicar"},
+            {"chave": "chave-2", "n": 1, "tid": "b", "session_id": "s2", "texto": "Parte B\n\nnão publicar"}]})
         self.assertEqual(self.r["duranteOEnvio"], [0, 0])
 
     def test_repetir_so_a_que_falhou_com_a_mesma_chave(self):
@@ -116,9 +132,23 @@ class DistribuirJsTests(unittest.TestCase):
 
     def test_trocar_de_aba_tira_a_antiga(self):
         self.assertEqual(self.r["semDestino"], [None, 0])
-        self.assertEqual((self.r["troca"], self.r["trocaDeNovo"]), ([True, True], True))
-        self.assertEqual(self.r["valeAntiga"], [True, "entregue", "a"], "a linha mostra a aba que recebeu, não a nova")
+        self.assertEqual(self.r["troca"], [True, 0])
+        self.assertEqual(self.r["valeAntiga"], [True, "entregue", "b"], "a linha mostra a aba que recebeu, não a nova")
         self.assertEqual(self.r["manual"], 0)
+
+
+    def test_janela_recarregada_mostra_o_andamento(self):
+        self.assertEqual(self.r["restaurada"], [["entregue", "a", "k0"], ["fila", "b", "k1"], ["", "a", None]])
+        self.assertEqual(self.r["restauradaEnvio"], [["Parte C"], 1, 1])
+        self.assertEqual(self.r["restauradaSem"], ["sem_destino", "fechada", None])
+
+    def test_cerca_fecha_so_com_a_mesma_marca_do_mesmo_tamanho_ou_maior(self):
+        self.assertEqual(self.r["cerca4"], [["🧪 Função\n~~~~md\n~~~\n~~~~", "Revisar"], ["🧪 Função\n````md\n```\n````", "Revisar"]])
+        self.assertEqual(self.r["cercaMaior"], [["a\n```\n- x\n```js\n- y\n`````", "b"]])
+        self.assertEqual(self.r["cercaNaLinha"], [["use ```x``` aqui\n```y``` solto", "b"]])
+
+    def test_lista_numerada_depois_de_mil(self):
+        self.assertEqual(self.r["mil"], [1200, "t999", "t1199"])
 
 
 class TextosTests(unittest.TestCase):

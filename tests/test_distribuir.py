@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 import time
 import unittest
 from unittest import mock
@@ -37,12 +38,19 @@ class BaseDistribuir(TesteApi):
 
     def linha(self, tid, texto, **extra):
         self.n += 1
-        return {"chave": f"chave-{self.n:04d}", "tid": tid, "session_id": self.sid(tid), "texto": texto, **extra}
+        return {"chave": f"chave-{self.n:04d}", "n": self.n - 1, "tid": tid, "session_id": self.sid(tid), "texto": texto, **extra}
 
-    def mandar(self, *linhas, hub=None):
-        r = self.cli.post("/api/distribuir", json={"hub_id": hub or self.hid, "linhas": list(linhas)})
+    lista = {"origem": "conversa-da-lista", "itens": ["Parte A", "Parte B", "Parte C"]}
+
+    def mandar(self, *linhas, hub=None, **lista):
+        r = self.cli.post("/api/distribuir", json={"hub_id": hub or self.hid, **self.lista, **lista, "linhas": list(linhas)})
         self.assertEqual(r.status_code, 200, r.text)
         return r.json()["linhas"]
+
+    def andamento(self, *listas):
+        r = self.cli.post("/api/distribuir/andamento", json={"origem": self.lista["origem"], "listas": list(listas) or [self.lista["itens"]]})
+        self.assertEqual(r.status_code, 200, r.text)
+        return r.json()
 
     def situacao(self, *linhas):
         r = self.cli.post("/api/distribuir/situacao", json={"chaves": [x["chave"] for x in linhas]})
@@ -107,7 +115,7 @@ class EntregaTests(BaseDistribuir):
         self.passo()
         self.assertEqual(self.situacao(a), [("conferir", "sem_confirmacao")])
         self.mandar(a)
-        outra = self.linha(self.b, "incerta", anterior=a["chave"])
+        outra = self.linha(self.b, "incerta", n=a["n"])
         r = self.mandar(outra)[0]  # trocar o destino de uma incerta também não entrega
         self.assertEqual((r["situacao"], r["vale"]), ("conferir", a["chave"]))
         self.passo()
@@ -178,7 +186,7 @@ class DestinoTests(BaseDistribuir):
         self.assertEqual(self.colados(self.a), [])
         mid = self.app.state.fila.da_aba(self.a)[0]["id"]
         self.assertEqual(self.cli.post(f"/api/terminais/{self.a}/fila/{mid}/agora").status_code, 409)
-        nova = self.linha(self.b, "x", anterior=a["chave"])  # a pessoa escolheu outra aba: a antiga sai da fila
+        nova = self.linha(self.b, "x", n=a["n"])  # a pessoa escolheu outra aba: a antiga sai da fila
         self.assertEqual(self.mandar(nova)[0]["situacao"], "fila")
         self.assertEqual(self.app.state.fila.da_aba(self.a), [])
         self.passo()
@@ -219,19 +227,119 @@ class DestinoTests(BaseDistribuir):
     def test_desconhecida_e_limite_de_linhas(self):
         self.assertEqual(self.situacao({"chave": "nunca-vista"}), [("desconhecida", None)])
         muitas = [self.linha(self.a, "x") for _ in range(51)]
-        self.assertEqual(self.cli.post("/api/distribuir", json={"hub_id": self.hid, "linhas": muitas}).status_code, 422)
+        self.assertEqual(self.cli.post("/api/distribuir", json={"hub_id": self.hid, **self.lista, "linhas": muitas}).status_code, 422)
 
     def test_so_a_janela_do_cais(self):
         """A chave que vai no ambiente de uma aba não distribui nada: um agente não manda tarefa para outra aba por aqui."""
-        corpo = {"hub_id": self.hid, "linhas": [self.linha(self.b, "x")]}
+        corpo = {"hub_id": self.hid, **self.lista, "linhas": [self.linha(self.b, "x")]}
         fora = TestClient(self.app)
         da_aba = chaves.da_aba(self.app.state.token, self.a)
         for cab in ({}, {"X-CO-Token": da_aba}, {"X-Cais-Membro": "qualquer"}):
             for metodo, rota, c in (("POST", "/api/distribuir", corpo), ("POST", "/api/distribuir/situacao", {"chaves": []}),
-                                    ("POST", "/api/distribuir/inserir", {"hub_id": self.hid, "tid": self.b, "texto": "x"}),
+                                    ("POST", "/api/distribuir/andamento", {"origem": "x", "listas": []}), ("POST", "/api/distribuir/recomecar", self.lista),
+                                    ("POST", "/api/distribuir/inserir", {"hub_id": self.hid, **self.lista, "chave": "chave-0009", "n": 0, "tid": self.b, "texto": "x"}),
                                     ("DELETE", "/api/distribuir/chave-0001", None)):
                 self.assertEqual(fora.request(metodo, rota, json=c, headers=cab).status_code, 401, (rota, cab.keys()))
         self.assertEqual(self.app.state.fila.da_aba(self.b), [])
+
+
+class DepoisDeRecarregarTests(BaseDistribuir):
+    """A janela recarregada não sabe das chaves: quem lembra é o servidor, pela lista e pela posição da linha."""
+
+    def test_reabrir_mostra_o_que_foi_e_o_que_espera(self):
+        self.prompt(self.b, "trabalhando")
+        a, b = self.linha(self.a, "Parte A"), self.linha(self.b, "Parte B")
+        self.mandar(a, b)
+        self.passo()
+        self.prompt(self.a)
+        self.passo()
+        r = self.andamento(["outra", "lista"], self.lista["itens"])
+        self.assertEqual((r["i"], r["listas"][0]), (1, []))
+        self.assertEqual([(x["n"], x["situacao"], x["motivo"], x["tid"], x["chave"]) for x in r["listas"][1]],
+                         [(0, "entregue", None, self.a, a["chave"]), (1, "fila", "ocupada", self.b, b["chave"])])
+        self.assertEqual(self.andamento()["i"], 0)
+        self.assertIsNone(self.andamento(["outra"])["i"])
+
+    def test_a_mesma_linha_com_outra_chave_nao_vai_de_novo(self):
+        self.prompt(self.b, "trabalhando")
+        a, b = self.linha(self.a, "Parte A"), self.linha(self.b, "Parte B")
+        self.mandar(a, b)
+        self.passo()
+        self.prompt(self.a)
+        self.passo()
+        # recarregou: chaves novas, a mesma lista; uma das linhas até para outra aba e com o texto mudado
+        r = self.mandar(self.linha(self.b, "Parte A, mudada", n=0), self.linha(self.b, "Parte B", n=1))
+        self.assertEqual([(x["situacao"], x["vale"], x["tid"]) for x in r], [("entregue", a["chave"], self.a), ("fila", b["chave"], self.b)])
+        self.assertEqual([m["texto"] for m in self.app.state.fila.da_aba(self.b)], ["Parte B"])
+        # outra conversa com a mesma lista, ou outra lista na mesma conversa, não tem nada com isso
+        self.assertEqual(self.mandar(self.linha(self.b, "Parte B", n=1), origem="outra-conversa")[0]["situacao"], "fila")
+        self.assertEqual(self.mandar(self.linha(self.b, "Parte B", n=1), itens=["x", "y"])[0]["situacao"], "fila")
+        self.assertEqual(len(self.app.state.fila.da_aba(self.b)), 3)
+
+    def test_dois_envios_ao_mesmo_tempo_poem_uma_so(self):
+        self.prompt(self.a, "trabalhando")
+        linhas, r = [self.linha(self.a, "Parte A", n=0) for _ in range(4)], []
+        threads = [threading.Thread(target=lambda x=x: r.append(self.mandar(x)[0]["situacao"])) for x in linhas]
+        for x in threads:
+            x.start()
+        for x in threads:
+            x.join(10)
+        self.assertEqual(r, ["fila"] * 4)
+        self.assertEqual(len(self.app.state.fila.da_aba(self.a)), 1)
+
+    def test_reiniciar_o_cais_nao_esquece(self):
+        a, b, c = self.linha(self.a, "Parte A"), self.linha(self.a, "Parte B"), self.linha(self.b, "Parte C")
+        self.mandar(a)
+        self.passo()
+        self.prompt(self.a)
+        self.passo()
+        self.mandar(b, c)
+        self.passo()  # c foi para o terminal e ninguém confirmou; b espera o turno de a
+        fila = self.app.state.fila
+        fila.fins.clear()  # o que só existia na memória do processo
+        fila.envios.clear()
+        self.passo()
+        self.assertEqual([(x["n"], x["situacao"]) for x in self.andamento()["listas"][0]], [(0, "entregue"), (1, "fila"), (2, "conferir")])
+        r = self.mandar(*(self.linha(self.a, "de novo", n=n) for n in range(3)))
+        self.assertEqual([x["situacao"] for x in r], ["entregue", "fila", "conferir"])
+        fila._exec("DELETE FROM fila_mensagens")  # sem notícia nenhuma da mensagem: pode ter ido
+        self.assertEqual([(x["situacao"], x["motivo"]) for x in self.mandar(self.linha(self.a, "de novo", n=1))], [("conferir", "sem_registro")])
+
+    def test_comecar_de_novo_e_decisao_da_pessoa(self):
+        a = self.linha(self.a, "Parte A")
+        self.mandar(a)
+        recomecar = lambda: self.cli.post("/api/distribuir/recomecar", json=self.lista).json()["ok"]  # noqa: E731
+        self.assertFalse(recomecar(), "com linha a caminho, iria duas vezes")
+        self.passo()
+        self.assertFalse(recomecar())
+        self.prompt(self.a)
+        self.passo()
+        self.assertEqual(self.mandar(self.linha(self.b, "Parte A", n=0))[0]["situacao"], "entregue")
+        self.assertTrue(recomecar())
+        self.assertEqual(self.andamento(), {"i": None, "listas": [[]]})
+        self.assertEqual(self.mandar(self.linha(self.b, "Parte A", n=0))[0]["situacao"], "fila")
+
+    def test_sem_destino_ou_recusada_pode_ir_para_outra_aba(self):
+        self.prompt(self.a, "trabalhando")
+        a = self.linha(self.a, "Parte A")
+        self.mandar(a)
+        self.cli.delete(f"/api/distribuir/{a['chave']}")
+        self.assertEqual([(x["situacao"], x["motivo"]) for x in self.andamento()["listas"][0]], [("sem_destino", "removida")])
+        with mock.patch.object(fila_mod, "MAX_POR_ABA", 0):
+            self.assertEqual(self.mandar(self.linha(self.b, "Parte A", n=0))[0]["motivo"], "cheia")
+        self.assertEqual(self.andamento()["listas"], [[]], "a que não saiu não fica como se tivesse saído")
+        self.assertEqual(self.mandar(self.linha(self.b, "Parte A", n=0))[0]["situacao"], "fila")
+
+    def test_o_texto_nao_fica_guardado(self):
+        self.mandar(self.linha(self.a, "segredo enviado"), itens=["segredo da lista"])
+        self.passo()
+        self.prompt(self.a)
+        self.passo()
+        linhas = self.store._all("SELECT * FROM distribuicoes")
+        self.assertEqual(len(linhas), 1)
+        self.assertNotIn("segredo", str(linhas))
+        self.assertRegex(linhas[0]["lista"], "^[0-9a-f]{64}$")
+        self.assertEqual(self.store._all("SELECT * FROM fila_mensagens"), [])
 
 
 class ChaveDaFilaTests(BaseDistribuir):
@@ -259,13 +367,24 @@ class InserirTests(BaseDistribuir):
         self.term(self.a).cauda_buffer = lambda n=400: self.tela
         self.tela = "\x1b[?2004h› Escreva aqui"
 
-    def inserir(self, texto="uma\nduas", tid=None, hub=None):
-        return self.cli.post("/api/distribuir/inserir", json={"hub_id": hub or self.hid, "tid": tid or self.a, "texto": texto}).json()
+    def inserir(self, texto="uma\nduas", tid=None, hub=None, n=None):
+        self.n += 1
+        return self.cli.post("/api/distribuir/inserir", json={"hub_id": hub or self.hid, **self.lista, "chave": f"chave-{self.n:04d}",
+                                                              "n": self.n if n is None else n, "tid": tid or self.a, "texto": texto}).json()
 
     def test_cola_sem_enter_e_marca_rascunho(self):
         self.assertEqual(self.inserir(), {"ok": True, "motivo": None})
         self.assertEqual(self.term(self.a).proc.escrito, ["\x1b[200~uma\rduas\x1b[201~"])
         self.assertEqual(self.inserir()["motivo"], "rascunho", "não escreve por cima do que já está lá")
+
+    def test_inserida_tambem_e_lembrada(self):
+        self.assertTrue(self.inserir(n=0)["ok"])
+        self.term(self.a).rascunho = (0, False)
+        self.assertEqual(self.inserir(n=0)["motivo"], "ja_foi")
+        self.assertEqual(len(self.term(self.a).proc.escrito), 1)
+        self.assertEqual([(x["situacao"], x["tid"]) for x in self.andamento()["listas"][0]], [("inserida", self.a)])
+        r = self.mandar(self.linha(self.b, "Parte A", n=0))[0]
+        self.assertEqual((r["situacao"], r["tid"]), ("inserida", self.a))
 
     def test_recusas(self):
         self.assertEqual(self.inserir(tid=self.b)["motivo"], "agente")

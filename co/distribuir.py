@@ -6,6 +6,9 @@ hook. Aqui fica o que é próprio da lista:
 - na hora do envio o servidor confere de novo o Projeto, a aba e a conversa. O destino é a conversa (`session_id`), nunca
   o título; a mensagem fica `presa` a ela, e se a aba mudar de conversa enquanto espera a linha volta para "sem destino";
 - cada linha tem uma `chave`: repetir com ela nunca entrega duas vezes;
+- a tabela `distribuicoes` lembra qual mensagem vale para cada item de cada lista (conversa + lista + posição). Um item que
+  já foi, ou ainda vai, não vai de novo com outra chave: recarregar a janela, abrir outra ou reiniciar o Cais não muda isso.
+  Só o "Começar de novo" da pessoa (`recomecar`) esquece. O texto não é guardado ali, só um resumo SHA-256 da lista;
 - o resultado é por linha: fila | enviando | entregue | falhou | conferir | sem_destino | desconhecida. `falhou` é só o que
   com certeza não saiu; o que não dá para saber é `conferir`, e quem decide é a pessoa.
 
@@ -14,27 +17,35 @@ Só a janela do Cais chega aqui: estas rotas não estão entre as que as chaves 
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 from typing import Any, Callable
 
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 
-from . import ferramental
+from . import estado, ferramental
 from . import fila as fila_mod
 
 MAX_LINHAS = 50
 
 
+class ListaIn(BaseModel):
+    """A lista como está na mensagem (até MAX_LINHAS itens), sem o que a pessoa mudou nas linhas: é o que se reconhece depois."""
+    origem: str = Field(min_length=1, max_length=200)  # a conversa em que a lista está
+    itens: list[str] = Field(min_length=1, max_length=MAX_LINHAS)
+
+
 class LinhaIn(BaseModel):
     chave: str = Field(pattern=fila_mod.RE_CHAVE)
+    n: int = Field(ge=0, lt=MAX_LINHAS)  # posição do item na lista
     tid: str
     session_id: str
     texto: str
-    anterior: str | None = Field(None, pattern=fila_mod.RE_CHAVE)  # a linha trocou de destino: a mensagem antiga sai da fila
 
 
-class DistribuirIn(BaseModel):
+class DistribuirIn(ListaIn):
     hub_id: int
     linhas: list[LinhaIn] = Field(min_length=1, max_length=MAX_LINHAS)
 
@@ -43,10 +54,21 @@ class ChavesIn(BaseModel):
     chaves: list[str] = Field(max_length=200)
 
 
-class InserirIn(BaseModel):
+class AndamentoIn(BaseModel):
+    origem: str = Field(min_length=1, max_length=200)
+    listas: list[list[str]] = Field(max_length=100)
+
+
+class InserirIn(ListaIn):
     hub_id: int
+    chave: str = Field(pattern=fila_mod.RE_CHAVE)
+    n: int = Field(ge=0, lt=MAX_LINHAS)
     tid: str
     texto: str
+
+
+def resumo_da_lista(origem: str, itens: list[str]) -> str:
+    return hashlib.sha256(json.dumps([origem, itens[:MAX_LINHAS]]).encode("ascii")).hexdigest()
 
 
 def _r(situacao: str, motivo: str | None = None) -> dict[str, Any]:
@@ -64,15 +86,46 @@ def situacao_da(m: dict[str, Any] | None) -> dict[str, Any]:
         return _r("conferir", motivo) if motivo == fila_mod.SEM_CONFIRMACAO else _r("sem_destino", motivo)
     if s == fila_mod.INCERTA:
         return _r("conferir", fila_mod.SEM_CONFIRMACAO)
-    return _r("sem_destino", s) if s == fila_mod.REMOVIDA else _r(s)  # enviando | entregue
+    return _r("sem_destino", s) if s == fila_mod.REMOVIDA else _r(s)  # enviando | entregue | inserida
 
 
 def registrar(app: Any, st: Callable[[], Any], g: Any, fila: fila_mod.Fila) -> None:
 
-    def uma(hub_id: int, x: LinhaIn) -> dict[str, Any]:
+    fila._exec("DELETE FROM distribuicoes WHERE criada_em < ?", (estado.iso(time.time() - fila_mod.DIAS_GUARDA * 86400),))
+
+    def como_esta(reg: dict[str, Any]) -> dict[str, Any]:
+        """A linha guardada. Sem notícia da mensagem dela, pode ter ido: nunca vira "pode mandar"."""
+        m = fila.por_chave(reg["chave"])
+        s = situacao_da(m) if m is not None else _r("conferir", "sem_registro")
+        return {**s, "chave": reg["chave"], "tid": (m or reg)["tid"], "session_id": reg["session_id"]}
+
+    def ja_foi(lista: str, n: int) -> dict[str, Any] | None:
+        """O item já foi, ou ainda vai: como está. None = pode ir (nunca foi, ou perdeu o destino). Chamar com a trava."""
+        reg = st()._one("SELECT * FROM distribuicoes WHERE lista = ? AND n = ?", (lista, n))
+        s = como_esta(dict(reg)) if reg else None
+        return s if s and s["situacao"] != "sem_destino" else None
+
+    def assumir(lista: str, x: LinhaIn | InserirIn, sid: str | None, situacao: str | None = None) -> None:
+        """Esta chave passa a valer para o item; a mensagem antiga, que ficou sem destino, sai da fila. Antes de escrever:
+        se o app cair no meio, sobra "confira a aba", e não uma segunda entrega."""
+        largar(lista, x.n)
+        fila._exec("INSERT OR REPLACE INTO distribuicoes (lista, n, chave, tid, session_id, situacao, criada_em) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                   (lista, x.n, x.chave, x.tid, sid, situacao, estado.iso(time.time())))
+
+    def largar(lista: str, n: int) -> None:
+        for reg in st()._all("SELECT chave FROM distribuicoes WHERE lista = ? AND n = ?", (lista, n)):
+            m = fila.por_chave(reg["chave"])
+            if m is not None and situacao_da(m)["situacao"] == "sem_destino" and m["situacao"] == "retida":
+                fila.tirar(m["tid"], m["id"])
+        fila._exec("DELETE FROM distribuicoes WHERE lista = ? AND n = ?", (lista, n))
+
+    def uma(hub_id: int, lista: str, x: LinhaIn) -> dict[str, Any]:
         ja = fila.por_chave(x.chave)
         if ja is not None:
             return situacao_da(ja)
+        antes = ja_foi(lista, x.n)
+        if antes is not None:
+            return {**antes, "vale": antes["chave"]}  # de outra janela, ou de antes de recarregar: mandar entregaria duas vezes
         texto = fila_mod.limpar(x.texto)
         if not texto.strip():
             return _r("falhou", "vazia")
@@ -90,23 +143,41 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, fila: fila_mod.Fila) -> N
             return _r("falhou", "agente")
         if not r.get("claude_ativo"):
             return _r("falhou", "parada")
-        antiga = fila.por_chave(x.anterior)
-        if antiga is not None:
-            s = situacao_da(antiga)
-            if s["situacao"] != "sem_destino":
-                return {**s, "vale": x.anterior}  # já saiu, ou ainda vai: trocar o destino agora entregaria duas vezes
-            if antiga["situacao"] == "retida":
-                fila.tirar(antiga["tid"], antiga["id"])
+        assumir(lista, x, x.session_id)
         try:
             fila.por(x.tid, texto, chave=x.chave, presa_a=x.session_id)
         except HTTPException as exc:
+            largar(lista, x.n)
             return _r("falhou", {409: "cheia", 413: "grande"}.get(exc.status_code, "erro"))
         return situacao_da(fila.por_chave(x.chave))
 
     @app.post("/api/distribuir")
     def distribuir(body: DistribuirIn) -> dict[str, Any]:
         with fila._trava:  # duas vezes o mesmo pedido ao mesmo tempo: o segundo já encontra as chaves do primeiro
-            return {"linhas": [{"chave": x.chave, **uma(body.hub_id, x)} for x in body.linhas]}
+            lista = resumo_da_lista(body.origem, body.itens)
+            return {"linhas": [{**uma(body.hub_id, lista, x), "chave": x.chave} for x in body.linhas]}
+
+    @app.post("/api/distribuir/andamento")
+    def andamento(body: AndamentoIn) -> dict[str, Any]:
+        """O que já saiu de cada lista da mensagem, para a janela que acabou de abrir. `i`: a lista usada por último."""
+        with fila._trava:
+            regs = [[dict(r) for r in st()._all("SELECT rowid AS ordem, * FROM distribuicoes WHERE lista = ? ORDER BY n",
+                                                (resumo_da_lista(body.origem, itens),))] for itens in body.listas]
+            com = [i for i, x in enumerate(regs) if x]
+            return {"i": max(com, key=lambda i: max(r["ordem"] for r in regs[i])) if com else None,
+                    "listas": [[{"n": r["n"], **como_esta(r)} for r in x] for x in regs]}
+
+    @app.post("/api/distribuir/recomecar")
+    def recomecar(body: ListaIn) -> dict[str, bool]:
+        """A pessoa decidiu distribuir a lista de novo. Com linha a caminho, não: ela iria duas vezes."""
+        with fila._trava:
+            lista = resumo_da_lista(body.origem, body.itens)
+            regs = [dict(r) for r in st()._all("SELECT * FROM distribuicoes WHERE lista = ?", (lista,))]
+            if any(como_esta(r)["situacao"] in ("fila", "enviando") for r in regs):
+                return {"ok": False}
+            for r in regs:
+                largar(lista, r["n"])
+            return {"ok": True}
 
     @app.post("/api/distribuir/situacao")
     def situacao(body: ChavesIn) -> dict[str, Any]:
@@ -153,6 +224,11 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, fila: fila_mod.Fila) -> N
                 return nao("rascunho")
             if time.time() - float(getattr(term, "ultima_digitacao", 0) or 0) < fila_mod.SEM_DIGITAR_S:
                 return nao("digitando")
+            with fila._trava:
+                lista = resumo_da_lista(body.origem, body.itens)
+                if ja_foi(lista, body.n) is not None:
+                    return nao("ja_foi")
+                assumir(lista, body, term.lancamento.session_id, "inserida")
             term.escrever(fila_mod.colagem(texto))
             term.rascunho = (len(texto), False)  # a fila e o túnel não escrevem por cima
         return {"ok": True, "motivo": None}

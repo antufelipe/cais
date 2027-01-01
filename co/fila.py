@@ -114,12 +114,16 @@ class Fila:
             return None
         with self._trava:
             m = self.st()._one("SELECT id, tid, situacao, motivo FROM fila_mensagens WHERE chave = ?", (chave,))
-            return dict(m) if m else self.fins.get(chave)
+            if m is None:
+                m = self.fins.get(chave) or self.st()._one("SELECT 0 AS id, tid, situacao, NULL AS motivo FROM distribuicoes "
+                                                           "WHERE chave = ? AND situacao IS NOT NULL", (chave,))
+            return dict(m) if m else None
 
     def _fim(self, m: dict[str, Any], situacao: str) -> None:
         """Chamar com a trava, junto do DELETE: entregue e tirada pelo usuário somem da tabela do mesmo jeito."""
         if m.get("chave"):
             self.fins[m["chave"]] = {"id": m["id"], "tid": m["tid"], "situacao": situacao, "motivo": None}
+            self._exec("UPDATE distribuicoes SET situacao = ? WHERE chave = ?", (situacao, m["chave"]))  # sobrevive ao fim do app
             while len(self.fins) > MAX_FINS:
                 self.fins.popitem(last=False)
 

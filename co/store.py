@@ -268,6 +268,18 @@ CREATE TABLE IF NOT EXISTS assuntos (
     UNIQUE (session_id, slug)
 );
 CREATE INDEX IF NOT EXISTS ix_fila_tid ON fila_mensagens(tid);
+-- o que já saiu de cada lista distribuída (co/distribuir.py). Sem o texto: `lista` é um resumo SHA-256 dela
+CREATE TABLE IF NOT EXISTS distribuicoes (
+    lista      TEXT NOT NULL,
+    n          INTEGER NOT NULL,      -- posição do item na lista
+    chave      TEXT NOT NULL,         -- a mensagem que vale para esta linha
+    tid        TEXT NOT NULL,
+    session_id TEXT,
+    situacao   TEXT,                  -- como acabou; NULL = ver fila_mensagens
+    criada_em  TEXT NOT NULL,
+    PRIMARY KEY (lista, n)
+);
+CREATE INDEX IF NOT EXISTS ix_distribuicoes_chave ON distribuicoes(chave);
 CREATE INDEX IF NOT EXISTS ix_bot_chamados_tid ON bot_chamados(tid, id);
 CREATE INDEX IF NOT EXISTS ix_assuntos_hub ON assuntos(hub_id);
 CREATE INDEX IF NOT EXISTS ix_eventos_ts ON eventos(ts);
