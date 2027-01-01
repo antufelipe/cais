@@ -2859,6 +2859,7 @@ body.tun-ligando, body.tun-ligando * { cursor: crosshair !important; user-select
 @container painel (max-width: 980px) { .ps-dist-n { display: none; } .ps-dist-c { display: inline; } }
 /* o nome do botão é o último a sair: no estreito some o da fila, e só quando os dois estão ali */
 @container painel (max-width: 600px) { .ps-fila, .ps-dist { padding: 0 6px; } .ps-fila:has(+ .ps-dist) .ps-fila-rot { display: none; } }
+@container painel (max-width: 400px) { .ps-fila + .ps-dist .ps-dist-rot { display: none; } } /* senão o estado da aba não cabe */
 @container painel (max-width: 320px) { .ps-dist-rot, .ps-fila-rot { display: none; } }
 .pt-fila { flex: none; color: var(--texto-2); font-size: var(--fs-xs); }
 .fila-pop { width: min(440px, calc(100vw - 16px)); }

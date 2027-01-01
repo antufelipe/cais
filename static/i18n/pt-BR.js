@@ -2047,6 +2047,7 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "twEnviada": "Mensagem na fila da aba",
   "twResponder": "Responder",
   "twRespostaEnviada": "Resposta enviada:",
+  "twRespostaACaminho": "Resposta a caminho",
   "twMensagemEnviada": "Mensagem enviada:",
   "twTirarDica": "Não manda: tira da fila, e o texto volta para o campo",
   "twResponderDica": "Escreva a resposta",

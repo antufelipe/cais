@@ -23,7 +23,7 @@
   const CHAVE_HORAS = "co-torre-horas", CHAVE_VISITA = "co-torre-visita";
   const tw = {
     raiz: null, aberta: false, dados: null, horas: 6, hub: null, timer: 0, debounce: 0, buscando: false, denovo: false,
-    focoAntes: null, linhas: new Map(), acoes: new Map(), prontas: new Map(), rascunhos: new Map(), enviados: new Map(), abertas: new Set(), visita: 0, perguntas: null, partes: null,
+    focoAntes: null, linhas: new Map(), acoes: new Map(), prontas: new Map(), rascunhos: new Map(), abertas: new Set(), visita: 0, perguntas: null, partes: null,
   };
 
   // =====================================================================
@@ -253,7 +253,6 @@
   async function mandarParaAba(t, texto) {
     const r = await chamar("POST", `/api/terminais/${enc(t.info.tid)}/fila`, { texto });
     if (!r) return null;
-    tw.enviados.set(`t${t.info.tid}`, { id: r.id, texto });
     await sincronizarTerminais();
     return r;
   }
@@ -265,12 +264,14 @@
 
   /** Respondida ou mandada daqui, e ainda a caminho do agente: o que foi, por que espera, e Tirar (o texto volta ao campo
    *  `chave`). */
-  function aviso(t, m, chave, rotulo) {
-    const guardado = tw.enviados.get(chave);
+  function aviso(t, m, chave, rotulo, voltar) {
     const tirar = async () => {
-      if (!await chamar("DELETE", `/api/terminais/${enc(t.info.tid)}/fila/${m.id}`)) return;
-      devolver(chave, guardado?.id === m.id ? guardado.texto : m.texto);
+      const texto = m.cortada ? await Compositor.textoInteiro(t, m) : m.texto; // antes de tirar: depois não há mais de onde ler
+      if (texto == null || !await chamar("DELETE", `/api/terminais/${enc(t.info.tid)}/fila/${m.id}`)) return;
+      tw.rascunhos.set(chave, texto);
+      voltar?.();
       await sincronizarTerminais();
+      devolver(chave, texto); // agora o campo existe de novo: o foco vai para ele
     };
     return [el("p", { class: "tw-enviada-txt" }, icone("send"), el("span", {}, el("strong", {}, rotulo), " ", m.texto + (m.cortada ? "…" : ""))),
       el("div", { class: "tw-botoes tw-rodape" }, el("span", { class: "tw-sub tw-enviada-mot", role: "status" }, Compositor.motivoDaFila(t, m)),
@@ -285,7 +286,13 @@
     const t = a.resposta && estado.terminais.get(a.tid), m = t && (t.info.fila || []).find((x) => x.id === a.resposta.id);
     return m ? { t, m: { ...m, texto: a.resposta.texto, cortada: false } } : null;
   };
-  const avisoDoAssunto = (a) => { const r = a.coluna === "andando" && respostaDoCartao(a); return r ? aviso(r.t, r.m, `a${a.id}`, tx("twRespostaEnviada")) : []; };
+  const avisoDoAssunto = (a) => { const r = a.coluna === "andando" && respostaDoCartao(a); return r ? aviso(r.t, r.m, `a${a.id}`, tx("twRespostaEnviada"), () => refazer(a, { coluna: "voce", resposta: null })) : []; };
+  /** O cartão já no estado novo, sem esperar a próxima leitura da Torre. */
+  function refazer(a, campos) {
+    Object.assign(a, campos);
+    if (tw.aberta) render();
+    window.TorrePainel?.render();
+  }
 
   /** Respondidas que ainda não chegaram ao agente: ficam no lugar da pergunta, sem contar como algo que espera você. */
   function enviadas(lista, lista2 = []) {
@@ -359,10 +366,8 @@
       if (!r) return r;
       tw.rascunhos.delete(`a${a.id}`);
       if (r.id) { // já na fila: o cartão diz "enviada" agora, sem esperar a próxima leitura
-        Object.assign(a, { coluna: "andando", resposta: { id: r.id, texto: texto.trim() } });
         await sincronizarTerminais();
-        if (tw.aberta) render();
-        window.TorrePainel?.render();
+        refazer(a, { coluna: "andando", resposta: { id: r.id, texto: texto.trim() } });
       }
       return r;
     });

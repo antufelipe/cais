@@ -527,6 +527,9 @@ const Compositor = (() => {
     finally { sincronizarTerminais().catch(() => {}); }
   }
 
+  /** O resumo da aba só traz o começo do texto. null: já não está na fila. */
+  const textoInteiro = async (t, m) => ((await acaoDaFila(t, "GET", "")) || []).find((y) => y.id === m.id)?.texto ?? null;
+
   /** A fila da aba (compositor, cabeçalho e Modo Torre usam a mesma lista). `editar(texto)`: para onde vai o texto ao editar.
    *  `itens`: só estas, quando o resto já está à vista noutro cartão. */
   function linhasDaFila(t, editar, itens = t.info.fila || []) {
@@ -542,9 +545,8 @@ const Compositor = (() => {
         i === 0 || m.situacao !== "espera" ? el("span", { class: "cmp-fila-mot" }, motivoDaFila(t, m)) : null,
         botao(tx("filaEnviarJa"), () => acaoDaFila(t, "POST", `/${m.id}/agora`), "", tx("filaEnviarJaDica")),
         editar && !m.de ? botao(tx("filaEditar"), async () => {
-          const inteiras = await acaoDaFila(t, "GET", "");
-          const x = (inteiras || []).find((y) => y.id === m.id);
-          if (x && await acaoDaFila(t, "DELETE", `/${m.id}`)) editar(x.texto);
+          const texto = await textoInteiro(t, m);
+          if (texto != null && await acaoDaFila(t, "DELETE", `/${m.id}`)) editar(texto);
         }) : null,
         botao(tx("filaTirar"), () => acaoDaFila(t, "DELETE", `/${m.id}`), "perigo"));
     });
@@ -607,7 +609,8 @@ const Compositor = (() => {
   function pintarPopFila(t) {
     if (popFila?.tid !== t.info.tid) return;
     const itens = t.info.fila || [];
-    if (!itens.length || Chat.ligado(t)) { fecharPopFila(); return; }
+    // esvaziou sozinha: o foco só volta ao terminal se estava aqui (ou em lugar nenhum), nunca de onde a pessoa escreve
+    if (!itens.length || Chat.ligado(t)) { const a = document.activeElement; fecharPopFila(a === document.body || popFila.no.contains(a)); return; }
     const sig = JSON.stringify([itens, t.info.limite_volta_em, idiomaAtual()]), no = popFila.no;
     if (sig === popFila.sig) return;
     popFila.sig = sig;
@@ -1009,7 +1012,7 @@ const Compositor = (() => {
   }
 
   return { carregar, montar, aplicarVisivel, focar, visivel, aoAtualizar, receberAnexo, aoFechar, salvar, tecla, livre, comando, preencher,
-    dialogoAberto, linhasDaFila, motivoDaFila, botaoDaFila, novaChave, pintar: pintarDica, retraduzir: (t) => { if (t.cmp) { delete t.cmp.bEnviar.dataset.parar; pintarDestino(t); pintarDica(t); } }, alternarChat: (t, forcar) => Chat.alternar(t, forcar),
+    dialogoAberto, linhasDaFila, motivoDaFila, botaoDaFila, textoInteiro, fecharFila: (fica) => { if (popFila && popFila.tid !== fica) fecharPopFila(false); }, novaChave, pintar: pintarDica, retraduzir: (t) => { if (t.cmp) { delete t.cmp.bEnviar.dataset.parar; pintarDestino(t); pintarDica(t); } }, alternarChat: (t, forcar) => Chat.alternar(t, forcar),
     get prefs() { return prefs; }, get carregado() { return carregado; } };
 })();
 

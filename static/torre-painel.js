@@ -125,7 +125,7 @@
     const itens = itensDe(t, d || { pedidos: {} }).filter((i) => !(chat && ["pedido", "espera"].includes(i.tipo)));
     const enviadas = P.enviadas([{ t, k: codigoPartida(t) }]);
     x.voceSec.hidden = !itens.length && !enviadas.length;
-    x.voceTit.textContent = itens.length ? `${tx("twEsperandoVoce")} (${itens.length})` : tx("twRespostaEnviada");
+    x.voceTit.textContent = itens.length ? `${tx("twEsperandoVoce")} (${itens.length})` : tx("twRespostaACaminho");
     P.porCartoes(x.voce, [...enviadas, ...itens.map((i) => P.CARTAO[i.tipo](i))], pn.voce, null, pn.calma);
   }
 

@@ -1738,7 +1738,7 @@ function pintarPartida(li, t, k) {
   const painel = painelDe(i.tid);
   const g = grupoDaAba(i.tid);
   const cor = corDaAba(t);
-  const sig = JSON.stringify([k, rotulo, titulo, i.hub_nome, tempo, i.cli, i.modo, i.cli_nome, estado.abaAtiva === i.tid, painel, detalheDe(i), faltaResposta(t) && i.pergunta.texto, g?.nome ?? null, g?.destacado ?? null, cor.e, cor.c, sigSubagentes(t), sigTunel(t), i.segundo_plano?.shells || 0, idiomaAtual(), window.BotsAba?.sig(t), i.choques || 0, i.fila]);
+  const sig = JSON.stringify([k, rotulo, titulo, i.hub_nome, tempo, i.cli, i.modo, i.cli_nome, estado.abaAtiva === i.tid, painel, detalheDe(i), faltaResposta(t) && i.pergunta.texto, g?.nome ?? null, g?.destacado ?? null, cor.e, cor.c, sigSubagentes(t), sigTunel(t), i.segundo_plano?.shells || 0, idiomaAtual(), window.BotsAba?.sig(t), i.choques || 0, i.fila?.length]);
   if (b.dataset.sig === sig) return;
   pintarCorProjeto(b, cor);
   pintarTunelPartida(li, t);
@@ -1786,7 +1786,7 @@ function renderPartidas() {
   if (!ul) return;
   const itens = partidasOrdenadas();
   const sig = JSON.stringify([estado.abaAtiva, grade.modo, grade.paineis, assinaturaGrupos(), idiomaAtual(),
-    itens.map(({ t, k }) => [t.info.tid, k, rotuloEstado(t, k), tituloPartida(t), t.info.hub_nome, tempoCurto(desdeDaAba(t)), t.info.cli, t.info.modo, detalheDe(t.info), corDaAba(t).e, sigSubagentes(t), sigTunel(t), t.info.segundo_plano?.shells || 0, window.BotsAba?.sig(t), t.info.choques || 0, faltaResposta(t) && t.info.pergunta.texto, t.info.fila])]);
+    itens.map(({ t, k }) => [t.info.tid, k, rotuloEstado(t, k), tituloPartida(t), t.info.hub_nome, tempoCurto(desdeDaAba(t)), t.info.cli, t.info.modo, detalheDe(t.info), corDaAba(t).e, sigSubagentes(t), sigTunel(t), t.info.segundo_plano?.shells || 0, window.BotsAba?.sig(t), t.info.choques || 0, faltaResposta(t) && t.info.pergunta.texto, t.info.fila?.length])]);
   if (sig === estado.assinaturaPartidas) return;
   estado.assinaturaPartidas = sig;
   $("#partidas-vazia").hidden = itens.length > 0;
@@ -3860,6 +3860,7 @@ function ativarAba(id, { focarTerminal = true, carregar = true } = {}) {
   // as salas cobrem as abas: escolher uma aba com a sala aberta tem de mostrar a aba
   window.Torre?.fechar({ foco: false });
   window.OpenBot?.fechar();
+  if (typeof Compositor !== "undefined") Compositor.fecharFila(id); // o painel da fila é da aba que estava à vista
   const entrou = id === "painel" && (estado.abaAtiva !== "painel" || $("#inicio-geral").dataset.vista !== estado.vista);
   $("#inicio-geral").dataset.vista = id === "painel" ? estado.vista : "";
   estado.abaAtiva = id;

@@ -2047,6 +2047,7 @@ CO_I18N.registrar("en", "English", {
   "twEnviada": "Message queued for the tab",
   "twResponder": "Reply",
   "twRespostaEnviada": "Answer sent:",
+  "twRespostaACaminho": "Answer on its way",
   "twMensagemEnviada": "Message sent:",
   "twTirarDica": "Does not send it: removes it from the queue, and the text goes back to the field",
   "twResponderDica": "Write your answer",

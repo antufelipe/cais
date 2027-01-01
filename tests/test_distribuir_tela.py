@@ -185,6 +185,13 @@ class TelaTests(unittest.TestCase):
         self.assertIn('tx("filaEnviarJaDica")', comp)
         self.assertIn('modo ? tx("cmpModoTitulo", { modo: rot }) : tx("cmpModoTituloSem")', comp, "sem saber o modo, o nome não se repete")
 
+    def test_tirar_le_o_texto_inteiro_antes(self):
+        """O resumo da aba só traz o começo: tirar e devolver a prévia perderia o resto do que a pessoa escreveu."""
+        torre = (ESTATICO / "torre.js").read_text(encoding="utf-8").split("const tirar = async")[1][:700]
+        self.assertLess(torre.index("Compositor.textoInteiro(t, m)"), torre.index('chamar("DELETE"'))
+        fila = (ESTATICO / "compositor.js").read_text(encoding="utf-8").split('tx("filaEditar"), async')[1][:300]
+        self.assertLess(fila.index("textoInteiro(t, m)"), fila.index('"DELETE"'))
+
     def test_so_o_botao_da_ultima_lista_fica_a_vista(self):
         self.assertEqual(self.r["listas"], [[True, True, False], [True, True, True, False]])
         chat = (ESTATICO / "chat.js").read_text(encoding="utf-8")
