@@ -6,17 +6,20 @@ muda o repositório. Cada chamada é uma lista de argumentos (nunca shell), com 
 curto e saída limitada; o caminho de arquivo pedido pelo front passa por `caminho_seguro`
 (relativo, dentro da raiz, depois de `--` e com `--literal-pathspecs`).
 
-A config do repositório pode mandar o git executar programas (core.fsmonitor, diff
-externo, textconv): os três ficam desligados na linha de comando.
+A leitura só usa programas que a própria pessoa configurou (nível do sistema ou do usuário). O que
+vem da config da pasta aberta não é iniciado: `_PREFIXO`, `_DIFF` e `_env` desligam o que tem opção
+própria, e `_programas_da_pasta` devolve os filtros ao valor do usuário.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from typing import Any
 
@@ -34,8 +37,15 @@ SEM_JANELA = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _ENV_FORA = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
              "GIT_NAMESPACE", "GIT_COMMON_DIR", "GIT_EXTERNAL_DIFF", "GIT_DIFF_OPTS", "GIT_PAGER", "PAGER", "GIT_EDITOR")
 _PREFIXO = ["--no-pager", "--no-optional-locks", "--literal-pathspecs",
-            "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-c", "color.ui=never"]
-_DIFF = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames"]
+            "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-c", "color.ui=never", "-c", "log.showSignature=false"]
+_DIFF = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short", "--ignore-submodules=dirty"]
+# o `status` entraria em cada submódulo e leria a config dele; assim só compara o commit apontado
+_STATUS = ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"]
+_FILTRO = re.compile(r"(filter|lfs\.extension)\.(.+)\.(clean|smudge|process|required)", re.S)
+# o que o `git lfs install` grava: um programa do PATH da pessoa, mesmo quando a gravação foi na pasta (--local)
+_LFS_PADRAO = {"clean": ("git-lfs clean -- %f", "git-lfs clean %f"), "smudge": ("git-lfs smudge -- %f", "git-lfs smudge %f"),
+               "process": ("git-lfs filter-process",)}
+MAX_FILTROS = 100
 
 
 class ErroGit(Exception):
@@ -57,7 +67,14 @@ def _executavel() -> str:
 def _env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k not in _ENV_FORA}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0", GIT_PAGER="cat", GCM_INTERACTIVE="never",
-               LC_ALL="C", LANGUAGE="C")  # mensagens em inglês: "not a git repository" é reconhecida
+               LC_ALL="C", LANGUAGE="C",  # mensagens em inglês: "not a git repository" é reconhecida
+               GIT_NO_LAZY_FETCH="1", GIT_ALLOW_PROTOCOL="")  # clone parcial: ler não busca no remoto o que falta
+    extra = getattr(_operacao, "config", None)
+    if extra:  # GIT_CONFIG_*, e não `-c`: o nome de um filtro pode ter "="
+        n = int(env["GIT_CONFIG_COUNT"]) if env.get("GIT_CONFIG_COUNT", "").isdigit() else 0
+        for i, (chave, valor) in enumerate(extra, n):
+            env[f"GIT_CONFIG_KEY_{i}"], env[f"GIT_CONFIG_VALUE_{i}"] = chave, valor
+        env["GIT_CONFIG_COUNT"] = str(n + len(extra))
     return env
 
 
@@ -71,11 +88,21 @@ def _matar_arvore(proc: subprocess.Popen, grupo: processos.Grupo) -> None:
         pass
 
 
-_prazo = threading.local()  # fim (monotonic) da conferência em curso nesta thread
+_operacao = threading.local()  # da leitura em curso nesta thread: fim (monotonic) e config (filtros da pasta)
+
+
+@contextmanager
+def _leitura():
+    """Uma conferência ou um diff: prazo total e config valem do começo ao fim, e só nesta thread."""
+    _operacao.fim = time.monotonic() + TIMEOUT_TOTAL_S
+    try:
+        yield
+    finally:
+        _operacao.fim = _operacao.config = None
 
 
 def _timeout() -> float:
-    fim = getattr(_prazo, "fim", None)
+    fim = getattr(_operacao, "fim", None)
     if fim is None:
         return TIMEOUT_S
     resta = fim - time.monotonic()
@@ -166,6 +193,46 @@ def raiz(pasta: str) -> str:
     return os.path.normpath(r)
 
 
+def _programas_da_pasta(r: str) -> bool:
+    """Filtros (clean/smudge/process) definidos na config da pasta voltam ao valor do usuário, ou ficam vazios se só
+    a pasta os define. Vale até o fim da leitura. True = algum ficou vazio: arquivo com esse filtro é comparado como
+    está no disco."""
+    saida, cortado = rodar(r, ["config", "--show-scope", "-z", "--includes", "--list"])
+    if cortado:
+        raise ErroGit("falha", "config do repositório grande demais")
+    usuario: dict[tuple[str, str], str] = {}
+    pasta: set[tuple[str, str]] = set()
+    lfs, extensao = {"lfs"}, False
+    partes = _txt(saida).split("\0")
+    for escopo, reg in zip(partes[::2], partes[1::2]):
+        chave, _, valor = reg.partition("\n")
+        m = _FILTRO.fullmatch(chave)
+        if not m:
+            continue
+        secao, nome, campo = m.groups()
+        da_pasta = escopo not in ("system", "global", "command")
+        if secao != "filter":
+            extensao = extensao or da_pasta
+            continue
+        if "lfs" in valor:
+            lfs.add(nome)
+        if escopo in ("system", "global"):
+            usuario[nome, campo] = valor
+        elif da_pasta and campo != "required" and not (nome == "lfs" and valor in _LFS_PADRAO[campo]):
+            pasta.add((nome, campo))
+    if extensao:  # a extensão é um programa que o próprio git-lfs iniciaria: o filtro dele fica vazio
+        for nome in lfs:
+            for campo in _LFS_PADRAO:
+                usuario.pop((nome, campo), None)
+                pasta.add((nome, campo))
+    if len(pasta) > MAX_FILTROS:
+        raise ErroGit("falha", "filtros demais na config do repositório")
+    vazios = {k[0] for k in pasta if not usuario.get(k)}
+    _operacao.config = [(f"filter.{n}.{c}", usuario.get((n, c), "")) for n, c in sorted(pasta)] \
+        + [(f"filter.{n}.required", "false") for n in sorted(vazios)]  # obrigatório e vazio = erro do git
+    return bool(vazios)
+
+
 def _head(pasta: str) -> str | None:
     saida, _ = rodar(pasta, ["rev-parse", "-q", "--verify", "HEAD"], ok=(0, 1))
     return _txt(saida).strip() or None
@@ -178,7 +245,7 @@ def _branch(pasta: str) -> str | None:
 
 def _status(pasta: str) -> tuple[list[dict[str, Any]], bool]:
     """`status --porcelain=v1 -z` sem detectar renomeação (uma entrada por caminho)."""
-    saida, cortado = rodar(pasta, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all"])
+    saida, cortado = rodar(pasta, _STATUS)
     itens: list[dict[str, Any]] = []
     for reg in saida.split(b"\0"):
         if len(reg) < 4 or reg[2:3] != b" ":
@@ -263,16 +330,14 @@ def conferir(pasta: str, tocados: list[str] | None = None, *, sessao_desde: date
     `quando` de cada mudança vem do mtime do arquivo: "turno" (depois do último prompt), "sessao"
     (depois do início da conversa) ou "antes" (já estava assim antes da conversa).
     """
-    _prazo.fim = time.monotonic() + TIMEOUT_TOTAL_S
-    try:
+    with _leitura():
         return _conferir(pasta, tocados, sessao_desde, turno_desde)
-    finally:
-        _prazo.fim = None
 
 
 def _conferir(pasta: str, tocados: list[str] | None, sessao_desde: datetime | None,
               turno_desde: datetime | None) -> dict[str, Any]:
     r = raiz(pasta)
+    sem_filtro = _programas_da_pasta(r)
     head = _head(r)
     status, cortado = _status(r)
     numstat = _numstat(r, head)
@@ -317,6 +382,7 @@ def _conferir(pasta: str, tocados: list[str] | None, sessao_desde: datetime | No
     return {
         "ok": True, "raiz": r, "branch": _branch(r), "head": head[:8] if head else None, "sem_commits": head is None,
         "mudados": mudados, "tocados_limpos": limpos, "tocados_fora": fora, "truncado": cortado,
+        "sem_filtro": sem_filtro,
         "commits": [{k: v for k, v in c.items() if k != "arquivos"} | {"n_arquivos": len(c["arquivos"])} for c in commits],
         "sessao_desde": sessao_desde.isoformat(timespec="seconds") if sessao_desde else None,
         "turno_desde": turno_desde.isoformat(timespec="seconds") if turno_desde else None,
@@ -365,11 +431,8 @@ def diff_arquivo(pasta: str, caminho: Any) -> dict[str, Any]:
     Sem `git diff` de porcelana: ele atualiza o .git/index (refresh) mesmo com --no-optional-locks.
     Pasta (repositório aninhado, submódulo) volta ok=false, motivo "diretorio": não há diff de arquivo.
     """
-    _prazo.fim = time.monotonic() + TIMEOUT_TOTAL_S
-    try:
+    with _leitura():
         return _diff_arquivo(pasta, caminho)
-    finally:
-        _prazo.fim = None
 
 
 def diff_absoluto(pasta: str, arquivo: Any) -> dict[str, Any]:
@@ -378,8 +441,7 @@ def diff_absoluto(pasta: str, arquivo: Any) -> dict[str, Any]:
     O caminho vira relativo à raiz e passa pela mesma `caminho_seguro` (e pelo mesmo limite) do diff
     relativo. Fora do repositório da aba: ErroGit("fora_do_repo").
     """
-    _prazo.fim = time.monotonic() + TIMEOUT_TOTAL_S
-    try:
+    with _leitura():
         if not isinstance(arquivo, str) or not arquivo.strip() or len(arquivo) > 1024 or "\0" in arquivo:
             raise ErroGit("caminho_invalido")
         arquivo = arquivo.strip()
@@ -396,8 +458,6 @@ def diff_absoluto(pasta: str, arquivo: Any) -> dict[str, Any]:
         if rel in ("", ".") or partes[0] == "..":
             raise ErroGit("fora_do_repo")
         return _diff_rel(r, "/".join(partes))
-    finally:
-        _prazo.fim = None
 
 
 def _diff_arquivo(pasta: str, caminho: Any) -> dict[str, Any]:
@@ -408,7 +468,8 @@ def _diff_rel(r: str, caminho: Any) -> dict[str, Any]:
     rel = caminho_seguro(r, caminho)
     if os.path.isdir(os.path.join(r, rel)):
         return {"ok": False, "motivo": "diretorio", "detalhe": None, "caminho": rel}
-    saida, _ = rodar(r, ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", rel])
+    _programas_da_pasta(r)
+    saida, _ = rodar(r, [*_STATUS, "--", rel])
     novo = saida.split(b"\0", 1)[0] == b"?? " + rel.encode("utf-8")  # só o próprio caminho, nada mais
     head = None if novo else _head(r)
     if not head and not novo:

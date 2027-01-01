@@ -17,7 +17,7 @@ It describes Cais on Windows. For a Mac, see [Cais on macOS](macos.md#security).
 | `msedgewebview2.exe` | Cais | while the window is open | the Microsoft component that draws the window |
 | `python.exe …\co\tunel_mcp.py` | the agent | while the tab is connected to the tunnel | direct |
 | `pythonw.exe …\hook_entry.py` | Claude Code | when a conversation starts, is resumed, cleared or compacted. The other agents don't run it | direct |
-| `git.exe` | Cais | when you click **Check against git**, or type `@` to pick a file in the message box | read-only commands, no window |
+| `git.exe` | Cais | when you click **Check against git**, or type `@` to pick a file in the message box | read-only commands, no window. Programs defined in the folder's own git configuration are not started |
 | `claude -p …` | Cais | automatic titles, once per conversation (up to 3 tries if it fails), on by default (**Preferences → Terminal → Name conversations** turns them off) | the request goes through standard input, no window |
 | `pythonw.exe …\co\protocolo.py` | Windows | when you click a notification or a `cais://` link, and in the installer | direct |
 | `python.exe …\co\cais_mcp.py` | an OpenBot agent | only if you gave that agent the welcome kit | direct, or through `.cais\cais.cmd` in its folder |

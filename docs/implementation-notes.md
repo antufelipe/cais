@@ -46,7 +46,7 @@ How specific features behave inside, for people changing the code. The big pictu
 - Each command is an argument list, never a shell line. Variables that would redirect git (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_EXTERNAL_DIFF`…) are removed from the environment.
 - The folder comes from the tab launch, never from the UI. The diff path must be relative, inside the repository and outside `.git`.
 - Output is capped (2 MB and 500 entries per command) with a 5 s timeout per command.
-- `clean`/`smudge` filters configured in the repository itself still apply, as in any `git status`.
+- Only programs from your own git configuration (system or user level) are used, so Git LFS works as usual. Programs defined in the folder's configuration are not started: a filter goes back to your own setting, or is left out, and then Bordo says that a filtered file may show as changed. Submodules are compared only by the commit they point to, and an object missing from a partial clone is not downloaded.
 
 ## Known gaps
 

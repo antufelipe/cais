@@ -1435,6 +1435,7 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
     "=1": "1 arquivo tocado fica fora deste repositório.",
     "other": "{n} arquivos tocados ficam fora deste repositório."
   },
+  "gitSemFiltro": "Este repositório define filtros próprios, que o Cais não usa: um arquivo com filtro pode aparecer como mudado.",
   "gitSemCruzar": "Sem a conversa legível, não dá para separar o que foi do agente.",
   "gitSoLeitura": "Só leitura (status, diff, log), na pasta da aba. Nunca roda sozinho.",
   "gitPaleta": "Bordo: conferir com o git",

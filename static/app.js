@@ -9884,6 +9884,7 @@ function montarSecaoGit(t, g) {
         el("span", { class: "bo-tempo" }, horaDe(c.quando))))));
     const notas = [];
     if (r.truncado) notas.push(tx("gitTruncado"));
+    if (r.sem_filtro) notas.push(tx("gitSemFiltro"));
     if (r.tocados_fora) notas.push(txp("gitTocadosFora", r.tocados_fora));
     if (!r.cruzado && t.info.modo !== "shell") notas.push(tx("gitSemCruzar"));
     if (notas.length) nos.push(el("p", { class: "bo-rodape" }, notas.join(" ")));

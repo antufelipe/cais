@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from tests.base import TesteIsolado, WINDOWS
 from tests.fakes import TesteApi, escrever_jsonl, u
 
-from co import bordo, git_leitura, sessions
+from co import bordo, compositor, git_leitura, sessions
 
 TEM_GIT = shutil.which("git") is not None
 
@@ -244,6 +244,181 @@ class LeituraTests(TesteIsolado):
         self.assertIsNone(git_leitura.instante("--all"))
         self.assertIsNone(git_leitura.instante(None))
         self.assertEqual(git_leitura.instante("2026-09-29T10:00:00Z").isoformat(), "2026-09-29T10:00:00+00:00")
+
+
+@unittest.skipUnless(TEM_GIT, "git ausente")
+class ProgramasConfiguradosTests(TesteIsolado):
+    """A leitura usa os filtros que a pessoa configurou no git dela, e nenhum programa definido na config da pasta.
+    Cada "programa" daqui só acrescenta uma linha num arquivo de marca."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        _isolar_git(self.tmp)
+        self.conf_pessoa = self.tmp / "gitconfig"
+        self.conf_pessoa.write_text("[user]\n\tname = Teste\n\temail = t@e.st\n", encoding="utf-8")
+        os.environ["GIT_CONFIG_GLOBAL"] = str(self.conf_pessoa)
+        self.repo = self.tmp / "repo"
+        self.repo.mkdir()
+        _git(self.repo, "init", "-q", "-b", "main")
+        (self.repo / "a.py").write_text("um\n", encoding="utf-8", newline="\n")
+
+    def programa(self, nome: str, corpo: str = "cat") -> tuple[str, Path]:
+        marca, script = self.tmp / f"marca-{nome}", self.tmp / f"{nome}.sh"
+        script.write_text(f"#!/bin/sh\necho x >> '{marca.as_posix()}'\n{corpo}\n", encoding="utf-8", newline="\n")
+        script.chmod(0o755)
+        return f"sh '{script.as_posix()}'", marca
+
+    def commit(self, pasta: Path | None = None) -> None:
+        _git(pasta or self.repo, "add", ".")
+        _git(pasta or self.repo, "commit", "-q", "-m", "inicial")
+
+    def tocar(self, pasta: Path | None = None) -> None:
+        """Mesmo tamanho e mesmo conteúdo, hora diferente: o git precisa comparar o conteúdo."""
+        t = time.time() + 5
+        os.utime((pasta or self.repo) / "a.py", (t, t))
+
+    def ler_tudo(self) -> dict:
+        ontem = datetime.now(timezone.utc) - timedelta(days=1)
+        r = git_leitura.conferir(str(self.repo), sessao_desde=ontem)
+        git_leitura.diff_arquivo(str(self.repo), "a.py")
+        return r
+
+    def referencia(self, marca: Path, *args: str) -> None:
+        """O git puro roda o programa? Sem isso o teste não provaria nada."""
+        subprocess.run(["git", *args], cwd=self.repo, capture_output=True)
+        if not marca.exists():
+            self.skipTest("este git não iniciou o programa nem na leitura comum")
+        marca.unlink()
+
+    def test_filtro_so_da_pasta_nao_inicia(self):
+        for campo in ("clean", "process"):
+            for nome in ("simples", "com=igual", "com.ponto"):
+                with self.subTest(campo=campo, nome=nome):
+                    cmd, marca = self.programa("filtro")
+                    (self.repo / ".gitattributes").write_text("", encoding="utf-8")
+                    _git(self.repo, "add", ".")
+                    _git(self.repo, "commit", "-q", "--allow-empty", "-m", "x")
+                    (self.repo / ".gitattributes").write_text(f"*.py filter={nome}\n", encoding="utf-8")
+                    _git(self.repo, "config", f"filter.{nome}.{campo}", cmd)
+                    _git(self.repo, "config", f"filter.{nome}.required", "true")
+                    self.tocar()
+                    self.referencia(marca, "status", "--short")
+                    r = self.ler_tudo()
+                    self.assertFalse(marca.exists())
+                    self.assertTrue(r["sem_filtro"])
+                    self.assertNotIn("a.py", [m["caminho"] for m in r["mudados"]])
+                    _git(self.repo, "config", "--remove-section", f"filter.{nome}")
+
+    def test_filtro_da_pessoa_continua_valendo(self):
+        """O caso do Git LFS: o filtro global roda, o arquivo não aparece como mudado, e a pasta não troca o comando."""
+        da_pessoa, marca = self.programa("pessoa", "sed s/GRANDE/ponteiro/")
+        da_pasta, outra = self.programa("pasta", "echo trocado")
+        _git(self.repo, "config", "--file", str(self.conf_pessoa), "filter.grande.clean", da_pessoa)
+        _git(self.repo, "config", "--file", str(self.conf_pessoa), "filter.grande.required", "true")
+        (self.repo / ".gitattributes").write_text("*.py filter=grande\n", encoding="utf-8")
+        (self.repo / "a.py").write_text("GRANDE\n", encoding="utf-8", newline="\n")
+        self.commit()
+        self.assertEqual(_git(self.repo, "show", "HEAD:a.py").strip(), "ponteiro")
+        for local in (False, True):
+            with self.subTest(pasta_redefine=local):
+                if local:
+                    _git(self.repo, "config", "filter.grande.clean", da_pasta)
+                self.tocar()
+                marca.unlink(missing_ok=True)
+                outra.unlink(missing_ok=True)
+                r = self.ler_tudo()
+                self.assertTrue(marca.exists(), "o filtro da pessoa roda")
+                self.assertFalse(outra.exists())
+                self.assertEqual((r["mudados"], r["sem_filtro"]), ([], False))
+
+    def test_lfs_instalado_so_na_pasta_usa_o_comando_padrao(self):
+        _git(self.repo, "config", "filter.lfs.clean", "git-lfs clean -- %f")
+        _git(self.repo, "config", "filter.lfs.process", "git-lfs filter-process")
+        with git_leitura._leitura():
+            self.assertFalse(git_leitura._programas_da_pasta(str(self.repo)))
+            self.assertEqual(git_leitura._operacao.config, [])
+            _git(self.repo, "config", "filter.lfs.clean", "outro-programa")
+            self.assertTrue(git_leitura._programas_da_pasta(str(self.repo)))
+            self.assertIn(("filter.lfs.clean", ""), git_leitura._operacao.config)
+
+    def test_extensao_do_lfs_definida_na_pasta(self):
+        _git(self.repo, "config", "--file", str(self.conf_pessoa), "filter.lfs.process", "git-lfs filter-process")
+        _git(self.repo, "config", "lfs.extension.x.clean", "programa-da-pasta")
+        with git_leitura._leitura():
+            self.assertTrue(git_leitura._programas_da_pasta(str(self.repo)))
+            self.assertEqual(dict(git_leitura._operacao.config), {
+                "filter.lfs.clean": "", "filter.lfs.smudge": "", "filter.lfs.process": "", "filter.lfs.required": "false"})
+        self.assertIsNone(git_leitura._operacao.config, "vale só durante a leitura")
+
+    def test_log_nao_confere_assinatura(self):
+        cmd, marca = self.programa("assina", "cat >/dev/null\nprintf -- '-----BEGIN PGP SIGNATURE-----\\n\\nx\\n-----END PGP SIGNATURE-----\\n'\n"
+                                                "echo '[GNUPG:] SIG_CREATED ' >&2")
+        _git(self.repo, "config", "gpg.program", (self.tmp / "assina.sh").as_posix())
+        _git(self.repo, "add", ".")
+        r = subprocess.run(["git", "commit", "-S", "-q", "-m", "x"], cwd=self.repo, capture_output=True)
+        if r.returncode:
+            self.skipTest("este git não assinou com o programa de teste")
+        _git(self.repo, "config", "log.showSignature", "true")
+        marca.unlink(missing_ok=True)
+        self.referencia(marca, "log", "-1")
+        self.assertEqual(len(self.ler_tudo()["commits"]), 1)
+        self.assertFalse(marca.exists())
+
+    def test_submodulo_mostra_so_o_commit_apontado(self):
+        sub = self.tmp / "sub"
+        sub.mkdir()
+        _git(sub, "init", "-q", "-b", "main")
+        (sub / "a.py").write_text("s\n", encoding="utf-8", newline="\n")
+        self.commit(sub)
+        _git(self.repo, "-c", "protocol.file.allow=always", "submodule", "add", "-q", sub.as_posix(), "sub")
+        self.commit()
+        dentro = self.repo / "sub"
+        cmd, marca = self.programa("sub")
+        (dentro / ".gitattributes").write_text("*.py filter=f\n", encoding="utf-8")
+        _git(dentro, "config", "filter.f.clean", cmd)
+        self.tocar(dentro)
+        self.referencia(marca, "status", "--short")
+        self.assertEqual(self.ler_tudo()["mudados"], [])
+        self.assertFalse(marca.exists())
+        _git(dentro, "config", "--remove-section", "filter.f")
+        _git(dentro, "commit", "-q", "--allow-empty", "-m", "novo")
+        self.assertEqual([m["caminho"] for m in self.ler_tudo()["mudados"]], ["sub"], "o commit apontado continua à vista")
+
+    def test_objeto_que_falta_nao_e_buscado(self):
+        cmd, marca = self.programa("transporte", "exit 1")
+        self.commit()
+        blob = _git(self.repo, "rev-parse", "HEAD:a.py").strip()
+        obj = self.repo / ".git" / "objects" / blob[:2] / blob[2:]
+        obj.chmod(0o666)
+        obj.unlink()
+        for k, v in (("core.repositoryformatversion", "1"), ("extensions.partialClone", "origin"), ("remote.origin.promisor", "true"),
+                     ("remote.origin.url", "ssh://exemplo.invalid/x"), ("core.sshCommand", cmd)):
+            _git(self.repo, "config", k, v)
+        (self.repo / "a.py").write_text("dois\n", encoding="utf-8", newline="\n")
+        self.referencia(marca, "diff", "HEAD")
+        for antigo in (False, True):  # git antigo ignora GIT_NO_LAZY_FETCH: o protocolo vazio segura sozinho
+            env = git_leitura._env
+            sem = lambda: {k: v for k, v in env().items() if not (antigo and k == "GIT_NO_LAZY_FETCH")}  # noqa: E731
+            with self.subTest(antigo=antigo), mock.patch.object(git_leitura, "_env", sem), self.assertRaises(git_leitura.ErroGit):
+                self.ler_tudo()
+            self.assertFalse(marca.exists())
+
+    def test_lista_de_arquivos_da_mensagem(self):
+        cmd, marca = self.programa("lista")
+        (self.repo / ".gitattributes").write_text("*.py filter=f\n", encoding="utf-8")
+        _git(self.repo, "add", "a.py")
+        _git(self.repo, "config", "filter.f.clean", cmd)
+        self.tocar()
+        with mock.patch.object(git_leitura, "_programas_da_pasta", side_effect=AssertionError("um git a mais por tecla")):
+            self.assertIn("a.py", compositor._do_git(str(self.repo)))
+        self.assertFalse(marca.exists())
+
+    def test_config_do_ambiente_da_pessoa_fica(self):
+        os.environ.update(GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.abbrev", GIT_CONFIG_VALUE_0="12")
+        with git_leitura._leitura():
+            git_leitura._operacao.config = [("filter.a=b.clean", "")]
+            env = git_leitura._env()
+        self.assertEqual((env["GIT_CONFIG_COUNT"], env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_KEY_1"]), ("2", "core.abbrev", "filter.a=b.clean"))
 
 
 @unittest.skipUnless(TEM_GIT, "git ausente")
