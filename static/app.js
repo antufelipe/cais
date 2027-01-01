@@ -449,6 +449,8 @@ function toast(msg, tipo = "info", opcoes = {}) {
   t._agendar = () => { clearTimeout(timer); if (!opcoes.fixo) timer = setTimeout(sair, duracao); };
   t.addEventListener("mouseenter", () => clearTimeout(timer));
   t.addEventListener("mouseleave", () => t._agendar());
+  t.addEventListener("focusin", () => clearTimeout(timer)); // quem chegou pelo teclado também tem tempo de ler
+  t.addEventListener("focusout", () => t._agendar());
   pilha.append(t);
   const vivos = $$(".toast:not(.saindo):not(.fixo)", pilha);
   if (vivos.length > TOAST_MAX) {

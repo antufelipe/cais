@@ -255,6 +255,58 @@ class CabecalhoNaTelaTests(unittest.TestCase):
         p.espera(f"document.activeElement === document.querySelector('{campo}')")
         self.assertEqual(p.js(f"document.querySelector('{campo}').value"), "x" * 900 + "\nfim\njá escrito")
 
+    def test_tirar_no_painel_lateral_tambem_devolve(self):
+        p, d = self.p, self.plano
+        aid = self.cartao(d, assunto="borda", titulo="Borda do cartão", pergunta="Qual borda?", opcoes=["Fina"])
+        self.addCleanup(p.js, "fecharBordo(); 0")
+        p.js("mostrarBordo('torre'); TorrePainel.atualizar(); 0")
+        campo = f"document.querySelector('#torre-vista textarea[data-chave=a{aid}]')"
+        p.espera(f"{campo}?.offsetWidth")
+        p.js("[...document.querySelectorAll('#torre-vista button')].find((b) => b.textContent === 'Fina').click()")
+        p.espera("document.querySelector('#torre-vista .tw-enviada-txt')")
+        self.reter(d["tid"])
+        p.js("TorrePainel.atualizar(); 0")
+        p.espera("document.querySelector('#torre-vista .tw-retida')")
+        self.assertFalse(p.js(f"!!{campo}?.offsetWidth"), "sem campo enquanto a resposta está na fila")
+        p.js("(() => { const b = [...document.querySelectorAll('#torre-vista .tw-retida button')].find((x) => x.textContent === 'Tirar'); b.focus(); b.click(); })()")
+        p.espera(f"document.activeElement === {campo}")
+        self.assertEqual(p.js(f"{campo}.value"), "Fina")
+
+    def test_desfazer_o_tirar_pelo_teclado(self):
+        p = self.p
+        tirar = lambda raiz: p.js(f"[...document.querySelectorAll('{raiz} .cmp-fila-ac.perigo')].at(-1).focus()")  # noqa: E731
+        no_desfazer = "document.activeElement.matches('.toast-acao')"
+        self.por_na_fila("primeira", "segunda")
+        ids = [m["id"] for m in self.fila()]
+        p.js("topo('.ps-fila').focus()")
+        self.tecla("Enter")
+        p.espera("document.querySelector('.fila-pop')")
+        # ainda há o que ver no painel: o foco fica nele, e Ctrl+Z desfaz dali
+        tirar(".fila-pop")
+        self.tecla("Enter")
+        p.espera("T().info.fila.length === 1 && document.querySelector('.fila-pop').contains(document.activeElement)")
+        for tipo in ("rawKeyDown", "keyUp"):
+            p.cmd("Input.dispatchKeyEvent", type=tipo, key="z", code="KeyZ", modifiers=2, windowsVirtualKeyCode=90)
+        p.espera("T().info.fila.length === 2")
+        self.assertEqual([m["id"] for m in self.fila()], ids)
+        # a última: o painel fecha, e o foco vai para o Desfazer
+        for n in (1, 0):
+            tirar(".fila-pop")
+            self.tecla("Enter")
+            p.espera(f"(T().info.fila || []).length === {n}")
+        p.espera(no_desfazer)
+        self.tecla("Enter")
+        p.espera("T().info.fila.length === 1 && document.activeElement === topo('.ps-fila')")
+        # acima da caixa do Chat: Esc deixa como está e volta a quem escreve
+        p.js("Compositor.montar(T()); Chat.alternar(T()); 0")
+        p.espera("document.querySelector('.cmp-fila .cmp-fila-ac.perigo')?.offsetWidth")
+        tirar(".cmp-fila")
+        self.tecla("Enter")
+        p.espera(no_desfazer)
+        self.tecla("Escape")
+        p.espera("document.activeElement === T().cmp.texto")
+        self.assertEqual(self.fila(), [])
+
     def test_resposta_de_cartao_nao_passa_por_terminou(self):
         p, d = self.p, self.c.abas[1]
         self.c.hook(d, "UserPromptSubmit", prompt="revise")

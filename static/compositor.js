@@ -543,18 +543,42 @@ const Compositor = (() => {
 
   /** "Tirar" da fila: sai de vez, com um aviso que desfaz. Desfeita, volta a mesma mensagem, no lugar em que estava. */
   const DESFAZER_MS = 60000; // depois disto Ctrl+Z não traz de volta uma mensagem que sairia sozinha para o agente
-  async function tirarDaFila(t, m) {
+  let desfazerUltima = null; // Ctrl+Z no painel da fila
+  async function tirarDaFila(t, m, ev) {
+    const teclado = ev.detail === 0, torre = ev.currentTarget.closest("#torre-sala, #torre-vista");
     if (!await acaoDaFila(t, "DELETE", `/${m.id}`)) return;
+    const noAviso = () => document.activeElement === document.body || !!document.activeElement?.closest("#toasts");
+    const focoDeVolta = () => {
+      if (popFila) popFila.no.focus({ preventScroll: true });
+      else if (torre?.offsetWidth) (torre.matches("[tabindex]") ? torre : torre.querySelector(".cmp-fila-ac, button"))?.focus({ preventScroll: true });
+      else if (Chat.ligado(t)) t.cmp?.texto.focus();
+      else (t.passe.querySelector(".ps-fila") || t.term).focus();
+    };
     const voltar = async () => {
       await api("POST", `/api/terminais/${encodeURIComponent(t.info.tid)}/fila/${m.id}/voltar`);
-      sincronizarTerminais().catch(() => {});
+      await sincronizarTerminais().catch(() => {});
+      if (noAviso()) focoDeVolta();
     };
     const p = t.info.hub_id == null ? null : pilhaDoHub(t.info.hub_id);
     const entrada = p && registrarDesfazer(t.info.hub_id, { rotulo: tx("filaDesfazerRotulo"), desfazer: voltar });
-    if (entrada) setTimeout(() => { const i = p.desfazer.indexOf(entrada); if (i >= 0) p.desfazer.splice(i, 1); dispensarToastsDe(entrada); }, DESFAZER_MS);
+    desfazerUltima = () => (entrada ? desfazerAcao(entrada) : voltar().catch((e) => toast(e.message, "erro")));
     const texto = m.texto.replace(/\s+/g, " ").trim();
-    toast(tx("filaTirada"), "info", { duracao: 10000, sub: texto.length > 80 ? `${texto.slice(0, 80)}…` : texto,
+    const aviso = toast(tx("filaTirada"), "info", { duracao: 10000, sub: texto.length > 80 ? `${texto.slice(0, 80)}…` : texto,
       acao: entrada ? acaoDesfazer(entrada) : { rotulo: tx("desfazer"), icone: "undo", fn: voltar } });
+    if (entrada) setTimeout(() => {
+      const i = p.desfazer.indexOf(entrada), dentro = aviso.contains(document.activeElement);
+      if (i >= 0) p.desfazer.splice(i, 1);
+      dispensarToastsDe(entrada);
+      if (dentro) focoDeVolta();
+    }, DESFAZER_MS);
+    if (!teclado) return;
+    // tirou pelo teclado e a lista se foi: o foco vai para o Desfazer, e Esc volta a quem escreve. Com o painel da fila ainda
+    // aberto ele fica lá, onde Ctrl+Z desfaz
+    await sincronizarTerminais().catch(() => {});
+    const b = aviso.querySelector(".toast-acao");
+    if (popFila || !(noAviso() || t.host.contains(document.activeElement))) return;
+    b.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); aviso._sair(); focoDeVolta(); } });
+    b.focus({ preventScroll: true });
   }
 
   /** A fila da aba (compositor, cabeçalho e Modo Torre usam a mesma lista). `editar(texto)`: para onde vai o texto ao editar.
@@ -578,7 +602,7 @@ const Compositor = (() => {
         i === 0 || m.situacao !== "espera" ? el("span", { class: "cmp-fila-mot" }, motivoDaFila(t, m)) : null,
         botao(tx("filaEnviarJa"), () => acaoDaFila(t, "POST", `/${m.id}/agora`), "", tx("filaEnviarJaDica")),
         para ? botao(tx("filaEditar"), levar) : null,
-        para && doCartao ? botao(tx("filaTirar"), levar, "", tx("twTirarDica")) : botao(tx("filaTirar"), () => tirarDaFila(t, m), "perigo"));
+        para && doCartao ? botao(tx("filaTirar"), levar, "", tx("twTirarDica")) : botao(tx("filaTirar"), (ev) => tirarDaFila(t, m, ev), "perigo"));
     });
     return [
       el("div", { class: "cmp-fila-cab" }, el("span", {}, tx("cmpFilaCab", { n: itens.length })),
@@ -629,7 +653,10 @@ const Compositor = (() => {
     fecharPopTunel(false);
     fecharPopFila(false);
     const no = el("div", { class: "tun-pop fila-pop", role: "dialog", "aria-modal": "false", "aria-labelledby": "fila-pop-titulo", tabindex: "-1" });
-    no.addEventListener("keydown", (ev) => teclasDoPop(ev, fecharPopFila));
+    no.addEventListener("keydown", (ev) => {
+      if ((ev.ctrlKey || ev.metaKey) && !ev.shiftKey && !ev.altKey && ev.key.toLowerCase() === "z" && desfazerUltima) { ev.preventDefault(); ev.stopPropagation(); desfazerUltima(); }
+      else teclasDoPop(ev, fecharPopFila);
+    });
     document.body.append(no);
     popFila = { no, tid: t.info.tid, sig: "", textos: new Map() };
     t.passe.querySelector(".ps-fila")?.setAttribute("aria-expanded", "true");

@@ -267,6 +267,8 @@
     for (const c of campos()) { c.value = junto; c.dispatchEvent(new Event("input")); }
     voltar?.();
     await sincronizarTerminais();
+    if (tw.aberta) render();
+    window.TorrePainel?.render();
     const vistos = campos().filter((c) => c.offsetWidth);
     (vistos.find((c) => onde?.contains(c)) || vistos[0])?.focus({ preventScroll: true });
   }

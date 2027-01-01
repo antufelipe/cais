@@ -94,7 +94,7 @@ class Fila:
         self.livre_desde: dict[str, float] = {}
         self.envios: dict[int, dict[str, Any]] = {}  # id → {marca, em, reenter}: só da mensagem "enviando"
         self.fins: OrderedDict[str, dict[str, Any]] = OrderedDict()  # chave → {situacao, tid}
-        self.tiradas: OrderedDict[int, dict[str, Any]] = OrderedDict()  # id → a linha como estava
+        self.tiradas: OrderedDict[int, dict[str, Any]] = OrderedDict()  # id → {linha: como estava, de_lista: veio do Distribuir}
         self.ao_chegar: Callable[[dict[str, Any], bool], None] | None = None  # a mensagem com chave saiu para o agente; ele confirmou? (co/torre.py)
         self._trava = threading.RLock()
         self._acordar = threading.Event()
@@ -204,27 +204,34 @@ class Fila:
         with self._trava:
             m = self._linha(mid)
             inteira = self.st()._one("SELECT * FROM fila_mensagens WHERE id = ?", (mid,)) if guardar else None
+            de_lista = bool(inteira) and self._vale_para_uma_lista(inteira["chave"])
             if m is None or not self._exec("DELETE FROM fila_mensagens WHERE id = ? AND tid = ?", (mid, tid)):
                 raise HTTPException(404, M("fila.nao_encontrada"))
             self._fim(m, INCERTA if m["situacao"] == "enviando" or m["motivo"] == SEM_CONFIRMACAO else REMOVIDA)
             self.envios.pop(mid, None)
             if inteira:
-                self.tiradas[mid] = dict(inteira)
+                self.tiradas[mid] = {"linha": dict(inteira), "de_lista": de_lista}
                 while len(self.tiradas) > MAX_TIRADAS:
                     self.tiradas.popitem(last=False)
         self.publicar(tid)
         self.acordar()  # se era a retida da frente, a próxima pode ir
 
+    def _vale_para_uma_lista(self, chave: str | None) -> bool:
+        return bool(chave) and self.st()._one("SELECT 1 AS x FROM distribuicoes WHERE chave = ?", (chave,)) is not None
+
     def voltar(self, tid: str, mid: int) -> None:
         """Desfaz um `tirar` do usuário: a mesma mensagem, no lugar e na situação em que estava. A que já tinha ido para o
         terminal volta como não confirmada, e não sai sozinha."""
         with self._trava:
-            m = self.tiradas.get(mid)
+            guardada = self.tiradas.get(mid) or {}
+            m = guardada.get("linha")
             if m is None or m["tid"] != tid:
                 raise HTTPException(404, M("fila.sem_volta"))
             self._term(tid)
             if self._ja_respondida(m["chave"]):
                 raise HTTPException(409, M("assunto.ja_na_fila"))
+            if guardada["de_lista"] and not self._vale_para_uma_lista(m["chave"]):  # voltar poria a segunda da mesma linha
+                raise HTTPException(409, M("fila.linha_reenviada"))
             if m["situacao"] == "enviando":
                 m = {**m, "situacao": "retida", "motivo": SEM_CONFIRMACAO}
             self._exec(f"INSERT INTO fila_mensagens ({', '.join(m)}) VALUES ({', '.join('?' * len(m))})", tuple(m.values()))

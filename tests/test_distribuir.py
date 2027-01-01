@@ -100,6 +100,24 @@ class EntregaTests(BaseDistribuir):
         self.assertEqual((len(self.colados(self.a)), len(self.colados(self.b))), (1, 1))
         self.assertEqual(self.situacao(a, b), [("entregue", None)] * 2)
 
+    def test_desfazer_o_tirar_nao_poe_a_segunda_da_mesma_linha(self):
+        self.prompt(self.a, "trabalhando")
+        a = self.linha(self.a, "Parte A")
+        self.mandar(a)
+        url, mid = f"/api/terminais/{self.a}/fila", self.app.state.fila.da_aba(self.a)[0]["id"]
+        self.cli.delete(f"{url}/{mid}")
+        self.assertEqual(self.situacao(a)[0][0], "sem_destino")
+        self.assertEqual(self.cli.post(f"{url}/{mid}/voltar").status_code, 200)
+        self.assertEqual(self.situacao(a), [("fila", "ocupada")], "a linha vale de novo")
+        # com ela de volta, mandar a linha outra vez não põe cópia
+        self.mandar({**a, "chave": "chave-outra-1"})
+        self.assertEqual(len(self.app.state.fila.da_aba(self.a)), 1)
+        # tirada e mandada de novo: desfazer o primeiro Tirar é recusado
+        self.cli.delete(f"{url}/{mid}")
+        self.mandar({**a, "chave": "chave-outra-2"})
+        self.assertEqual(self.cli.post(f"{url}/{mid}/voltar").status_code, 409)
+        self.assertEqual(len(self.app.state.fila.da_aba(self.a)), 1)
+
     def test_ocupada_espera_na_fila_com_o_motivo(self):
         self.prompt(self.a, "trabalhando")
         a = self.linha(self.a, "depois")
