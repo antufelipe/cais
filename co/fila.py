@@ -201,15 +201,17 @@ class Fila:
 
     def adotar(self, tid: str, session_id: str | None) -> int:
         """A conversa foi reaberta (o app fechou com mensagens na fila): elas voltam na aba nova, retidas até o
-        usuário mandar. Ninguém espera que um texto de ontem saia sozinho ao abrir o app."""
+        usuário mandar. Ninguém espera que um texto de ontem saia sozinho ao abrir o app. A que já tinha ido para o
+        terminal volta como não confirmada: o agente pode ter recebido."""
         if not session_id:
             return 0
         vivas = [x.tid for x in self.app.state.terminais.listar() if x.tid != tid and not x.encerrado]
         marcas = ",".join("?" * len(vivas))
         fora = f" AND tid NOT IN ({marcas})" if vivas else ""
         with self._trava:
-            n = self._exec("UPDATE fila_mensagens SET tid = ?, situacao = 'retida', motivo = ? "
-                           f"WHERE session_id = ? AND tid != ?{fora}", (tid, REABERTA, session_id, tid, *vivas))
+            n = self._exec("UPDATE fila_mensagens SET tid = ?, motivo = CASE WHEN situacao = 'enviando' OR motivo = ? THEN ? ELSE ? END, "
+                           f"situacao = 'retida' WHERE session_id = ? AND tid != ?{fora}",
+                           (tid, SEM_CONFIRMACAO, SEM_CONFIRMACAO, REABERTA, session_id, tid, *vivas))
         if n:
             self.publicar(tid)
         return n

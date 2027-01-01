@@ -194,11 +194,15 @@
           usarLista();
           pintar();
           (dlg.querySelector(".dt-linha select:not(:disabled)") || dlg.querySelector(".dlg-cabecalho button")).focus();
-        } else restaurar(d.linhas, d.guardadas[d.i]);
+        } else restaurar(d.linhas, d.guardadas[d.i]); // pode travar a linha que estava com o foco
       } catch { /* o servidor recusa a repetida */ }
       d.lendo = false;
     }
-    if (D === d) { atualizar(); agendar(0); }
+    if (D !== d) return;
+    const foco = document.activeElement;
+    atualizar();
+    if (dlg.open && foco?.disabled) (dlg.querySelector(".dt-linha select:not(:disabled)") || dlg.querySelector(".dlg-cabecalho button")).focus();
+    agendar(0);
   }
 
   /** Da paleta ou do menu: a lista que está na caixa de mensagem, a última da conversa, ou um campo para escrever uma. */

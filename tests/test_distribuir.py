@@ -9,10 +9,12 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from tests.fakes import TesteApi
+from tests.base import parar_temporizadores
+from tests.fakes import TOKEN, GerenciadorFalso, TesteApi, escrever_jsonl, u
 
-from co import chaves, clis
+from co import chaves, clis, sessions
 from co import fila as fila_mod
+from co.server import TOKEN_HEADER, criar_app
 
 
 class BaseDistribuir(TesteApi):
@@ -304,6 +306,65 @@ class DepoisDeRecarregarTests(BaseDistribuir):
         self.assertEqual([x["situacao"] for x in r], ["entregue", "fila", "conferir"])
         fila._exec("DELETE FROM fila_mensagens")  # sem notícia nenhuma da mensagem: pode ter ido
         self.assertEqual([(x["situacao"], x["motivo"]) for x in self.mandar(self.linha(self.a, "de novo", n=1))], [("conferir", "sem_registro")])
+
+    def reiniciar(self, fechar: bool) -> None:
+        """Outra execução do app no mesmo banco, depois de sair (fechar=True) ou de cair."""
+        for tid in (self.a, self.b):
+            escrever_jsonl(sessions.transcript_esperado(str(self.pasta_hub), self.sid(tid)), [u("oi")])
+        if fechar:
+            self.app.state.terminais.fechar_todos()
+        parar_temporizadores(self.app)
+        self.app = criar_app(token=TOKEN, store=self.store)
+        self.app.state.terminais = GerenciadorFalso()
+        self.cli = TestClient(self.app)
+        self.cli.headers[TOKEN_HEADER] = TOKEN
+
+    def reabrir(self) -> dict:
+        """Aba de antes → aba nova."""
+        r = self.cli.post("/api/restauracao/proximos", json={"n": 10}).json()
+        self.assertEqual(r["restam"], 0)
+        return r["mapa"]
+
+    def test_outra_execucao_do_app(self):
+        for fechar in (True, False):
+            with self.subTest(fechar=fechar):
+                lista = {"itens": [f"um {fechar}", "dois", "três"]}
+                entregue, no_terminal, espera = self.linha(self.a, "entregue", n=0), self.linha(self.a, "no terminal", n=1), self.linha(self.b, "espera", n=2)
+                self.mandar(entregue, **lista)
+                self.passo()
+                self.prompt(self.a)
+                self.passo()
+                self.hook(self.a, "Stop", self.sid(self.a))
+                self.prompt(self.b, "trabalhando")
+                self.mandar(no_terminal, espera, **lista)
+                self.passo()
+                self.assertEqual(self.situacao(entregue, no_terminal, espera), [("entregue", None), ("enviando", None), ("fila", "ocupada")])
+                self.reiniciar(fechar)
+                esperado = [(0, "entregue", None), (1, "conferir", "sem_confirmacao"), (2, "sem_destino", "reaberta")]
+                ver = lambda: [(x["n"], x["situacao"], x["motivo"]) for x in self.andamento(lista["itens"])["listas"][0]]  # noqa: E731, B023
+                self.assertEqual(ver(), esperado, "antes de reabrir as abas")
+                mapa = self.reabrir()
+                self.assertEqual(ver(), esperado, "com as abas de volta")
+                self.a, self.b = mapa[self.a], mapa[self.b]
+                self.assertEqual([x["tid"] for x in self.andamento(lista["itens"])["listas"][0]], [self.a, self.a, self.b], "a aba em que a conversa está agora")
+                for t in (self.a, self.b):
+                    self.hook(t, "SessionStart", self.sid(t), source="resume")
+                r = self.mandar(*(self.linha(self.b, "de novo", n=n) for n in range(3)), **lista)
+                self.assertEqual([x["situacao"] for x in r], ["entregue", "conferir", "fila"])
+                self.assertEqual([m["texto"] for m in self.app.state.fila.da_aba(self.b)], ["de novo"], "uma cópia só")
+                self.app.state.fila._exec("DELETE FROM fila_mensagens")
+
+    def test_escolher_outra_aba_antes_de_reabrir_a_antiga(self):
+        self.prompt(self.a, "trabalhando")
+        a = self.linha(self.a, "Parte A", n=0)
+        self.mandar(a)
+        velha = self.a
+        self.reiniciar(False)
+        self.a = self.nova()
+        self.assertEqual(self.mandar(self.linha(self.a, "Parte A", n=0))[0]["situacao"], "fila")
+        mapa = self.reabrir()
+        self.assertEqual(self.app.state.fila.da_aba(mapa[velha]), [], "a antiga não volta com a aba")
+        self.assertEqual(len(self.app.state.fila.da_aba(self.a)), 1)
 
     def test_comecar_de_novo_e_decisao_da_pessoa(self):
         a = self.linha(self.a, "Parte A")

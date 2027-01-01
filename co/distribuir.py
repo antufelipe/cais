@@ -93,11 +93,23 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, fila: fila_mod.Fila) -> N
 
     fila._exec("DELETE FROM distribuicoes WHERE criada_em < ?", (estado.iso(time.time() - fila_mod.DIAS_GUARDA * 86400),))
 
+    def situacao_de(chave: str) -> dict[str, Any]:
+        """Como `situacao_da`, e sabendo se a aba ainda existe: depois de reiniciar o Cais, a mensagem espera por uma aba que
+        só volta se a pessoa a reabrir. A que já tinha ido para o terminal pode ter chegado."""
+        m = fila.por_chave(chave)
+        if m is not None and m["situacao"] in ("espera", "enviando") and app.state.terminais.obter(m["tid"]) is None:
+            return _r("conferir", fila_mod.SEM_CONFIRMACAO) if m["situacao"] == "enviando" else _r("sem_destino", fila_mod.REABERTA)
+        return situacao_da(m)
+
     def como_esta(reg: dict[str, Any]) -> dict[str, Any]:
         """A linha guardada. Sem notícia da mensagem dela, pode ter ido: nunca vira "pode mandar"."""
-        m = fila.por_chave(reg["chave"])
-        s = situacao_da(m) if m is not None else _r("conferir", "sem_registro")
-        return {**s, "chave": reg["chave"], "tid": (m or reg)["tid"], "session_id": reg["session_id"]}
+        s = situacao_de(reg["chave"])
+        if s["situacao"] == "desconhecida":
+            s = _r("conferir", "sem_registro")
+        tid = (fila.por_chave(reg["chave"]) or reg)["tid"]
+        if app.state.terminais.obter(tid) is None:  # a conversa foi reaberta noutra aba
+            tid = next((x.tid for x in app.state.terminais.listar() if not x.encerrado and x.lancamento.session_id == reg["session_id"]), tid)
+        return {**s, "chave": reg["chave"], "tid": tid, "session_id": reg["session_id"]}
 
     def ja_foi(lista: str, n: int) -> dict[str, Any] | None:
         """O item já foi, ou ainda vai: como está. None = pode ir (nunca foi, ou perdeu o destino). Chamar com a trava."""
@@ -115,14 +127,13 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, fila: fila_mod.Fila) -> N
     def largar(lista: str, n: int) -> None:
         for reg in st()._all("SELECT chave FROM distribuicoes WHERE lista = ? AND n = ?", (lista, n)):
             m = fila.por_chave(reg["chave"])
-            if m is not None and situacao_da(m)["situacao"] == "sem_destino" and m["situacao"] == "retida":
+            if m is not None and m["situacao"] in ("retida", "espera") and situacao_de(reg["chave"])["situacao"] == "sem_destino":
                 fila.tirar(m["tid"], m["id"])
         fila._exec("DELETE FROM distribuicoes WHERE lista = ? AND n = ?", (lista, n))
 
     def uma(hub_id: int, lista: str, x: LinhaIn) -> dict[str, Any]:
-        ja = fila.por_chave(x.chave)
-        if ja is not None:
-            return situacao_da(ja)
+        if fila.por_chave(x.chave) is not None:
+            return situacao_de(x.chave)
         antes = ja_foi(lista, x.n)
         if antes is not None:
             return {**antes, "vale": antes["chave"]}  # de outra janela, ou de antes de recarregar: mandar entregaria duas vezes
@@ -149,7 +160,7 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, fila: fila_mod.Fila) -> N
         except HTTPException as exc:
             largar(lista, x.n)
             return _r("falhou", {409: "cheia", 413: "grande"}.get(exc.status_code, "erro"))
-        return situacao_da(fila.por_chave(x.chave))
+        return situacao_de(x.chave)
 
     @app.post("/api/distribuir")
     def distribuir(body: DistribuirIn) -> dict[str, Any]:
@@ -181,7 +192,7 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, fila: fila_mod.Fila) -> N
 
     @app.post("/api/distribuir/situacao")
     def situacao(body: ChavesIn) -> dict[str, Any]:
-        return {"linhas": [{"chave": c, **situacao_da(fila.por_chave(c))} for c in body.chaves]}
+        return {"linhas": [{"chave": c, **situacao_de(c)} for c in body.chaves]}
 
     @app.delete("/api/distribuir/{chave}")
     def cancelar(chave: str) -> dict[str, Any]:
@@ -190,8 +201,7 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, fila: fila_mod.Fila) -> N
             m = fila.por_chave(chave)
             if m is not None and m["situacao"] == "espera":
                 fila.tirar(m["tid"], m["id"])
-                m = fila.por_chave(chave)
-            return {"chave": chave, **situacao_da(m)}
+            return {"chave": chave, **situacao_de(chave)}
 
     @app.post("/api/distribuir/inserir")
     def inserir(body: InserirIn) -> dict[str, Any]:
