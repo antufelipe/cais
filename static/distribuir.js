@@ -274,12 +274,11 @@
     }
     const comum = el("input", { id: "dt-comum", type: "text", maxlength: "1000", value: D.comum, placeholder: tx("distComumExemplo"), autocomplete: "off",
       oninput: () => { D.comum = comum.value; for (const l of D.linhas) pintarPrevia(l); } });
-    corpo.append(el("div", { class: "campo" }, el("label", { for: "dt-comum" }, tx("distComum")), comum));
+    D.nos.nota = el("p", { class: "dt-nota", hidden: true }, tx("distReaberta")); // junto do campo: o resto da lista iria sem a instrução
+    corpo.append(el("div", { class: "campo" }, el("label", { for: "dt-comum" }, tx("distComum")), comum, D.nos.nota));
     corpo.append(el("ol", { class: "dt-linhas", "aria-label": tx("distLinhas") }, ...D.linhas.map(montarLinha)));
     const cortadas = (D.listas[D.i] || []).length - D.linhas.length;
     if (cortadas > 0) corpo.append(el("p", { class: "dt-nota" }, txp("distCortadas", cortadas, { max: MAX_LINHAS })));
-    D.nos.nota = el("p", { class: "dt-nota", hidden: true }, tx("distReaberta"));
-    corpo.append(D.nos.nota);
     D.nos.recomecar = el("button", { class: "btn btn-fantasma", type: "button", onclick: recomecar }, tx("distRecomecar"));
     D.nos.repetir = el("button", { class: "btn", type: "button", onclick: () => mandar(paraRepetir(D.linhas)) }, icone("refresh"), el("span", {}));
     D.nos.enviar = el("button", { class: "btn primario", type: "button", onclick: () => mandar(paraEnviar(D.linhas)) }, icone("send"), el("span", {}));

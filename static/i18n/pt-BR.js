@@ -1736,7 +1736,7 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "distSem_outro_projeto": "a aba é de outro Projeto",
   "distSem_removida": "você tirou a linha da fila",
   "distSem_erro": "escolha outra aba",
-  "distReaberta": "Esta lista já tinha começado a ser distribuída. Aqui está o texto da lista: a instrução e o que você mudou nas linhas não ficam guardados.",
+  "distReaberta": "Parte desta lista já foi. A instrução e o que você mudou nas linhas não ficam guardados: para as que faltam, escreva de novo.",
   "distForaDaJanela": "Aba que não está nesta janela",
   "distTirar": "Tirar da fila",
   "distIrAba": "Ir para a aba",

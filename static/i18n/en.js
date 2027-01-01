@@ -1736,7 +1736,7 @@ CO_I18N.registrar("en", "English", {
   "distSem_outro_projeto": "the tab belongs to another Project",
   "distSem_removida": "you removed the line from the queue",
   "distSem_erro": "choose another tab",
-  "distReaberta": "This list had already started to be distributed. The text shown is the list's: the instruction and your edits to the lines are not kept.",
+  "distReaberta": "Part of this list already went. The instruction and your edits to the lines are not kept: write them again for the remaining lines.",
   "distForaDaJanela": "A tab that is not in this window",
   "distTirar": "Remove from queue",
   "distIrAba": "Go to the tab",
