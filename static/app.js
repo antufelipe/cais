@@ -5562,6 +5562,7 @@ async function sincronizarTerminaisAgora() {
   tunelAposSincronizar();
   window.Torre?.aoSincronizar();
   window.Inicio?.aoSincronizar();
+  window.Distribuir?.aoSincronizar();
 }
 
 // janela voltou ao foco: a aba ativa e os painéis da grade à vista contam como vistos
@@ -11254,6 +11255,7 @@ function acoesPaleta() {
   if (window.Torre) itens.push(...window.Torre.acoesPaleta());
   if (estado.terminais.has(estado.abaAtiva)) itens.push({ rotulo: tx("tpPaleta"), icone: "torre", busca: tx("twPaletaBusca"), acao: () => mostrarBordo("torre") });
   if (window.OpenBot) itens.push(...window.OpenBot.acoesPaleta());
+  if (window.Distribuir) itens.push(...window.Distribuir.acoesPaleta());
   itens.push(
     { rotulo: bordo.aberto ? tx("bordoOcultar") : tx("bordoMostrar"), icone: "files", atalho: "Ctrl Shift E", busca: tx("bordoBusca"), acao: () => alternarGaveta() },
     ...((() => {

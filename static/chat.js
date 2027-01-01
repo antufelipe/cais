@@ -134,6 +134,7 @@ const Chat = (() => {
       { rotulo: tx("chatCopiarUltima"), icone: "copy", local: true, desabilitado: !ultima, acao: () => copiar(ultima.chatTexto, tx("mensagemCopiada")) },
       { rotulo: tx("chatCopiarTudo"), icone: "copy", local: true, desabilitado: !falas.length, dica: tx("chatCopiarTudoDica"),
         acao: () => copiar(falas.map((n) => `**${n.classList.contains("lt-user") ? tx("voce") : nomeAgente(t)}**\n\n${n.chatTexto}`).join("\n\n"), tx("chatConversaCopiada")) },
+      window.Distribuir ? { rotulo: tx("distPaleta"), icone: "columns3", dica: tx("distBotaoDica"), acao: () => window.Distribuir.daAba(t) } : null,
       claude ? { separador: true } : null,
       claude ? { rotulo: tx("chatCompactar"), icone: "archive", desabilitado: !livre, dica: tx(livre ? "chatCompactarDica" : "chatComandoOcupado"),
         acao: () => Compositor.comando(t, "/compact") } : null,
@@ -393,12 +394,12 @@ const Chat = (() => {
         ch.ultimoTipo = "user";
         ch.seqUser = ++ch.seq;
         pararSemResultado(t); // prompt novo: o turno anterior acabou
-        return msgUsuario(it);
+        return comDistribuir(t, msgUsuario(it), it.texto);
       }
       case "texto": {
         const cont = ch.ultimoTipo === "agente";
         ch.ultimoTipo = "agente";
-        return msgAgente(t, it, cont);
+        return comDistribuir(t, msgAgente(t, it, cont), it.texto);
       }
       case "ferramenta": {
         const cont = ch.ultimoTipo === "agente";
@@ -448,6 +449,13 @@ const Chat = (() => {
       class: "btn-icone btn-icone-xs lt-copiar", type: "button", "aria-label": tx("copiarMensagem"), title: tx("copiarMensagem"),
       onclick: () => copiar(txt, tx("mensagemCopiada")),
     }, icone("copy")));
+    return art;
+  }
+
+  /** Mensagem com lista, do agente ou sua: "Distribuir" no fim dela (static/distribuir.js). */
+  function comDistribuir(t, art, texto) {
+    const b = window.Distribuir?.botaoDaMensagem(t, texto);
+    if (b) art.append(b);
     return art;
   }
 

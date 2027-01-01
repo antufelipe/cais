@@ -34,7 +34,7 @@ from pydantic import BaseModel
 
 from . import __version__, anexos, area_transferencia, bordo, caminhos, chat, compositor, titulo, busca, chaves, clis, config, contexto, estado, git_leitura, hook, i18n, launcher, protocolo, push, repo, sessions, tunel, tunel_registro, voz, workspaces
 from . import chat_tarefas
-from . import fila as fila_mod
+from . import distribuir, fila as fila_mod
 from . import torre
 from . import ferramental, membros as mbr
 from . import bots as bots_mod
@@ -4354,7 +4354,7 @@ def criar_app(
     )
     bots_mod.registrar(app, st, ganchos)
     ferramental.registrar(app, st, ganchos)
-    fila_mod.registrar(app, st, ganchos)
+    distribuir.registrar(app, st, ganchos, fila_mod.registrar(app, st, ganchos))
     torre.registrar(app, st, ganchos, torre.Fontes(
         aba_do_agente=_aba_do_agente, buscar=buscar, localizar=_localizar_conversa, exigir_token=TOKEN_HEADER,
         conversa_desta_aba=_conversa_desta_aba, enviar_tunel=_enviar_de_aba_para_aba, idioma_do_app=_idioma_do_app,

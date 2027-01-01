@@ -186,6 +186,7 @@ New columns and tables come through idempotent migrations (`ALTER TABLE … ADD 
 | `co/store.py` | SQLite and migrations |
 | `co/sessions.py` | conversation files: incremental metadata, incremental backup, external conversations, reader, Duplicate-at-turn cut |
 | `co/fila.py` | message queue per tab: persisted, delivered in order, confirmed by the hook |
+| `co/distribuir.py` | Distribute a list: one queued message per line, tied to the conversation (`session_id`) and to a key that makes a retry safe (front end in `static/distribuir.js`) |
 | `co/torre.py` | Tower mode: timeline, feed, topic cards, and the bridge for the torre plugin |
 | `co/limite.py` | reads the usage-limit message and when it resets |
 | `co/bordo.py` | the incremental transcript pass behind Bordo (touched files, token use, compactions, recap) |

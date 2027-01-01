@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any, Iterable
 
-from .base import CAPS_BASICO, CAPS_TURNO, HOOKS_TURNO, MODOS_BASICOS, MODOS_TODOS, Capacidades, PerfilCLI, dividir_comando
+from .base import CAPS_BASICO, CAPS_CODEX, CAPS_TURNO, HOOKS_TURNO, MODOS_BASICOS, MODOS_TODOS, Capacidades, PerfilCLI, dividir_comando
 from .claude import CAPS_CLAUDE, Claude, linha_claude
 from .generico import Generico
 from ..i18n import M
@@ -34,7 +34,7 @@ PREDEFINIDOS: dict[str, PerfilCLI] = {
     # Estado de turno: título (OSC 0) e notificações do TUI (OSC 9) lidos do PTY (co/sinais_pty.py).
     "codex": Generico(
         "codex", "Codex CLI", "codex --no-alt-screen", processos="codex.exe", prompt_posicional=True,
-        flags_workspace=True, tunel_codex=True, caps=CAPS_TURNO, sinais_codex=True,
+        flags_workspace=True, tunel_codex=True, caps=CAPS_CODEX, sinais_codex=True,
     ),
     # cursor-agent e gemini rodam sobre node: sem nome de processo distinguível, vigia desligado.
     "cursor-agent": Generico("cursor-agent", "Cursor Agent", "cursor-agent", processos=None, prompt_posicional=True),
@@ -96,6 +96,7 @@ def listar(personalizados: Iterable[dict] | Any = None) -> list[dict[str, Any]]:
 __all__ = [
     "CAPS_BASICO",
     "CAPS_TURNO",
+    "CAPS_CODEX",
     "HOOKS_TURNO",
     "CAPS_CLAUDE",
     "CLIDesconhecido",

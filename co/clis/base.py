@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import shlex
 import shutil
+import sys
 from dataclasses import asdict, dataclass
 from typing import Any
 
@@ -29,6 +30,8 @@ class Capacidades:
     bifurcar_em_turno: bool = False
     busca: bool = False
     titulo_remoto: bool = False  # sessionTitle de volta ao CLI
+    # várias linhas coladas ficam na caixa do agente sem enviar. Só True onde foi visto funcionando (docs/agents.md)
+    colar_sem_enviar: bool = False
 
     def como_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -37,6 +40,7 @@ class Capacidades:
 CAPS_BASICO = Capacidades()
 HOOKS_TURNO = "turno"
 CAPS_TURNO = Capacidades(hooks=HOOKS_TURNO)
+CAPS_CODEX = Capacidades(hooks=HOOKS_TURNO, colar_sem_enviar=sys.platform == "win32")  # no Mac ainda não foi visto
 
 
 def dividir_comando(comando: str) -> list[str]:

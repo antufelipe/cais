@@ -1,0 +1,39 @@
+/* Distribuir tarefas (static/distribuir.js): o botão no fim da mensagem com lista e o painel das linhas */
+.chat-dist { margin: var(--e-2) 0 0 var(--recuo, 0); }
+.cmp-chat-user .chat-dist { margin-left: 0; }
+
+.dt-dlg .dlg-corpo { flex: 1; display: flex; flex-direction: column; gap: var(--e-4); }
+.dt-dlg .campo { margin: 0; }
+.dt-dlg .campo select { width: 100%; }
+.dt-linhas { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--borda); }
+.dt-linha { display: grid; grid-template-columns: 20px minmax(0, 1fr) minmax(0, 280px); gap: var(--e-2) var(--e-3); padding: var(--e-3) 0; border-bottom: 1px solid var(--borda); }
+.dt-n { padding-top: 7px; color: var(--texto-3); font: 600 var(--fs-sm)/1.4 var(--mono); text-align: right; }
+.dt-linha textarea, .dt-linha select { width: 100%; background: var(--bg); border: 1px solid var(--borda-controle); border-radius: var(--raio-xs); color: var(--texto); font: var(--fs-md)/1.45 var(--fonte); }
+.dt-linha textarea { display: block; padding: 6px 8px; resize: vertical; field-sizing: content; max-height: 240px; }
+.dt-linha select { height: var(--ctl); padding: 0 8px; text-overflow: ellipsis; }
+.dt-linha textarea:focus-visible, .dt-linha select:focus-visible { outline: 2px solid var(--foco); outline-offset: 1px; }
+.dt-linha textarea[readonly] { background: none; border-color: transparent; resize: none; }
+.dt-linha select:disabled { background: none; border-color: var(--borda); color: var(--texto-2); opacity: 1; }
+.dt-previa { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 0 9px; color: var(--texto-2); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }
+.dt-previa[hidden] { display: none; }
+.dt-aviso { color: var(--texto-3); }
+.dt-estado { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.dt-estado:empty { display: none; }
+.dt-sit { display: flex; align-items: flex-start; gap: 6px; flex: 1 1 100%; margin: 0; color: var(--texto-2); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }
+.dt-sit .ic { width: 14px; height: 14px; margin-top: 2px; flex: none; }
+.dt-linha[data-sit="entregue"] .dt-sit { color: var(--ok); }
+.dt-linha[data-sit="falhou"] .dt-sit { color: var(--perigo); }
+.dt-linha[data-sit="conferir"] .dt-sit { color: var(--alerta-texto); }
+.dt-nota { margin: 0; color: var(--texto-3); font-size: var(--fs-sm); }
+.dt-rodape { flex-wrap: wrap; align-items: center; }
+.dt-resumo { flex: 1 1 180px; margin: 0; color: var(--texto-2); font-size: var(--fs-sm); }
+.dt-rodape [hidden] { display: none; }
+
+@media (max-width: 640px) {
+  .dt-dlg .dlg-corpo { padding: var(--e-4); }
+  .dt-linha { grid-template-columns: 20px minmax(0, 1fr); }
+  .dt-para { grid-column: 2; }
+  .dt-rodape { padding: var(--e-3) var(--e-4); }
+  .dt-rodape .btn { flex: 1 1 auto; justify-content: center; }
+  .dt-resumo { flex-basis: 100%; }
+}

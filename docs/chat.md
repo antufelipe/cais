@@ -40,7 +40,8 @@ Some questions still need the terminal: those with several parts or several choi
 | Bring back an earlier message | **↑** on the first line. Cais keeps the last 200 |
 | Mention a file | type **@** and part of its name |
 | Attach a file | the paperclip, paste, or drop it on the tab |
-| Send to several tabs | the destination button: this tab, the whole group, or the ones you choose |
+| Send to several tabs | the destination button: this tab, the whole group, or the ones you choose. If a tab doesn't get the message, the text stays in the box, and sending again goes only to the tabs that are missing |
+| Send each item of a list to a different tab | [Distribute](#distribute-a-list) |
 | Reuse a text | **Ctrl+Space** opens your snippets |
 | Interrupt the agent | **Esc**, or **Ctrl+C** with the box empty |
 | Change the permission mode | the mode button, which goes to the next one like **Shift+Tab** in the terminal |
@@ -61,6 +62,26 @@ Save a text with a name and insert it whenever you need it. Cais fills in these 
 
 Any other `{{name}}` becomes a blank for you to fill. **Tab** goes to the next one.
 
+## Distribute a list
+
+When a message has a list, yours or the agent's, **Distribute** at the end of it opens the list as lines. Choose a tab for each line and click **Send**. You can also open it from the **⋯** menu, or from the palette (**Ctrl+K**, "Distribute a list across tabs"): it takes the list in the message box, then the last one in the conversation, or lets you write one.
+
+- A line without a destination is not sent. You can edit each line before sending.
+- **Instruction for every line** is added to the end of each one, and you see it under the line.
+- The destination is the conversation in that tab, not its title. If the tab closes or moves to another conversation before its turn, the line goes back to "no destination".
+- The tabs are the open ones of the same Project, up to 50 lines at a time. A tab in its own window distributes only to the tabs in that window.
+
+| The line says | What it means |
+|---|---|
+| Queued | it waits in [the queue](#the-queue) of that tab, with the reason. **Remove from queue** takes it out |
+| Delivered | Claude Code confirmed it |
+| Failed | it did not go. **Retry** sends only these, and each one only once |
+| Check the tab | Cais can't tell if it arrived, so it never sends it again by itself. Look at the tab and decide |
+
+Other agents don't confirm what they receive, so Cais doesn't send to them. With Codex on Windows, **Insert in the terminal** puts the text in its box and you press **Enter** there. For the others, and on a Mac, use **Copy**.
+
+Closing the window keeps the progress: **Distribute** on the same message shows it again while Cais is open.
+
 ## The queue
 
 If the agent is busy, your message waits and goes when it can. Messages go one at a time, in order, and leave the queue only when Claude Code confirms them. Each one has **Send now**, **Edit** and **Remove**. **Alt+Enter** skips the queue.
@@ -74,6 +95,7 @@ If the agent is busy, your message waits and goes when it can. Messages go one a
 | there's text in the terminal's box, or you're typing | when the box is empty and you stop |
 | the agent didn't confirm | it is held. Check the terminal, then release or remove it |
 | left over from before the app closed | it is held until you release it |
+| it was for another conversation in this tab | it came from **Distribute** and the tab moved on. Release it to send it here, or remove it |
 
 If you close the tab, its messages stay with the conversation and come back held when you resume it. The queue only works with Claude Code.
 

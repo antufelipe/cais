@@ -15,8 +15,10 @@ Cais opens any agent that runs in a terminal. How much it can show depends on wh
 | Automatic titles | ✓ | – | – | – | – |
 | Returns to the same conversation after a restart | ✓ | – | – | – | – |
 | First message when opening the tab | ✓ | ✓ | ✓ | – | – |
+| [Distribute](chat.md#distribute-a-list) a list | sends and confirms | inserts without sending ² | copy | copy | copy |
 
 ¹ After you [register it once](tunnel.md#cursor-and-gemini).
+² On Windows, checked with Codex CLI 0.162. On a Mac it wasn't checked, so Cais offers only **Copy**.
 
 The app calls Claude Code's support **full** and the others **basic**.
 

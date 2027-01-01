@@ -1,0 +1,445 @@
+/*
+ * Distribuir tarefas: uma lista da conversa (do agente ou da pessoa) vira linhas, e cada linha vai para a aba escolhida.
+ *
+ * Abre pelo botão "Distribuir" no fim da mensagem com lista, pelo menu "Mais" do Chat e pela paleta (sem atalho próprio).
+ *   - o destino é a conversa da aba (tid + session_id), nunca o título. Aba fechada ou com outra conversa: a linha fica
+ *     sem destino, e linha sem destino não vai;
+ *   - abas do Claude recebem pela fila do servidor (co/distribuir.py, co/fila.py) e cada linha mostra como ficou.
+ *     "Repetir" manda só as que falharam, com a mesma chave; a entregue e a incerta não entram;
+ *   - outros agentes não confirmam a entrega: o texto entra na caixa deles sem Enter (onde isso foi comprovado) ou é copiado.
+ * As funções de `puro` não tocam na tela: tests/test_distribuir_js.py roda o arquivo no node.
+ * Usa de app.js: el, icone, tx, txp, api, toast, copiar, estado, capsDaAba, claudeSaiu, tituloPartida, rotuloEstado,
+ * temEstadoDeTurno, nomeAgente, focarTerminalDe, horaDaVolta; e de compositor.js: Compositor.
+ */
+(function (raiz) {
+  "use strict";
+  const MAX_LINHAS = 50; // co/distribuir.py
+  const POLL_MS = 1500;
+  const RE_ITEM = /^(\s*)([-*+•]|\d{1,3}[.)])\s+(\S.*)$/;
+  const RE_CERCA = /^\s*(```|~~~)/;
+
+  // ---- puro ----------------------------------------------------------------------------------------
+  const recuo = (s) => s.replace(/\t/g, "    ").length;
+
+  /** As listas de um texto em Markdown, cada uma com os itens de primeiro nível. O que está recuado debaixo de um item vai
+   *  junto com ele; bloco de código fora de um item não é lista. Uma lista tem pelo menos dois itens. */
+  function listasDoTexto(md) {
+    const listas = [];
+    let lista = null, cerca = null, branco = false;
+    const fechar = () => { if (lista) listas.push(lista.itens); lista = null; };
+    for (const bruta of String(md || "").replace(/\r\n?/g, "\n").split("\n")) {
+      const linha = bruta.trimEnd();
+      const c = RE_CERCA.exec(linha);
+      if (cerca || c) {
+        const dentro = lista && (cerca ? cerca.dentro : recuo(/^\s*/.exec(linha)[0]) > lista.base);
+        if (!dentro) fechar(); else lista.itens[lista.itens.length - 1].push(linha);
+        if (!cerca) cerca = { marca: c[1], dentro };
+        else if (c && c[1] === cerca.marca) cerca = null;
+        branco = false;
+        continue;
+      }
+      if (!linha.trim()) { branco = true; continue; }
+      const m = RE_ITEM.exec(linha);
+      const r = recuo(/^\s*/.exec(linha)[0]);
+      const numerada = m ? /\d/.test(m[2]) : false;
+      if (m && lista && r <= lista.base + 1 && numerada === lista.numerada) lista.itens.push([m[3]]);
+      else if (lista && (r > lista.base + (branco ? 1 : 0) || (!branco && (m ? lista.numerada : !/^#{1,6}\s/.test(linha))))) {
+        lista.itens[lista.itens.length - 1].push(linha); // subitem, continuação, ou "- detalhe" colado debaixo de um "1."
+      } else {
+        fechar();
+        if (m) lista = { base: r, numerada, itens: [[m[3]]] };
+      }
+      branco = false;
+    }
+    fechar();
+    return listas.filter((x) => x.length > 1).map((itens) => itens.map(juntar).filter(Boolean)).filter((x) => x.length > 1);
+  }
+
+  /** As linhas de um item num texto só, sem o recuo comum e sem a caixinha de tarefa. */
+  function juntar([primeira, ...resto]) {
+    const cheias = resto.filter((x) => x.trim());
+    const menor = Math.min(...cheias.map((x) => recuo(/^\s*/.exec(x)[0])), Infinity);
+    return [primeira.replace(/^\[[ xX]\]\s+/, ""), ...resto.map((x) => x.replace(/\t/g, "    ").slice(Number.isFinite(menor) ? menor : 0))].join("\n").trim();
+  }
+
+  /** O que a pessoa escreveu ou colou: as listas do texto; sem nenhuma, cada linha cheia é um item. */
+  function itensEscritos(texto) {
+    const listas = listasDoTexto(texto);
+    if (listas.length) return listas.flat();
+    return String(texto || "").split("\n").map((x) => x.trim().replace(RE_ITEM, "$3").replace(/^\[[ xX]\]\s+/, "")).filter(Boolean);
+  }
+
+  const viraComando = (texto) => /^[/!#]/.test(String(texto || "").trim());
+
+  /** O texto exato que a aba recebe. Uma linha que começaria com "/", "!" ou "#" seria um comando para o agente: leva "- ". */
+  function compor(linha, comum) {
+    const corpo = String(linha || "").trim(), instrucao = String(comum || "").trim();
+    if (!corpo) return "";
+    return (viraComando(corpo) ? "- " : "") + corpo + (instrucao ? `\n\n${instrucao}` : "");
+  }
+
+  const novaLinha = (texto) => ({ texto, destino: null, sit: "", motivo: null, chave: null, anterior: null, aceita: false, enviado: null,
+    mandada: null, antes: null }); // para onde foi, e para onde tinha ido antes de trocar
+
+  const ESPERANDO = new Set(["mandando", "fila", "enviando"]);
+  const FEITAS = new Set([...ESPERANDO, "entregue", "conferir", "inserida"]); // estas não mudam de destino nem de texto
+
+  /** Escolher (ou trocar) a aba. A mensagem antiga, se chegou à fila, sai de lá no próximo envio (`anterior`). */
+  function escolher(l, destino) {
+    if (l.chave && l.aceita) { l.anterior = l.chave; l.antes = l.mandada; }
+    Object.assign(l, { destino, chave: null, aceita: false, sit: "", motivo: null });
+  }
+
+  /** A aba do destino ainda é a mesma conversa? `abas`: Map tid → {sid, hub}. Devolve se a linha perdeu o destino. */
+  function conferirDestino(l, abas, hub) {
+    if (!l.destino || FEITAS.has(l.sit)) return false;
+    const a = abas.get(l.destino.tid);
+    const motivo = !a ? "fechada" : a.hub !== hub ? "outro_projeto" : a.sid !== l.destino.sid ? "outra_conversa" : null;
+    if (!motivo) return false;
+    l.destino = null;
+    l.sit = "sem_destino";
+    l.motivo = motivo;
+    return true;
+  }
+
+  const paraEnviar = (linhas) => linhas.filter((l) => l.destino?.tipo === "fila" && l.sit === "" && l.texto.trim());
+  const paraRepetir = (linhas) => linhas.filter((l) => l.destino?.tipo === "fila" && l.sit === "falhou" && l.texto.trim());
+
+  function pedido(hub, linhas, comum, novaChave) {
+    return { hub_id: hub, linhas: linhas.map((l) => {
+      if (!l.chave) l.chave = novaChave();
+      l.enviado = compor(l.texto, comum);
+      l.sit = "mandando";
+      l.motivo = null;
+      l.mandada = l.destino;
+      return { chave: l.chave, tid: l.destino.tid, session_id: l.destino.sid || "", texto: l.enviado, anterior: l.anterior };
+    }) };
+  }
+
+  /** A resposta do servidor sobre uma linha. */
+  function aplicar(l, r) {
+    if (r.vale) Object.assign(l, { chave: r.vale, anterior: null, destino: l.antes, mandada: l.antes }); // a tentativa antiga já tinha saído: é ela que conta, e na aba dela
+    let { situacao: sit, motivo } = r;
+    if (sit === "desconhecida") [sit, motivo] = l.aceita ? ["conferir", "sem_registro"] : ["falhou", "nao_chegou"];
+    if (["fila", "enviando", "entregue", "conferir"].includes(sit)) { l.aceita = true; l.anterior = null; }
+    if (sit === "sem_destino") l.destino = null;
+    l.sit = sit;
+    l.motivo = motivo || null;
+  }
+
+  function contar(linhas) {
+    const n = { total: linhas.length, destino: 0, entregue: 0, espera: 0, falhou: 0, conferir: 0, sem: 0, inserida: 0 };
+    for (const l of linhas) {
+      if (l.destino) n.destino++;
+      if (ESPERANDO.has(l.sit)) n.espera++;
+      else if (l.sit === "sem_destino") n.sem++;
+      else if (l.sit in n) n[l.sit]++;
+    }
+    return n;
+  }
+
+  const puro = { listasDoTexto, itensEscritos, compor, novaLinha, escolher, conferirDestino, paraEnviar, paraRepetir, pedido, aplicar, contar };
+
+  // ---- tela ----------------------------------------------------------------------------------------
+  let dlg = null, D = null, timer = 0;
+  const memoria = new Map(); // mensagem → distribuição já começada: reabrir mostra o que aconteceu, não começa outra
+
+  const jaFoi = (d) => d.linhas.some((l) => l.sit && l.sit !== "sem_destino");
+
+  function abrir(t, { listas = [], fonte = "" } = {}) {
+    if (!dlg) {
+      dlg = el("dialog", { class: "dlg-largo dt-dlg", id: "dlg-distribuir", "aria-labelledby": "dt-titulo" });
+      document.body.append(dlg);
+      dlg.addEventListener("close", () => { clearTimeout(timer); timer = 0; });
+    }
+    const chave = fonte && `${t.info.tid}|${t.info.session_id}|${fonte}`;
+    D = (chave && memoria.get(chave)) || { chave, tid: t.info.tid, hub: t.info.hub_id, listas, i: Math.max(0, listas.length - 1), comum: "", linhas: [], voo: false };
+    if (!D.linhas.length) usarLista();
+    pintar();
+    if (!dlg.open) dlg.showModal();
+    (dlg.querySelector(".dt-linha select:not(:disabled)") || dlg.querySelector("textarea") || dlg.querySelector("button"))?.focus();
+    agendar(0);
+  }
+
+  function usarLista() { D.linhas = (D.listas[D.i] || []).slice(0, MAX_LINHAS).map(novaLinha); }
+
+  /** Da paleta ou do menu: a lista que está na caixa de mensagem, a última da conversa, ou um campo para escrever uma. */
+  function daAba(t) {
+    if (!t) return;
+    const rascunho = Compositor.visivel(t) ? t.cmp.texto.value : "";
+    const falas = t.chat ? [...t.chat.lista.querySelectorAll(".lt-msg")].map((n) => n.chatTexto).filter(Boolean).reverse() : [];
+    for (const fonte of [rascunho, ...falas]) {
+      const listas = listasDoTexto(fonte);
+      if (listas.length) { abrir(t, { listas, fonte }); return; }
+    }
+    abrir(t);
+  }
+
+  /** Botão no fim de uma mensagem que tem lista (static/chat.js). */
+  function botaoDaMensagem(t, texto) {
+    if (estado.terminais.get(t.info.tid) !== t) return null; // conversa de subagente (só leitura)
+    const listas = listasDoTexto(texto);
+    if (!listas.length) return null;
+    return el("div", { class: "chat-dist" }, el("button", { class: "btn btn-sm", type: "button", title: tx("distBotaoDica"), onclick: () => abrir(t, { listas, fonte: texto }) },
+      icone("columns3"), tx("distBotao")));
+  }
+
+  const abasDoProjeto = () => [...estado.terminais.values()].filter((t) => t.info.vivo && t.info.hub_id === D.hub && t.info.modo !== "shell");
+  const sidDe = (t) => t.info.session_id || null;
+
+  /** Abas que podem receber: `fila` = o Cais entrega e confirma; `manual` = a pessoa cola ou envia. */
+  function opcoes() {
+    const vistos = new Map(), saida = [];
+    for (const t of abasDoProjeto()) {
+      if (claudeSaiu(t)) continue;
+      const caps = capsDaAba(t), fila = caps.hooks === "completo";
+      if (fila && !sidDe(t)) continue; // ainda abrindo: sem conversa não há a que prender a linha
+      const nome = tituloPartida(t), n = (vistos.get(nome) || 0) + 1;
+      vistos.set(nome, n);
+      const quem = `${nome}${n > 1 ? ` (${n})` : ""}${t.info.tid === D.tid ? ` ${tx("distEstaAba")}` : ""}`;
+      saida.push({ tid: t.info.tid, sid: sidDe(t), tipo: fila ? "fila" : "manual", insere: !fila && !!caps.colar_sem_enviar,
+        nome: quem, rotulo: [quem, fila || nome === nomeAgente(t) ? null : nomeAgente(t), temEstadoDeTurno(caps) ? rotuloEstado(t) : tx("distSemEstado")].filter(Boolean).join(" · ") });
+    }
+    return saida;
+  }
+
+  function pintar() {
+    const fechar = () => dlg.close();
+    const cab = el("header", { class: "dlg-cabecalho" },
+      el("div", {}, el("h2", { id: "dt-titulo" }, tx("distTitulo")), el("p", { class: "dlg-sub" }, tx("distSub"))),
+      el("button", { class: "btn-icone", type: "button", "aria-label": tx("fechar2"), onclick: fechar }, icone("x")));
+    const corpo = el("div", { class: "dlg-corpo" });
+    const resumo = el("p", { class: "dt-resumo", role: "status" });
+    const rodape = el("footer", { class: "dlg-rodape dt-rodape" }, resumo);
+    D.nos = { resumo };
+    if (!D.linhas.length) {
+      const campo = el("textarea", { id: "dt-escrever", rows: "7", placeholder: tx("distVazioExemplo") });
+      corpo.append(el("div", { class: "campo" }, el("label", { for: "dt-escrever" }, tx("distVazio")), campo));
+      rodape.append(el("button", { class: "btn", type: "button", onclick: fechar }, tx("fechar2")),
+        el("button", { class: "btn primario", type: "button", onclick: () => {
+          const itens = itensEscritos(campo.value);
+          if (!itens.length) { resumo.textContent = tx("distVazioNada"); campo.focus(); return; }
+          D.listas = [itens];
+          D.i = 0;
+          usarLista();
+          pintar();
+          dlg.querySelector(".dt-linha select")?.focus();
+        } }, tx("distAbrirLinhas")));
+      dlg.replaceChildren(cab, corpo, rodape);
+      return;
+    }
+    if (D.listas.length > 1) {
+      const sel = el("select", { id: "dt-lista", disabled: jaFoi(D) || undefined, onchange: (ev) => { D.i = Number(ev.target.value); usarLista(); pintar(); dlg.querySelector("#dt-lista")?.focus(); } },
+        ...D.listas.map((x, i) => el("option", { value: String(i), selected: i === D.i || undefined }, txp("distListaN", x.length, { i: i + 1, texto: curto(x[0], 50) }))));
+      corpo.append(el("div", { class: "campo" }, el("label", { for: "dt-lista" }, tx("distLista")), sel));
+    }
+    const comum = el("input", { id: "dt-comum", type: "text", maxlength: "1000", value: D.comum, placeholder: tx("distComumExemplo"), autocomplete: "off",
+      oninput: () => { D.comum = comum.value; for (const l of D.linhas) pintarPrevia(l); } });
+    corpo.append(el("div", { class: "campo" }, el("label", { for: "dt-comum" }, tx("distComum")), comum));
+    corpo.append(el("ol", { class: "dt-linhas", "aria-label": tx("distLinhas") }, ...D.linhas.map(montarLinha)));
+    const cortadas = (D.listas[D.i] || []).length - D.linhas.length;
+    if (cortadas > 0) corpo.append(el("p", { class: "dt-nota" }, txp("distCortadas", cortadas, { max: MAX_LINHAS })));
+    D.nos.recomecar = el("button", { class: "btn btn-fantasma", type: "button", onclick: recomecar }, tx("distRecomecar"));
+    D.nos.repetir = el("button", { class: "btn", type: "button", onclick: () => mandar(paraRepetir(D.linhas)) }, icone("refresh"), el("span", {}));
+    D.nos.enviar = el("button", { class: "btn primario", type: "button", onclick: () => mandar(paraEnviar(D.linhas)) }, icone("send"), el("span", {}));
+    rodape.append(D.nos.recomecar, el("button", { class: "btn", type: "button", onclick: fechar }, tx("fechar2")), D.nos.repetir, D.nos.enviar);
+    dlg.replaceChildren(cab, corpo, rodape);
+    atualizar();
+  }
+
+  const curto = (s, n) => { const x = String(s).replace(/\s+/g, " "); return x.length > n ? `${x.slice(0, n - 1)}…` : x; };
+
+  const linhasDe = (s, max) => String(Math.min(max, s.split("\n").reduce((n, x) => n + Math.max(1, Math.ceil(x.length / 62)), 0)));
+
+  function montarLinha(l, i) {
+    const n = i + 1;
+    l.no = {
+      texto: el("textarea", { rows: linhasDe(l.texto, 6), "aria-label": tx("distTextoN", { n }),
+        oninput: () => { l.texto = l.no.texto.value; pintarPrevia(l); pintarRodape(); } }),
+      previa: el("p", { class: "dt-previa" }),
+      destino: el("select", { "aria-label": tx("distDestinoN", { n, texto: curto(l.texto, 60) }), onchange: () => mudarDestino(l) }),
+      estado: el("div", { class: "dt-estado" }),
+      sig: "", sigOps: "",
+    };
+    l.no.texto.value = l.texto;
+    l.no.raiz = el("li", { class: "dt-linha" }, el("span", { class: "dt-n", "aria-hidden": "true" }, String(n)),
+      el("div", { class: "dt-txt" }, l.no.texto, l.no.previa), el("div", { class: "dt-para" }, l.no.destino, l.no.estado));
+    return l.no.raiz;
+  }
+
+  function mudarDestino(l) {
+    const o = opcoes().find((x) => x.tid === l.no.destino.value);
+    escolher(l, o ? { tid: o.tid, sid: o.sid, tipo: o.tipo, insere: o.insere, nome: o.nome } : null);
+    atualizar();
+  }
+
+  /** A instrução comum aparece debaixo de cada linha que ainda vai: o que se lê na linha é o que a aba recebe. */
+  function pintarPrevia(l) {
+    const p = l.no.previa, comum = D.comum.trim();
+    const fixa = FEITAS.has(l.sit);
+    p.replaceChildren(...(fixa ? [] : [comum ? el("span", {}, `+ ${comum}`) : null,
+      viraComando(l.texto) ? el("span", { class: "dt-aviso" }, tx("distViraComando", { c: l.texto.trim()[0] })) : null].filter(Boolean)));
+    p.hidden = !p.childNodes.length;
+  }
+
+  function atualizar() {
+    if (!D?.nos || !D.linhas.length) return;
+    const abas = new Map(abasDoProjeto().filter((t) => !claudeSaiu(t)).map((t) => [t.info.tid, { sid: sidDe(t), hub: t.info.hub_id }]));
+    for (const l of D.linhas) conferirDestino(l, abas, D.hub);
+    const ops = opcoes();
+    for (const l of D.linhas) { pintarDestinoDa(l, ops); pintarEstadoDa(l); }
+    pintarRodape();
+  }
+
+  function pintarDestinoDa(l, ops) {
+    const s = l.no.destino, fixa = FEITAS.has(l.sit);
+    s.disabled = fixa || D.voo;
+    if (l.no.texto.readOnly !== fixa) { l.no.texto.readOnly = fixa; if (fixa && l.enviado) { l.no.texto.value = l.enviado; l.no.texto.rows = linhasDe(l.enviado, 10); } pintarPrevia(l); }
+    l.no.raiz.dataset.sit = l.sit;
+    const lista = l.destino && !ops.some((o) => o.tid === l.destino.tid) ? [...ops, { ...l.destino, rotulo: l.destino.nome }] : ops; // já mandada para uma aba que fechou
+    const sig = JSON.stringify(lista.map((o) => [o.tid, o.rotulo, o.tipo]));
+    if (sig !== l.no.sigOps && !(document.activeElement === s && l.destino && s.value === l.destino.tid)) { // com a lista aberta, trocar as opções a fecharia
+      l.no.sigOps = sig;
+      const grupo = (tipo) => { const x = lista.filter((o) => o.tipo === tipo); return x.length ? el("optgroup", { label: tx(tipo === "fila" ? "distGrupoFila" : "distGrupoManual") }, ...x.map((o) => el("option", { value: o.tid }, o.rotulo))) : null; };
+      s.replaceChildren(...[el("option", { value: "" }, tx("distSemDestino")), grupo("fila"), grupo("manual")].filter(Boolean));
+    }
+    s.value = l.destino?.tid || "";
+  }
+
+  const ICONE = { mandando: "send", fila: "pause", enviando: "send", entregue: "check", falhou: "x", conferir: "alert", sem_destino: "info", inserida: "terminal" };
+
+  function textoDoEstado(l) {
+    if (l.sit === "fila") {
+      const t = estado.terminais.get(l.destino?.tid);
+      return `${tx("distSit_fila")}: ${l.motivo ? tx(`filaMotivo_${l.motivo}`, { hora: t ? horaDaVolta(t.info.limite_volta_em) : "" }) : tx("distVaiJa")}`;
+    }
+    const chave = { falhou: "distFalhou", conferir: "distConferir", sem_destino: "distSem" }[l.sit];
+    return chave ? `${tx(`distSit_${l.sit}`)}: ${tx(`${chave}_${l.motivo || "erro"}`)}` : tx(`distSit_${l.sit}`);
+  }
+
+  function pintarEstadoDa(l) {
+    const manual = l.destino?.tipo === "manual" && !l.sit;
+    const sig = JSON.stringify([l.sit, l.motivo, manual, l.destino?.tid, l.destino?.insere, l.aviso, l.sit === "fila" ? textoDoEstado(l) : ""]);
+    if (sig === l.no.sig) return;
+    l.no.sig = sig;
+    const botao = (rot, ic, fn) => el("button", { class: "btn btn-sm", type: "button", onclick: fn }, icone(ic), rot);
+    const ir = () => botao(tx("distIrAba"), "arrow-right", () => { const t = estado.terminais.get(l.destino?.tid); dlg.close(); if (t) focarTerminalDe(t); });
+    const nos = [];
+    if (l.sit) nos.push(el("p", { class: "dt-sit" }, icone(ICONE[l.sit] || "info"), el("span", {}, textoDoEstado(l))));
+    if (manual) {
+      nos.push(el("p", { class: "dt-sit" }, icone("info"), el("span", {}, l.aviso ? tx(`distInserir_${l.aviso}`) : tx(l.destino.insere ? "distManualInsere" : "distManualCopia"))));
+      if (l.destino.insere) nos.push(botao(tx("distInserir"), "terminal", () => inserir(l)));
+      nos.push(botao(tx("copiar"), "copy", () => copiar(compor(l.texto, D.comum), tx("copiado"))));
+    }
+    if (l.sit === "fila") nos.push(botao(tx("distTirar"), "x", () => cancelar(l)));
+    if ((l.sit === "conferir" || l.sit === "inserida") && estado.terminais.has(l.destino?.tid)) nos.push(ir());
+    l.no.estado.replaceChildren(...nos);
+  }
+
+  function pintarRodape() {
+    if (!D.nos.enviar) return;
+    const n = contar(D.linhas), vai = paraEnviar(D.linhas).length, rep = paraRepetir(D.linhas).length;
+    const partes = [["entregue", "distN_entregue"], ["espera", "distN_espera"], ["falhou", "distN_falhou"], ["conferir", "distN_conferir"], ["inserida", "distN_inserida"]]
+      .filter(([k]) => n[k]).map(([k, c]) => txp(c, n[k]));
+    const txt = partes.length ? partes.join(" · ") : opcoes().length ? tx("distN_destino", { n: n.destino, total: n.total }) : tx("distSemAbas");
+    if (D.nos.resumo.textContent !== txt) D.nos.resumo.textContent = txt;
+    D.nos.enviar.disabled = !vai || D.voo;
+    D.nos.enviar.lastChild.textContent = vai ? txp("distEnviar", vai) : tx("distEnviarNada");
+    const focoNoRepetir = document.activeElement === D.nos.repetir && !rep;
+    D.nos.repetir.hidden = !rep;
+    D.nos.repetir.disabled = D.voo;
+    D.nos.repetir.lastChild.textContent = txp("distRepetir", rep);
+    D.nos.recomecar.hidden = !jaFoi(D) || n.espera > 0;
+    if (focoNoRepetir) dlg.querySelector(".dlg-cabecalho button")?.focus(); // o botão sumiu com o foco nele
+  }
+
+  function recomecar() {
+    if (D.chave) memoria.delete(D.chave);
+    usarLista();
+    pintar();
+    dlg.querySelector(".dt-linha select")?.focus();
+  }
+
+  // ---- envio ---------------------------------------------------------------------------------------
+  const espera = (ms) => new Promise((ok) => setTimeout(ok, ms));
+
+  async function mandar(linhas) {
+    const d = D;
+    if (!linhas.length || d.voo) return;
+    d.voo = true;
+    if (d.chave) { memoria.set(d.chave, d); while (memoria.size > 20) memoria.delete(memoria.keys().next().value); }
+    const corpo = pedido(d.hub, linhas, d.comum, Compositor.novaChave);
+    atualizar();
+    try {
+      receber(linhas, (await api("POST", "/api/distribuir", corpo)).linhas);
+    } catch (e) {
+      if (e.status >= 400 && e.status < 500) for (const l of linhas) aplicar(l, { situacao: "falhou", motivo: "recusada" });
+      else await perguntar(linhas); // sem resposta: pode ter chegado. O servidor diz, pela chave de cada linha
+    }
+    d.voo = false;
+    if (D === d) { atualizar(); agendar(); }
+    sincronizarTerminais().catch(() => {});
+  }
+
+  function receber(linhas, respostas) {
+    const por = new Map((respostas || []).map((r) => [r.chave, r]));
+    for (const l of linhas) if (por.has(l.chave)) aplicar(l, por.get(l.chave));
+  }
+
+  const situacaoDe = async (linhas) => (await api("POST", "/api/distribuir/situacao", { chaves: linhas.map((l) => l.chave) })).linhas;
+
+  async function perguntar(linhas) {
+    for (let i = 0; i < 3; i++) {
+      await espera(700);
+      try { receber(linhas, await situacaoDe(linhas)); return; } catch { /* servidor ainda fora */ }
+    }
+    for (const l of linhas) { l.sit = "conferir"; l.motivo = "sem_resposta"; }
+  }
+
+  /** Só com a janela aberta e enquanto houver o que acompanhar. */
+  function agendar(ms = POLL_MS) {
+    clearTimeout(timer);
+    timer = 0;
+    const d = D;
+    const abertas = () => d.linhas.filter((l) => l.chave && (l.sit === "fila" || l.sit === "enviando" || l.sit === "conferir"));
+    if (!dlg?.open || !abertas().length) return;
+    timer = setTimeout(async () => {
+      const linhas = abertas();
+      if (!d.voo && linhas.length) {
+        try { const r = await situacaoDe(linhas); if (!d.voo) receber(linhas.filter((l) => l.chave), r); } catch { /* tenta na próxima */ }
+      }
+      if (D === d && dlg.open) { atualizar(); agendar(); }
+    }, ms);
+  }
+
+  async function cancelar(l) {
+    try { aplicar(l, await api("DELETE", `/api/distribuir/${l.chave}`)); } catch (e) { toast(e.message, "erro"); }
+    atualizar();
+    l.no.destino.focus();
+  }
+
+  async function inserir(l) {
+    const t = estado.terminais.get(l.destino.tid);
+    // sem a colagem entre marcas ligada no terminal, cada quebra de linha seria um Enter
+    if (!t?.term.modes?.bracketedPasteMode) l.aviso = "abrindo";
+    else {
+      const enviado = compor(l.texto, D.comum);
+      try {
+        const r = await api("POST", "/api/distribuir/inserir", { hub_id: D.hub, tid: l.destino.tid, texto: enviado });
+        l.aviso = r.ok ? null : r.motivo;
+        if (r.ok) Object.assign(l, { sit: "inserida", enviado });
+      } catch (e) { if (e.status >= 400 && e.status < 500) l.aviso = "erro"; else Object.assign(l, { sit: "conferir", motivo: "sem_resposta", enviado }); }
+    }
+    atualizar();
+  }
+
+  raiz.Distribuir = {
+    puro, abrir, daAba, botaoDaMensagem,
+    aoSincronizar: () => { if (dlg?.open && !D?.voo) atualizar(); },
+    acoesPaleta: () => {
+      const t = estado.terminais.get(estado.abaAtiva);
+      if (!t || t.info.modo === "shell" || t.info.hub_id == null) return [];
+      return [{ rotulo: tx("distPaleta"), icone: "columns3", busca: tx("distPaletaBusca"), acao: () => daAba(t) }];
+    },
+  };
+})(typeof window === "undefined" ? globalThis : window);
