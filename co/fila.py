@@ -45,7 +45,9 @@ CONFIRMAR_S = 20.0        # ainda sem confirmação: retida
 COMANDO_S = 2.0           # /comando, !bash e #memória não abrem turno: contam como entregues depois disto
 DIAS_GUARDA = 30
 MAX_FINS = 1000           # quantas mensagens com chave ainda se sabe como acabaram (em memória)
+MAX_TIRADAS = 20          # as últimas que o usuário tirou, inteiras: o "Desfazer" do aviso traz de volta (em memória)
 RE_CHAVE = r"^[A-Za-z0-9-]{8,64}$"
+RE_CHAVE_RESPOSTA = re.compile(r"as-[0-9]{1,12}-[0-9a-f]{16}-[0-9a-f]{8}")  # a resposta de um cartão: cartão, pergunta e envio
 # diálogo na tela: cauda curta (a do ferramental é longa e "erra para o lado seguro", o que aqui prenderia a fila)
 CAUDA_DIALOGO = 900
 
@@ -75,6 +77,11 @@ def colagem(texto: str) -> str:
     return "\x1b[200~" + texto.replace("\n", "\r") + "\x1b[201~"
 
 
+def pergunta_da_chave(chave: str | None) -> str | None:
+    """O começo da chave que diz o cartão e a pergunta. None: não é a resposta de um cartão."""
+    return chave.rpartition("-")[0] if chave and RE_CHAVE_RESPOSTA.fullmatch(chave) else None
+
+
 def eh_comando(texto: str) -> bool:
     return texto.lstrip()[:1] in ("/", "!", "#")
 
@@ -87,6 +94,7 @@ class Fila:
         self.livre_desde: dict[str, float] = {}
         self.envios: dict[int, dict[str, Any]] = {}  # id → {marca, em, reenter}: só da mensagem "enviando"
         self.fins: OrderedDict[str, dict[str, Any]] = OrderedDict()  # chave → {situacao, tid}
+        self.tiradas: OrderedDict[int, dict[str, Any]] = OrderedDict()  # id → a linha como estava
         self.ao_chegar: Callable[[dict[str, Any], bool], None] | None = None  # a mensagem com chave saiu para o agente; ele confirmou? (co/torre.py)
         self._trava = threading.RLock()
         self._acordar = threading.Event()
@@ -107,7 +115,18 @@ class Fila:
         return self._rows("SELECT id, texto, criada_em, situacao, motivo, de, validade FROM fila_mensagens WHERE tid = ? ORDER BY id", (tid,))
 
     def resumo(self, tid: str) -> list[dict[str, Any]]:
-        return [{**m, "texto": m["texto"][:PREVIA], "cortada": len(m["texto"]) > PREVIA} for m in self.da_aba(tid)]
+        """`assunto`: o cartão que esta mensagem responde (None = não é resposta de cartão)."""
+        chaves = {m["id"]: pergunta_da_chave(m["chave"]) for m in self._rows("SELECT id, chave FROM fila_mensagens WHERE tid = ? AND chave IS NOT NULL", (tid,))}
+        return [{**m, "texto": m["texto"][:PREVIA], "cortada": len(m["texto"]) > PREVIA,
+                 "assunto": int(p.split("-")[1]) if (p := chaves.get(m["id"])) else None} for m in self.da_aba(tid)]
+
+    def _ja_respondida(self, chave: str | None) -> bool:
+        """A mesma pergunta já tem uma resposta na fila de uma aba aberta. Chamar com a trava."""
+        pergunta = pergunta_da_chave(chave)
+        if pergunta is None:
+            return False
+        vivas = {x.tid for x in self.app.state.terminais.listar() if not x.encerrado}
+        return any(m["tid"] in vivas for m in self._rows("SELECT tid FROM fila_mensagens WHERE substr(chave, 1, ?) = ?", (len(pergunta) + 1, pergunta + "-")))
 
     def por_chave(self, chave: str | None) -> dict[str, Any] | None:
         """O que houve com a mensagem desta chave: a linha dela, ou como acabou. None = nunca chegou (ou é antiga demais)."""
@@ -148,6 +167,8 @@ class Fila:
             if ja is not None:
                 return {"id": ja["id"], "na_frente": 0, "repetida": True}
             term = self._term(tid)
+            if self._ja_respondida(chave):  # uma pergunta, uma resposta na fila: para mudar, Editar ou Tirar
+                raise HTTPException(409, M("assunto.ja_na_fila"))
             if len(self.da_aba(tid)) >= MAX_POR_ABA:
                 raise HTTPException(409, M("fila.cheia", n=MAX_POR_ABA))
             conn = self.st().conn
@@ -178,15 +199,41 @@ class Fila:
         self.tirar(m["tid"], mid)
         return m["tid"]
 
-    def tirar(self, tid: str, mid: int) -> None:
+    def tirar(self, tid: str, mid: int, guardar: bool = False) -> None:
+        """`guardar`: foi o usuário, que pode se arrepender (`voltar`)."""
         with self._trava:
             m = self._linha(mid)
+            inteira = self.st()._one("SELECT * FROM fila_mensagens WHERE id = ?", (mid,)) if guardar else None
             if m is None or not self._exec("DELETE FROM fila_mensagens WHERE id = ? AND tid = ?", (mid, tid)):
                 raise HTTPException(404, M("fila.nao_encontrada"))
             self._fim(m, INCERTA if m["situacao"] == "enviando" or m["motivo"] == SEM_CONFIRMACAO else REMOVIDA)
             self.envios.pop(mid, None)
+            if inteira:
+                self.tiradas[mid] = dict(inteira)
+                while len(self.tiradas) > MAX_TIRADAS:
+                    self.tiradas.popitem(last=False)
         self.publicar(tid)
         self.acordar()  # se era a retida da frente, a próxima pode ir
+
+    def voltar(self, tid: str, mid: int) -> None:
+        """Desfaz um `tirar` do usuário: a mesma mensagem, no lugar e na situação em que estava. A que já tinha ido para o
+        terminal volta como não confirmada, e não sai sozinha."""
+        with self._trava:
+            m = self.tiradas.get(mid)
+            if m is None or m["tid"] != tid:
+                raise HTTPException(404, M("fila.sem_volta"))
+            self._term(tid)
+            if self._ja_respondida(m["chave"]):
+                raise HTTPException(409, M("assunto.ja_na_fila"))
+            if m["situacao"] == "enviando":
+                m = {**m, "situacao": "retida", "motivo": SEM_CONFIRMACAO}
+            self._exec(f"INSERT INTO fila_mensagens ({', '.join(m)}) VALUES ({', '.join('?' * len(m))})", tuple(m.values()))
+            if m["chave"]:
+                self.fins.pop(m["chave"], None)
+                self._exec("UPDATE distribuicoes SET situacao = NULL WHERE chave = ?", (m["chave"],))
+            del self.tiradas[mid]
+        self.publicar(tid)
+        self.acordar()
 
     def esquecer_aba(self, tid: str) -> None:
         """Aba fechada pelo usuário: as mensagens dele ficam guardadas com a conversa e voltam, retidas, se ela for
@@ -447,7 +494,12 @@ def registrar(app: Any, st: Callable[[], Any], g: Any) -> Fila:
 
     @app.delete("/api/terminais/{tid}/fila/{mid}")
     def tirar_da_fila(tid: str, mid: int) -> dict[str, bool]:
-        fila.tirar(tid, mid)
+        fila.tirar(tid, mid, guardar=True)
+        return {"ok": True}
+
+    @app.post("/api/terminais/{tid}/fila/{mid}/voltar")
+    def voltar_para_a_fila(tid: str, mid: int) -> dict[str, bool]:
+        fila.voltar(tid, mid)
         return {"ok": True}
 
     @app.post("/api/terminais/{tid}/fila/{mid}/agora")

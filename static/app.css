@@ -2859,15 +2859,25 @@ body.tun-ligando, body.tun-ligando * { cursor: crosshair !important; user-select
 @container painel (max-width: 980px) { .ps-dist-n { display: none; } .ps-dist-c { display: inline; } }
 /* o nome do botão é o último a sair: no estreito some o da fila, e só quando os dois estão ali */
 @container painel (max-width: 600px) { .ps-fila, .ps-dist { padding: 0 6px; } .ps-fila:has(+ .ps-dist) .ps-fila-rot { display: none; } }
-@container painel (max-width: 400px) { .ps-fila + .ps-dist .ps-dist-rot { display: none; } } /* senão o estado da aba não cabe */
-@container painel (max-width: 320px) { .ps-dist-rot, .ps-fila-rot { display: none; } }
+/* degraus medidos (encaixarPasse, em app.js): cada um só entra se, sem ele, o estado da aba não couber inteiro; o 1, se faltar lugar a um campo */
+.passe[data-aperto~="1"] .ps-dist-n { display: none; }
+.passe[data-aperto~="1"] .ps-dist-c { display: inline; }
+.passe[data-aperto~="2"] .ps-sec, .passe[data-aperto~="3"] .ps-sec2, .passe[data-aperto~="4"] .ps-fila-rot, .passe[data-aperto~="5"] .ps-dist-rot,
+.passe[data-aperto~="6"] .ps-painel, .passe[data-aperto~="7"] .ps-chat span, .passe[data-aperto~="8"] .ps-porta { display: none; }
+.passe[data-aperto~="7"] :is(.ps-fila, .ps-dist, .ps-chat, .ps-acoes) { padding-inline: 4px; }
+.passe[data-aperto~="8"] .ps-status { padding-inline: 4px; }
+.passe[data-aperto~="8"] .ps-acoes { gap: 0; }
+.ps-segs.medindo > * { flex: none; }
+.ps-fora { display: none; }
 .pt-fila { flex: none; color: var(--texto-2); font-size: var(--fs-xs); }
 .fila-pop { width: min(440px, calc(100vw - 16px)); }
 .fila-pop .cmp-fila-cab { padding: 10px 6px 8px 12px; gap: var(--e-2); color: var(--texto); }
 .fila-pop h2 { flex: 1; display: flex; align-items: center; gap: 6px; margin: 0; font-size: var(--fs-md); font-weight: 600; letter-spacing: 0; }
 .fila-pop-lista { flex: 1; min-height: 0; overflow-y: auto; }
 .fila-pop .cmp-fila-item { flex-wrap: wrap; height: auto; padding: var(--e-2) 8px 6px 12px; background: none; border: 0; border-top: 1px solid var(--borda); border-radius: 0; }
-.fila-pop .cmp-fila-txt { flex: 1 1 calc(100% - 40px); white-space: normal; overflow-wrap: anywhere; font: var(--fs-md)/1.45 var(--fonte); }
+.fila-pop .cmp-fila-n { align-self: flex-start; margin-top: 3px; }
+/* o texto inteiro; o muito longo rola nele mesmo, e os botões da linha continuam à vista */
+.fila-pop .cmp-fila-txt { flex: 1 1 calc(100% - 40px); max-height: min(32vh, 240px); overflow-y: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: var(--fs-md)/1.45 var(--fonte); }
 .fila-pop .cmp-fila-mot { flex: 1 1 120px; max-width: none; padding-left: 14px; }
 .fila-pop .cmp-fila-item > .cmp-fila-ac:first-of-type { margin-left: auto; }
 
@@ -2902,6 +2912,12 @@ body.tun-ligando, body.tun-ligando * { cursor: crosshair !important; user-select
 .cmp-item-aba .cmp-item-sub { flex: 0 0 auto; max-width: 24%; }
 /* estreito: o nome inteiro em cima, Projeto e agente embaixo */
 @container painel (max-width: 480px) { .cmp-item-aba { flex-wrap: wrap; row-gap: 0; padding-block: 4px; } .cmp-item-aba .cmp-item-rot { flex-basis: calc(100% - 32px); } .cmp-item-aba .cmp-item-proj { flex: 1 1 40%; padding-left: 22px; } .cmp-item-aba .cmp-item-sub { max-width: 45%; } }
+.cmp-item[role="button"]:focus, .cmp-item-cb:focus-within { background: var(--sup-3); outline: none; }
+.cmp-item[role="button"]:focus-visible, .cmp-item-cb:has(input:focus-visible) { box-shadow: inset 0 0 0 2px var(--foco); }
+.cmp-item-cb input:focus-visible, .cmp-pop:focus { outline: none; } /* o anel é o da linha inteira */
+.cmp-destino-n { display: none; font: 600 var(--fs-xs)/1 var(--mono); font-variant-numeric: tabular-nums; }
+@container (max-width: 560px) { .cmp-destino-n { display: inline; } }
+@media (forced-colors: active) { .cmp-item[role="button"]:focus-visible, .cmp-item-cb:has(input:focus-visible) { outline: 2px solid Highlight; outline-offset: -2px; } }
 .cmp-destino .cmp-seta { width: 11px; height: 11px; color: var(--texto-3); }
 .cmp-item-acao { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; background: none; border: none; border-radius: var(--raio-xs); color: var(--texto-3); opacity: 0; }
 .cmp-item:hover .cmp-item-acao, .cmp-item.sel .cmp-item-acao { opacity: 1; }

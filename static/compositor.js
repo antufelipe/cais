@@ -57,7 +57,7 @@ const Compositor = (() => {
       class: "cmp-texto", rows: "1", spellcheck: "false", autocomplete: "off",
       "aria-label": tx("cmpRotulo"),
     });
-    const pop = el("div", { class: "cmp-pop", role: "listbox", hidden: true });
+    const pop = el("div", { class: "cmp-pop", role: "listbox", tabindex: "-1", hidden: true });
     const fila = el("div", { class: "cmp-fila", hidden: true, "aria-live": "polite" });
     const dica = el("span", { class: "cmp-dica" });
     const destino = el("button", { class: "cmp-btn cmp-destino", type: "button", title: tx("cmpDestinoTitulo") });
@@ -85,6 +85,17 @@ const Compositor = (() => {
     texto.addEventListener("keydown", (ev) => teclas(t, ev));
     texto.addEventListener("paste", (ev) => colar(t, ev));
     texto.addEventListener("blur", () => setTimeout(() => { if (!t.cmp.raiz.contains(document.activeElement)) fecharPop(t); }, 150));
+    texto.addEventListener("focus", () => { if (t.cmp.popTipo === "destino") fecharPop(t); });
+    raiz.addEventListener("focusout", () => setTimeout(() => { if (t.cmp.popTipo === "destino" && document.hasFocus() && !raiz.contains(document.activeElement)) fecharPop(t); }, 150));
+    raiz.addEventListener("keydown", (ev) => {
+      if (t.cmp.popTipo === "destino" && pop.contains(ev.target)) teclasDoDestino(t, ev);
+      if (ev.key !== "Escape" || ev.defaultPrevented || pop.hidden || ev.target === texto) return;
+      ev.preventDefault();
+      ev.stopPropagation();
+      const b = raiz.querySelector('.cmp-barra [aria-expanded="true"]') || texto;
+      fecharPop(t);
+      b.focus();
+    });
     bEnviar.addEventListener("click", () => { if (podeParar(t)) Chat.esc(t); else enviar(t, { agora: false }); });
     bModo.addEventListener("click", () => { if (!dialogoAberto(t)) tecla(t, "\x1b[Z"); });
     ligarBotaoMenu(bModelo, () => ({ titulo: tx("cmpModeloTitulo"), itens: itensModelo(t) }));
@@ -530,25 +541,44 @@ const Compositor = (() => {
   /** O resumo da aba só traz o começo do texto. null: já não está na fila. */
   const textoInteiro = async (t, m) => ((await acaoDaFila(t, "GET", "")) || []).find((y) => y.id === m.id)?.texto ?? null;
 
+  /** "Tirar" da fila: sai de vez, com um aviso que desfaz. Desfeita, volta a mesma mensagem, no lugar em que estava. */
+  const DESFAZER_MS = 60000; // depois disto Ctrl+Z não traz de volta uma mensagem que sairia sozinha para o agente
+  async function tirarDaFila(t, m) {
+    if (!await acaoDaFila(t, "DELETE", `/${m.id}`)) return;
+    const voltar = async () => {
+      await api("POST", `/api/terminais/${encodeURIComponent(t.info.tid)}/fila/${m.id}/voltar`);
+      sincronizarTerminais().catch(() => {});
+    };
+    const p = t.info.hub_id == null ? null : pilhaDoHub(t.info.hub_id);
+    const entrada = p && registrarDesfazer(t.info.hub_id, { rotulo: tx("filaDesfazerRotulo"), desfazer: voltar });
+    if (entrada) setTimeout(() => { const i = p.desfazer.indexOf(entrada); if (i >= 0) p.desfazer.splice(i, 1); dispensarToastsDe(entrada); }, DESFAZER_MS);
+    const texto = m.texto.replace(/\s+/g, " ").trim();
+    toast(tx("filaTirada"), "info", { duracao: 10000, sub: texto.length > 80 ? `${texto.slice(0, 80)}…` : texto,
+      acao: entrada ? acaoDesfazer(entrada) : { rotulo: tx("desfazer"), icone: "undo", fn: voltar } });
+  }
+
   /** A fila da aba (compositor, cabeçalho e Modo Torre usam a mesma lista). `editar(texto)`: para onde vai o texto ao editar.
-   *  `itens`: só estas, quando o resto já está à vista noutro cartão. */
-  function linhasDaFila(t, editar, itens = t.info.fila || []) {
+   *  `itens`: só estas, quando o resto já está à vista noutro cartão. `doCartao(m)`: num cartão da Torre, o campo dele para
+   *  onde vai o texto desta, tanto em Editar como em Tirar (null = não é dali). */
+  function linhasDaFila(t, editar, itens = t.info.fila || [], doCartao = null) {
     if (!itens.length) return [];
     const retidas = itens.some((m) => m.situacao === "retida");
     const linhas = itens.map((m, i) => {
       const enviando = m.situacao === "enviando";
       const botao = (rot, fn, classe = "", dica) => el("button", { class: `cmp-fila-ac ${classe}`.trim(), type: "button", disabled: enviando, title: dica, onclick: fn }, rot);
+      const para = m.de ? null : doCartao ? doCartao(m) : editar;
+      const levar = async () => {
+        const texto = await textoInteiro(t, m); // antes de tirar: depois não há mais de onde ler
+        if (texto != null && await acaoDaFila(t, "DELETE", `/${m.id}`)) para(texto);
+      };
       return el("div", { class: "cmp-fila-item", "data-situacao": m.situacao },
         el("span", { class: "cmp-fila-n" }, String(i + 1)),
         m.de ? el("span", { class: "cmp-fila-de", title: tx("filaDeBot") }, icone("plug")) : null,
         el("span", { class: "cmp-fila-txt", title: m.texto }, m.texto.replace(/\s+/g, " ") + (m.cortada ? "…" : "")),
         i === 0 || m.situacao !== "espera" ? el("span", { class: "cmp-fila-mot" }, motivoDaFila(t, m)) : null,
         botao(tx("filaEnviarJa"), () => acaoDaFila(t, "POST", `/${m.id}/agora`), "", tx("filaEnviarJaDica")),
-        editar && !m.de ? botao(tx("filaEditar"), async () => {
-          const texto = await textoInteiro(t, m);
-          if (texto != null && await acaoDaFila(t, "DELETE", `/${m.id}`)) editar(texto);
-        }) : null,
-        botao(tx("filaTirar"), () => acaoDaFila(t, "DELETE", `/${m.id}`), "perigo"));
+        para ? botao(tx("filaEditar"), levar) : null,
+        para && doCartao ? botao(tx("filaTirar"), levar, "", tx("twTirarDica")) : botao(tx("filaTirar"), () => tirarDaFila(t, m), "perigo"));
     });
     return [
       el("div", { class: "cmp-fila-cab" }, el("span", {}, tx("cmpFilaCab", { n: itens.length })),
@@ -584,13 +614,13 @@ const Compositor = (() => {
 
   // ---- a fila com a aba no terminal: "1 na fila" no cabeçalho, e a lista num painel por cima ----------
   // Por cima, e não embaixo do terminal: abrir espaço mudaria a altura dele a cada mensagem que entra e sai.
-  let popFila = null; // { no, tid, sig }
+  let popFila = null; // { no, tid, sig, textos: id → o texto inteiro das longas }
 
   function botaoDaFila(t) {
     const n = (t.info.fila || []).length;
     if (!n || Chat.ligado(t)) return null; // no Chat a lista já está em cima da caixa
     const rot = txp("filaN", n);
-    return el("button", { class: "btn btn-sm ps-fila", type: "button", title: tx("filaVerDica"), "aria-haspopup": "dialog", "aria-label": `${rot}. ${tx("filaVerDica")}`,
+    return el("button", { class: "btn btn-sm ps-fila", type: "button", title: tx("filaVerDica"), "aria-haspopup": "dialog", "aria-expanded": popFila?.tid === t.info.tid ? "true" : "false", "aria-label": `${rot}. ${tx("filaVerDica")}`,
       onclick: () => { if (popFila?.tid === t.info.tid) fecharPopFila(); else abrirPopFila(t); } }, icone("inbox"), el("span", { class: "ps-fila-n" }, String(n)), el("span", { class: "ps-fila-rot" }, tx("filaNaFila")));
   }
 
@@ -601,7 +631,9 @@ const Compositor = (() => {
     const no = el("div", { class: "tun-pop fila-pop", role: "dialog", "aria-modal": "false", "aria-labelledby": "fila-pop-titulo", tabindex: "-1" });
     no.addEventListener("keydown", (ev) => teclasDoPop(ev, fecharPopFila));
     document.body.append(no);
-    popFila = { no, tid: t.info.tid, sig: "" };
+    popFila = { no, tid: t.info.tid, sig: "", textos: new Map() };
+    t.passe.querySelector(".ps-fila")?.setAttribute("aria-expanded", "true");
+    obsPopFila.observe(no);
     pintarPopFila(t);
     no.focus({ preventScroll: true });
   }
@@ -620,23 +652,54 @@ const Compositor = (() => {
     cab.firstChild.replaceWith(el("h2", { id: "fila-pop-titulo" }, tx("filaPopTitulo"), el("span", { class: "contador" }, String(itens.length))));
     cab.append(el("button", { class: "btn-icone btn-icone-sm", type: "button", "aria-label": tx("fechar2"), title: tx("fechar2"), onclick: () => fecharPopFila() }, icone("x")));
     no.replaceChildren(cab, el("div", { class: "fila-pop-lista" }, ...linhas));
-    encaixarPop(no, t.passe.querySelector(".ps-fila") || t.passe);
+    porInteiro(itens);
+    encaixarFila();
+    buscarInteiros(t, itens);
     if (dentro && !no.contains(document.activeElement)) no.focus({ preventScroll: true });
   }
+
+  /** No painel o texto é inteiro, com as quebras de linha. O das longas vem à parte: o resumo da aba só traz o começo. */
+  function porInteiro(itens) {
+    const nos = popFila.no.querySelectorAll(".cmp-fila-txt");
+    itens.forEach((m, i) => {
+      const inteiro = m.cortada ? popFila.textos.get(m.id) : m.texto;
+      nos[i].title = "";
+      if (inteiro != null) nos[i].textContent = inteiro;
+    });
+  }
+  async function buscarInteiros(t, itens) {
+    const p = popFila;
+    if (!itens.some((m) => m.cortada && !p.textos.get(m.id)?.startsWith(m.texto))) return;
+    const todas = await acaoSemAviso(t);
+    if (popFila !== p || !todas) return;
+    for (const m of todas) p.textos.set(m.id, m.texto);
+    const agora = t.info.fila || [];
+    if (p.no.querySelectorAll(".cmp-fila-txt").length === agora.length) porInteiro(agora);
+    encaixarFila();
+  }
+  const acaoSemAviso = (t) => api("GET", `/api/terminais/${encodeURIComponent(t.info.tid)}/fila`).catch(() => null);
 
   function fecharPopFila(foco = true) {
     const p = popFila;
     if (!p) return;
     popFila = null;
+    obsPopFila.unobserve(p.no);
     p.no.remove();
     const t = estado.terminais.get(p.tid);
+    t?.passe.querySelector(".ps-fila")?.setAttribute("aria-expanded", "false");
     if (!foco || !t) return;
     const b = (t.info.fila || []).length && !Chat.ligado(t) && t.passe.querySelector(".ps-fila");
     if (b) b.focus({ preventScroll: true });
     else if (!Chat.ligado(t)) focarTerminalDe(t); // saiu a última: o botão vai sumir com ela
   }
   document.addEventListener("pointerdown", (ev) => { if (popFila && !ev.target.closest?.(".fila-pop, .ps-fila, .menu, dialog")) fecharPopFila(false); }, true);
-  window.addEventListener("resize", () => { const t = popFila && estado.terminais.get(popFila.tid); if (t) encaixarPop(popFila.no, t.passe.querySelector(".ps-fila") || t.passe); });
+  /** O painel fica junto do botão. `passe`: só se for deste cabeçalho, que acabou de mudar de largura. */
+  function encaixarFila(passe) {
+    const t = popFila && estado.terminais.get(popFila.tid);
+    if (t && (!passe || passe === t.passe)) encaixarPop(popFila.no, t.passe.querySelector(".ps-fila") || t.passe);
+  }
+  const obsPopFila = new ResizeObserver(() => encaixarFila()); // a largura dele acompanha a da janela, um passo depois do "resize"
+  window.addEventListener("resize", () => encaixarFila());
 
   // ---- histórico ----------------------------------------------------------------------------------
   function guardarHistorico(texto) {
@@ -743,7 +806,9 @@ const Compositor = (() => {
   function abrirPop(t, tipo, itens, { cab = null, rodape = null } = {}) {
     const c = t.cmp;
     c.popTipo = tipo;
-    c.itens = itens.filter((x) => x.escolher);
+    c.pop.setAttribute("role", tipo === "destino" ? "dialog" : "listbox");
+    if (tipo === "destino") c.pop.setAttribute("aria-label", tx("cmpDestinoTitulo")); else c.pop.removeAttribute("aria-label");
+    c.itens = tipo === "destino" ? [] : itens.filter((x) => x.escolher); // no destino o foco entra na lista
     c.sel = c.itens.length ? 0 : -1;
     c.pop.replaceChildren();
     c.pop.dataset.tipo = tipo;
@@ -941,10 +1006,20 @@ const Compositor = (() => {
       rot = tx("cmpDestinoOGrupo", { n: g ? membrosVivos(g).length : 1 });
     } else if (c.destinoModo === "lista") rot = txp("cmpDestinoLista", c.destinoTids.length);
     else rot = tx("cmpDestinoEstaAba");
-    c.destino.replaceChildren(icone("tunel"), el("span", {}, tx("cmpDestinoPara", { destino: rot })), icone("chevron-down", "ic cmp-seta"));
+    const quantas = c.destinoModo === "aba" ? null : alvos(t).length; // no estreito o texto sai e fica o número
+    c.destino.replaceChildren(icone("tunel"), el("span", {}, tx("cmpDestinoPara", { destino: rot })), ...(quantas ? [el("b", { class: "cmp-destino-n", "aria-hidden": "true" }, String(quantas))] : []), icone("chevron-down", "ic cmp-seta"));
     c.destino.classList.toggle("multi", c.destinoModo !== "aba");
     c.destino.title = `${tx("cmpDestinoTitulo")}\n${tx("cmpDestinoPara", { destino: rot })}`;
     c.destino.setAttribute("aria-label", c.destino.title.replace("\n", ". "));
+  }
+
+  /** Setas andam por tudo (Home e End, às pontas), Espaço e Enter marcam, Tab vai da lista ao botão de usar e volta. */
+  function teclasDoDestino(t, ev) {
+    const lista = [...t.cmp.pop.querySelectorAll(".cmp-pop-lista [role=button], .cmp-pop-lista input")], usar = t.cmp.pop.querySelector(".cmp-pop-rodape button");
+    const todos = [...lista, usar], i = todos.indexOf(document.activeElement);
+    const ir = { ArrowDown: todos[(i + 1) % todos.length], ArrowUp: todos.at(i > 0 ? i - 1 : -1), Home: lista[0], End: lista.at(-1),
+      Tab: document.activeElement === usar ? lista.find((x) => x.checked) || lista[0] : usar }[ev.key];
+    if (ir) { ev.preventDefault(); ir.focus(); } else if (ev.key === "Enter" && ev.target.type === "checkbox") { ev.preventDefault(); ev.target.click(); }
   }
 
   function abrirDestino(t) {
@@ -956,6 +1031,11 @@ const Compositor = (() => {
       item(tx("cmpDestinoAba"), tx("cmpDestinoAbaSub"), () => escolher("aba")),
       nGrupo > 1 ? item(tx("cmpDestinoGrupo", { n: nGrupo }), g?.nome || "", () => escolher("grupo")) : null,
     ].filter(Boolean);
+    for (const { no, escolher: usar } of itens) {
+      no.setAttribute("role", "button");
+      no.tabIndex = 0;
+      no.addEventListener("keydown", (ev) => { if (ev.key === "Enter" || ev.key === " ") { ev.preventDefault(); usar(); } });
+    }
     const marcadas = new Set(c.destinoModo === "lista" ? c.destinoTids : [t.info.tid]);
     const caixas = [];
     // as do mesmo Projeto primeiro, e o Projeto escrito em todas: o título sozinho não diz de onde a aba é
@@ -982,6 +1062,7 @@ const Compositor = (() => {
       cab: el("div", { class: "cmp-pop-cab" }, icone("tunel"), tx("cmpDestinoCab")),
       rodape: el("div", { class: "cmp-pop-rodape" }, ok),
     });
+    (c.destinoModo === "lista" && caixas.find((x) => x.checked) || itens[c.destinoModo === "grupo" && nGrupo > 1 ? 1 : 0].no).focus();
   }
 
   // opções
@@ -1012,7 +1093,7 @@ const Compositor = (() => {
   }
 
   return { carregar, montar, aplicarVisivel, focar, visivel, aoAtualizar, receberAnexo, aoFechar, salvar, tecla, livre, comando, preencher,
-    dialogoAberto, linhasDaFila, motivoDaFila, botaoDaFila, textoInteiro, fecharFila: (fica) => { if (popFila && popFila.tid !== fica) fecharPopFila(false); }, novaChave, pintar: pintarDica, retraduzir: (t) => { if (t.cmp) { delete t.cmp.bEnviar.dataset.parar; pintarDestino(t); pintarDica(t); } }, alternarChat: (t, forcar) => Chat.alternar(t, forcar),
+    dialogoAberto, linhasDaFila, motivoDaFila, botaoDaFila, encaixarFila, textoInteiro, fecharFila: (fica) => { if (popFila && popFila.tid !== fica) fecharPopFila(false); }, novaChave, pintar: pintarDica, retraduzir: (t) => { if (t.cmp) { delete t.cmp.bEnviar.dataset.parar; pintarDestino(t); pintarDica(t); } }, alternarChat: (t, forcar) => Chat.alternar(t, forcar),
     get prefs() { return prefs; }, get carregado() { return carregado; } };
 })();
 

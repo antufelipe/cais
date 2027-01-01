@@ -489,7 +489,7 @@ class EntregaAutomaticaTests(BaseTunel):
         term = self.app.state.terminais.obter(self.b)
         with mock.patch.object(ferramental, "dialogo_na_tela", return_value="confianca"), mock.patch.object(tunel, "AUTO_TENTATIVAS", 3):
             m = self.enviar(self.a, "oi", para=self.b).json()
-            time.sleep(0.3)
+            time.sleep(1.2)  # as três tentativas têm de acabar com a pergunta ainda na tela, mesmo com a máquina ocupada
             r = self.cli.post(f"/api/tunel/mensagens/{m['id']}/entregar")
         self.assertEqual((r.status_code, term.proc.escrito), (409, []), r.text)
         self.assertIn("pergunta aberta", r.json()["detail"])

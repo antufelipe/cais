@@ -18,7 +18,7 @@ Open it with the **Tower** button at the top right or **Ctrl+Shift+L**. **Esc** 
 
 A permission can also be answered in the terminal. The first answer wins.
 
-After you answer a question, its card says **Answer sent**, with your text, until the agent gets it. **Remove** takes it back to the field. If it doesn't get there, the question stays open, with your text and what to do. If the agent doesn't confirm it, the question also stays, and the card asks you to check the tab: **Already answered** clears it.
+After you answer a question, its card says **Answer sent**, with your text, until the agent gets it. **Remove** takes it back to the field, in front of anything you had written there. While the answer is in the queue, the card takes no other one. If it doesn't get there, the question stays open, with your text and what to do. If the agent doesn't confirm it, the question also stays, and the card asks you to check the tab: **Already answered** clears it.
 
 ## Next to one conversation
 

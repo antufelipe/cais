@@ -175,8 +175,9 @@
       dlg.addEventListener("close", () => {
         clearTimeout(timer);
         timer = 0;
-        const t = estado.terminais.get(D?.tid), b = t?.passe?.querySelector(".ps-dist");
-        if (b && document.activeElement === document.body) b.focus(); // o botão que abriu pode ter sido refeito com o andamento
+        const t = estado.terminais.get(D?.tid), b = t?.passe?.querySelector(".ps-dist"), a = document.activeElement;
+        // o botão que abriu pode ter sido refeito com o andamento: sem para onde voltar, o foco fica no Fechar já escondido ou em lugar nenhum
+        if (b && (!a || a === document.body || dlg.contains(a))) b.focus();
       });
       raiz.addEventListener("resize", () => { if (dlg.open && D?.nos && D.linhas.length) pintarNomes(); });
     }

@@ -40,7 +40,7 @@ Some questions still need the terminal: those with several parts or several choi
 | Bring back an earlier message | **↑** on the first line. Cais keeps the last 200 |
 | Mention a file | type **@** and part of its name |
 | Attach a file | the paperclip, paste, or drop it on the tab |
-| Send to several tabs | the **To:** button: this tab, the whole group, or the ones you choose. The list shows the Project of each tab. If a tab doesn't get the message, the text stays in the box, and sending again goes only to the tabs that are missing. If you already wrote something else, the new text stays and the notice offers the retry |
+| Send to several tabs | the **To:** button: this tab, the whole group, or the ones you choose. The list shows the Project of each tab. With the keyboard, the arrows move, Space checks a tab, Tab goes to **Use the checked tabs** and Esc closes. If a tab doesn't get the message, the text stays in the box, and sending again goes only to the tabs that are missing. If you already wrote something else, the new text stays and the notice offers the retry |
 | Send each item of a list to a different tab | [Distribute](#distribute-a-list) |
 | Reuse a text | **Ctrl+Space** opens your snippets |
 | Interrupt the agent | **Esc**, or **Ctrl+C** with the box empty |
@@ -64,7 +64,7 @@ Any other `{{name}}` becomes a blank for you to fill. **Tab** goes to the next o
 
 ## Distribute a list
 
-When the agent's last answer has a list, **Distribute** shows in the tab's header, with or without the Chat. Once you start sending, the same button tells how the list is going: "1 delivered · 1 queued · 2 left", with a warning mark if a line failed or needs a check. It stays there until the list is done, even if a newer answer comes.
+When the agent's last answer has a list, **Distribute** shows in the tab's header, with or without the Chat. Once you start sending, the same button tells how the list is going: "1 delivered · 1 queued · 2 left", with a warning mark if a line failed or needs a check. When the header is short of room it shows only the count delivered, like "1/5", and the words are in the tooltip. It stays there until the list is done, even if a newer answer comes.
 
 In the Chat, every message with a list, yours or the agent's, also has the button at its end. Only the latest list keeps the button in view: in the earlier ones it shows when you point at the message or reach it with **Tab**. Choose a tab for each line and click **Send**. You can also open it from the **⋯** menu, or from the palette (**Ctrl+K**, "Distribute a list across tabs"): it takes the list in the message box, then the last one in the conversation, or lets you write one.
 
@@ -86,7 +86,7 @@ Closing the window keeps the progress: **Distribute** on the same message shows 
 
 ## The queue
 
-If the agent is busy, your message waits and goes when it can. Messages go one at a time, in order, and leave the queue only when Claude Code confirms them. Each one has **Send now**, **Edit** and **Remove**. **Send now**, like **Alt+Enter**, doesn't wait for the turn to end and doesn't interrupt it: the agent keeps working and reads the message next.
+If the agent is busy, your message waits and goes when it can. Messages go one at a time, in order, and leave the queue only when Claude Code confirms them. Each one has **Send now**, **Edit** and **Remove**. **Send now**, like **Alt+Enter**, doesn't wait for the turn to end and doesn't interrupt it: the agent keeps working and reads the message next. **Remove** shows a notice with **Undo**, which puts the message back in its place.
 
 With the tab in the terminal, its header shows **1 queued**: click it to read the messages and act on them. The row on the side shows the same number.
 

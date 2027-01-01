@@ -136,7 +136,7 @@
     const linha = (rot, texto) => (texto ? el("p", { class: "tw-as-linha" }, el("span", { class: "tw-as-rot" }, rot), " ", texto) : null);
     const mudar = (campos, ok) => P.chamar("PATCH", `/api/assuntos/${a.id}`, campos, ok);
     const pergunta = a.coluna === "voce", pode = podeReceber(t);
-    const indo = P.avisoDoAssunto(a), nao = P.retidasDoCartao(a);
+    const indo = P.avisoDoAssunto(a), nao = P.retidasDoCartao(a), presa = P.respostaPresa(a);
     const titulo = el("strong", {}, a.titulo);
     const cab = el("div", { class: "tl-as-cab", tabindex: "-1" }, pergunta ? celulaCodigo("aguarda") : null, titulo, el("span", { class: "tw-as-quando" }));
     const renomear = () => editarInline(titulo, { linha: cab, valor: a.titulo, rotulo: tx("tpNomeAssunto"), aoSalvar: (novo) => mudar({ titulo: novo }) });
@@ -168,8 +168,9 @@
       pergunta || indo.length ? el("p", { class: "tw-acao-txt" }, a.pergunta) : null, ...indo,
       nao.length ? P.naoChegou(t, `a${a.id}`) : null,
       pergunta ? P.notaDoCartao(a) : null,
-      pergunta && pode && a.opcoes.length ? el("div", { class: "tw-botoes" }, ...a.opcoes.map((o) => P.botao(o, () => P.responder(a, o)))) : null,
-      pode ? caixa : null,
+      presa ? P.notaDaPresa() : null,
+      pergunta && pode && !presa && a.opcoes.length ? el("div", { class: "tw-botoes" }, ...a.opcoes.map((o) => P.botao(o, () => P.responder(a, o)))) : null,
+      pode && !presa ? caixa : null,
       linha(tx("twEspera"), a.espera), linha(tx("twProximo"), a.proximo), linha(tx("twContexto"), a.resumo),
       a.achados.length ? el("details", {}, el("summary", {}, txp("twAchados", a.achados.length)), el("ul", {}, ...a.achados.map((y) => el("li", {}, y)))) : null,
       el("div", { class: "tw-botoes" },

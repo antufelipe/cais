@@ -9061,6 +9061,46 @@ function botaoPasse(nomeIcone, rotulo, fn, extra = {}) {
   return b;
 }
 
+/** O estado da aba cabe sempre inteiro: os botões do canhoto é que cedem, um degrau por vez (data-aperto, em app.css). O resumo da
+ *  lista encurta antes, assim que tiraria espaço de um campo; e o campo que não cabe inteiro sai, em vez de ficar cortado. Em ERRO o
+ *  "Dispensar" também fica, se der só com os ícones que já estão no ⋯ e os nomes dos botões. Lê tudo de uma vez e escreve no fim. */
+const DEGRAUS = [".ps-dist-n", ".ps-sec", ".ps-sec2", ".ps-fila-rot", ".ps-dist-rot", ".ps-painel", ".ps-chat span", ".ps-porta"];
+function encaixarPasse(p) {
+  const segs = $(".ps-segs", p), cod = $(".ps-status", p)?.firstElementChild;
+  if (!cod || !p.clientWidth) return;
+  let n = 0;
+  const apertar = () => { const v = DEGRAUS.slice(0, n).map((_, i) => i + 1).join(" "); if ((p.dataset.aperto || "") !== v) p.dataset.aperto = v; };
+  const sobra = () => segs.scrollWidth - segs.clientWidth;
+  apertar();
+  for (const x of $$(".ps-fora", segs)) x.classList.remove("ps-fora");
+  if ($(".ps-dist-n", p)?.offsetWidth) {
+    segs.classList.add("medindo"); // sem encolher nenhum campo
+    if (sobra() > 1) n = 1;
+    segs.classList.remove("medindo");
+    apertar();
+  }
+  const ganho = DEGRAUS.map((s, i) => (i < n ? 0 : $$(s, p).reduce((x, y) => x + (y.offsetWidth ? y.offsetWidth + 4 : 0), 0)));
+  const borda = segs.getBoundingClientRect().right - 2, pedido = $(".ps-dispensar", segs)?.closest(".ps-pedido");
+  /** Até que degrau descer para ganhar `falta` px; null se nem em `ate` dá. */
+  const degrau = (falta, ate) => { let k = n; while (falta > 0 && k < ate) falta -= ganho[k++]; return falta > 0 ? null : k; };
+  const doPedido = pedido ? degrau(pedido.getBoundingClientRect().left + parseFloat(getComputedStyle(pedido).minWidth) - borda, 5) : null;
+  const k = doPedido ?? degrau(cod.getBoundingClientRect().right - borda, DEGRAUS.length) ?? DEGRAUS.length;
+  let falta = sobra() - ganho.slice(n, k).reduce((x, y) => x + y, 0);
+  const campos = [...segs.children].filter((x) => !x.matches(".ps-porta, .ps-status") && !(doPedido !== null && x === pedido));
+  const tirar = () => { const x = campos.pop(); falta -= x.offsetWidth; return x; }, fora = [];
+  while (campos.length && falta > 1) fora.push(tirar());
+  for (const x of fora) x.classList.add("ps-fora");
+  n = k;
+  apertar();
+  // a conta é aproximada: confere o que ficou (o layout que isto pede é o mesmo que a tela vai usar)
+  while (campos.length && sobra() > 1) tirar().classList.add("ps-fora");
+  while (n < DEGRAUS.length && cod.getBoundingClientRect().right > segs.getBoundingClientRect().right - 2) { n++; apertar(); }
+}
+// roda depois do layout e antes de pintar na tela: nem lê a página à toa, nem pisca
+const observadorPasse = new ResizeObserver((ents) => {
+  for (const e of ents) { encaixarPasse(e.target); window.Compositor?.encaixarFila(e.target); }
+});
+
 function pintarPasse(t) {
   const p = t.passe;
   if (!p) return;
@@ -9163,7 +9203,7 @@ function pintarPasse(t) {
     // modo Chat: a conversa como chat por cima do terminal, com a caixa de mensagem (sem precisar do atalho)
     podeChat ? (() => {
       const b = el("button", {
-        class: "btn btn-sm ps-chat", type: "button", "aria-pressed": chatOn ? "true" : "false",
+        class: "btn btn-sm ps-chat", type: "button", "aria-label": tx("cmpChat"), "aria-pressed": chatOn ? "true" : "false",
         title: chatOn ? `${tx("chatPaletaDesligar")} (Ctrl+Shift+M)` : tx("chatBotaoDica"),
       }, icone("text-search"), el("span", {}, tx("cmpChat")));
       b.addEventListener("click", () => { const tt = estado.terminais.get(i.tid); if (tt) { Compositor.montar(tt); Chat.alternar(tt); } });
@@ -9172,9 +9212,16 @@ function pintarPasse(t) {
     ler ? botaoPasse("eye", tx("lerConversa"), () => abrirLeitor(i.session_id, i.hub_id), { class: "btn-icone btn-icone-xs ps-acao ps-sec" }) : null,
     btnDividir,
     btnJanela,
-    botaoPasse("sidebar", tx("painelArquivosCtrlShift"), () => alternarGaveta(), { "aria-pressed": bordo.aberto ? "true" : "false" }),
+    botaoPasse("sidebar", tx("painelArquivosCtrlShift"), () => alternarGaveta(), { class: "btn-icone btn-icone-xs ps-acao ps-painel", "aria-pressed": bordo.aberto ? "true" : "false" }),
     btnMais);
+  const foco = p.contains(document.activeElement) ? document.activeElement : null;
   p.replaceChildren(el("div", { class: "ps-segs" }, ...segs), el("span", { class: "ps-perf", "aria-hidden": "true" }), acoes);
+  if (foco) { // refeito com o foco dentro: ele continua no mesmo botão
+    const c = ["ps-dist", "ps-fila", "ps-chat", "ps-arquivos", "ps-porta"].find((x) => foco.classList.contains(x));
+    (c ? $(`.${c}`, p) : $$("button", p).find((b) => b.title === foco.title))?.focus({ preventScroll: true });
+  }
+  observadorPasse.unobserve(p); // observar de novo mede o que acabou de entrar
+  observadorPasse.observe(p);
   if (conexao.fora) pintarOffline(p);
   if (tunel.hover && tunel.hover.dono !== "criado" && !tunel.hover.dono?.isConnected) esconderLinhasCanal();
 }

@@ -200,6 +200,36 @@ class GuardaTests(BaseFila):
         r = self.cli.post(f"/api/terminais/{self.tid}/fila/{b}/agora")
         self.assertEqual(r.status_code, 409, "o Enter responderia ao diálogo")
 
+    def test_desfazer_o_tirar_traz_a_mesma_mensagem(self):
+        self.prompt("trabalhando")
+        url, longo = f"/api/terminais/{self.tid}/fila", "linha\n" * 300 + "fim"
+        ids = [self.por("a"), self.por(longo), self.por("c")]
+        antes = self.store._all("SELECT * FROM fila_mensagens ORDER BY id")
+        voltar = lambda i: self.cli.post(f"{url}/{i}/voltar").status_code  # noqa: E731
+        self.assertEqual(voltar(ids[1]), 404, "nada a desfazer")
+        self.cli.delete(f"{url}/{ids[1]}")
+        self.assertEqual([m["id"] for m in self.ver()], [ids[0], ids[2]])
+        self.assertEqual((voltar(ids[1]), voltar(ids[1])), (200, 404), "uma vez só")
+        self.assertEqual(self.store._all("SELECT * FROM fila_mensagens ORDER BY id"), antes, "inteira, no mesmo lugar")
+        # a retida volta retida; a que já tinha ido para o terminal volta sem confirmação: nenhuma das duas sai sozinha
+        for antes_, motivo in (("retida", "reaberta"), ("enviando", None)):
+            self.fila._exec("UPDATE fila_mensagens SET situacao = ?, motivo = ? WHERE id = ?", (antes_, motivo, ids[0]))
+            self.cli.delete(f"{url}/{ids[0]}")
+            self.assertEqual(voltar(ids[0]), 200)
+            m = self.ver()[0]
+            self.assertEqual((m["id"], m["situacao"], m["motivo"]), (ids[0], "retida", motivo or "sem_confirmacao"))
+        # a mensagem com chave volta a valer pela fila, e não pelo fim que teve
+        r = self.cli.post(url, json={"texto": "com chave", "chave": "chave-de-teste-1"}).json()["id"]
+        self.cli.delete(f"{url}/{r}")
+        self.assertEqual(self.fila.por_chave("chave-de-teste-1")["situacao"], "removida")
+        self.assertEqual((voltar(r), self.fila.por_chave("chave-de-teste-1")["situacao"]), (200, "espera"))
+        for _ in range(fila_mod.MAX_TIRADAS + 5):
+            self.cli.delete(f"{url}/{self.por('x')}")
+        self.assertEqual(len(self.fila.tiradas), fila_mod.MAX_TIRADAS)
+        self.cli.delete(f"{url}/{ids[2]}")
+        self.cli.delete(f"/api/terminais/{self.tid}")
+        self.assertEqual(voltar(ids[2]), 404, "aba fechada")
+
     def test_enviar_ja_fora_de_ordem_confirma(self):
         """A mensagem enviada já não é a primeira da aba: ainda assim precisa ser confirmada e sair."""
         self.prompt("trabalhando")

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import time
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 from unittest import mock
 
@@ -267,14 +268,48 @@ class AssuntosTests(BaseTorre):
         fila._exec("UPDATE fila_mensagens SET situacao = 'retida', motivo = 'sem_confirmacao' WHERE id = ?", (mid,))
         x = cartao()
         self.assertEqual((x["coluna"], x["pergunta"], x["opcoes"], x["resposta"]["id"]), ("voce", "Qual?", ["X"], mid))
-        self.assertEqual(responder("Y") > mid and cartao()["coluna"], "voce", "a segunda espera atrás da retida: não está a caminho")
         self.cli.delete(f"/api/terminais/{self.tid}/fila/{mid}")
-        self.assertEqual((cartao()["coluna"], cartao()["resposta"]["texto"]), ("andando", "Y"))
-        segunda = cartao()["resposta"]["id"]
-        self.cli.delete(f"/api/terminais/{self.tid}/fila/{segunda}")
-        self.assertEqual((cartao()["coluna"], cartao()["resposta"]), ("voce", None), "tirada antes de ir: pergunta aberta")
+        self.assertEqual((cartao()["coluna"], cartao()["resposta"]), ("voce", None), "tirada: pergunta aberta")
         self.chegou(responder("Z"))
         self.assertEqual((cartao()["coluna"], cartao()["pergunta"] or ""), ("andando", ""))
+
+    def test_uma_resposta_por_pergunta_na_fila(self):
+        """Presa atrás de uma retida, a caminho ou ela mesma retida: responder de novo não põe cópia."""
+        fila, cartao = self.app.state.fila, lambda: self.cli.get("/api/torre").json()["assuntos"][0]
+        self.hook(self.tid, "UserPromptSubmit", self.sid, prompt="x")
+        frente = fila.por(self.tid, "de antes")["id"]
+        fila._exec("UPDATE fila_mensagens SET situacao = 'retida', motivo = 'reaberta' WHERE id = ?", (frente,))
+        self.assunto(assunto="a", titulo="Tema", pergunta="Qual?", opcoes=["X"])
+        aid, url = cartao()["id"], f"/api/terminais/{self.tid}/fila"
+        responder = lambda t="X": self.cli.post(f"/api/assuntos/{aid}/responder", json={"texto": t})  # noqa: E731
+        mid = responder().json()["id"]
+        self.assertEqual((cartao()["coluna"], cartao()["resposta"]["id"]), ("voce", mid), "não sai sozinha")
+        self.assertEqual([m["assunto"] for m in self.terminais()[self.tid]["fila"]], [None, aid])
+        for situacao in ("espera", "retida", "enviando"):
+            fila._exec("UPDATE fila_mensagens SET situacao = ? WHERE id = ?", (situacao, mid))
+            r = responder("Y")
+            self.assertEqual((r.status_code, "Editar" in r.json()["detail"]), (409, True), situacao)
+        self.assertEqual([m["id"] for m in fila.da_aba(self.tid)], [frente, mid])
+        # ao mesmo tempo (duplo clique, duas janelas): só uma entra
+        self.cli.delete(f"{url}/{mid}")
+        with ThreadPoolExecutor(6) as ex:
+            self.assertEqual(sorted(r.status_code for r in ex.map(lambda _: responder(), range(6))), [200] + [409] * 5)
+        # desfazer o Tirar também não põe a segunda
+        self.assertEqual(self.cli.post(f"{url}/{mid}/voltar").status_code, 409)
+        self.cli.delete(f"{url}/{fila.da_aba(self.tid)[1]['id']}")
+        self.assertEqual(self.cli.post(f"{url}/{mid}/voltar").status_code, 200)
+        self.assertEqual(cartao()["resposta"]["id"], mid)
+        # a pergunta nova do mesmo cartão é outra conversa
+        self.assunto(assunto="a", pergunta="E a outra?")
+        self.assertEqual(responder("Z").status_code, 200)
+
+    def test_resposta_esquecida_em_aba_fechada_nao_trava_o_cartao(self):
+        self.hook(self.tid, "UserPromptSubmit", self.sid, prompt="x")
+        self.assunto(assunto="a", titulo="Tema", pergunta="Qual?")
+        aid = self.cli.get("/api/torre").json()["assuntos"][0]["id"]
+        mid = self.cli.post(f"/api/assuntos/{aid}/responder", json={"texto": "X"}).json()["id"]
+        self.app.state.fila._exec("UPDATE fila_mensagens SET tid = 'fechada' WHERE id = ?", (mid,))
+        self.assertEqual(self.cli.post(f"/api/assuntos/{aid}/responder", json={"texto": "Y"}).status_code, 200)
 
     def respondida_sem_confirmar(self, **campos):
         """"Enviar já" com o agente trabalhando: a mensagem vai para a fila dele, e o hook não diz nada."""

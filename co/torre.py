@@ -33,9 +33,9 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
 from . import bordo, chat, estado, i18n, segundo_plano, sessions, tunel
+from .fila import pergunta_da_chave
 from .i18n import M
 
-RE_CHAVE_RESPOSTA = re.compile(r"as-[0-9]{1,12}-[0-9a-f]{16}-[0-9a-f]{8}")  # cartão, pergunta e envio
 HORAS_MAX = 24
 VISTA_S = 25.0            # o front consulta a cada 5 s com a Torre aberta; sumiu, as permissões voltam ao terminal
 FEED_MAX = 80
@@ -714,23 +714,19 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
     def _chave_resposta(a: dict[str, Any]) -> str:
         return f"as-{a['id']}-{hashlib.sha256(a['pergunta'].encode()).hexdigest()[:16]}"
 
-    def _pergunta_da_chave(chave: str | None) -> str | None:
-        """A `_chave_resposta` de onde veio a chave de uma mensagem. None: não é a resposta de um cartão."""
-        return chave.rpartition("-")[0] if chave and RE_CHAVE_RESPOSTA.fullmatch(chave) else None
-
     def _respostas_na_fila() -> dict[str, dict[str, Any]]:
         r: dict[str, dict[str, Any]] = {}
         presas: set[str] = set()  # abas com uma retida na frente: o que vem atrás não sai sozinho
         for m in st()._all("SELECT id, tid, texto, situacao, chave FROM fila_mensagens ORDER BY id"):
             if m["situacao"] == "retida":
                 presas.add(m["tid"])
-            if pergunta := _pergunta_da_chave(m["chave"]):
+            if pergunta := pergunta_da_chave(m["chave"]):
                 r[pergunta] = {"id": m["id"], "presa": m["situacao"] != "enviando" and m["tid"] in presas,
                                "texto": m["texto"].partition("] ")[2] or m["texto"]}
         return r
 
     def _resposta_chegou(m: dict[str, Any], confirmada: bool) -> None:
-        pergunta = _pergunta_da_chave(m["chave"])
+        pergunta = pergunta_da_chave(m["chave"])
         if pergunta is None:
             return
         a = assuntos.um(int(pergunta.split("-")[1]))
@@ -748,7 +744,8 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
 
     @app.post("/api/assuntos/{aid}/responder")
     def responder_assunto(aid: int, body: RespostaIn) -> dict[str, Any]:
-        """A resposta vira mensagem na aba do assunto, pela fila: ocupada ou em limite, ela espera a vez."""
+        """A resposta vira mensagem na aba do assunto, pela fila: ocupada ou em limite, ela espera a vez. Enquanto houver uma
+        desta pergunta na fila, outra é recusada (a chave diz a pergunta): clicar de novo não põe cópia."""
         a = _assunto(aid)
         texto = body.texto.strip()
         if not texto:
