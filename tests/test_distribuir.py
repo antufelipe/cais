@@ -367,6 +367,21 @@ class DepoisDeRecarregarTests(BaseDistribuir):
                 self.assertEqual([m["texto"] for m in self.app.state.fila.da_aba(self.b)], ["de novo"], "uma cópia só")
                 self.app.state.fila._exec("DELETE FROM fila_mensagens")
 
+    def test_fechar_a_aba_reaberta_nao_libera_a_incerta(self):
+        for fechar in (True, False):
+            with self.subTest(fechar=fechar):
+                lista = {"itens": [f"um {fechar}", "dois"]}
+                self.mandar(self.linha(self.a, "no meio", n=0), **lista)
+                self.passo()
+                self.reiniciar(fechar)
+                mapa = self.reabrir()
+                self.cli.delete(f"/api/terminais/{mapa[self.a]}")
+                self.assertEqual([(x["situacao"], x["motivo"]) for x in self.andamento(lista["itens"])["listas"][0]], [("conferir", "sem_confirmacao")])
+                self.b = mapa[self.b]
+                self.assertEqual(self.mandar(self.linha(self.b, "de novo", n=0), **lista)[0]["situacao"], "conferir")
+                self.assertEqual(self.app.state.fila.da_aba(self.b), [])
+                self.a = self.nova()
+
     def test_escolher_outra_aba_antes_de_reabrir_a_antiga(self):
         self.prompt(self.a, "trabalhando")
         a = self.linha(self.a, "Parte A", n=0)

@@ -189,14 +189,15 @@ class Fila:
 
     def esquecer_aba(self, tid: str) -> None:
         """Aba fechada pelo usuário: as mensagens dele ficam guardadas com a conversa e voltam, retidas, se ela for
-        reaberta (`adotar`). Vão embora as que já saíram, as de bots (têm validade) e as de uma aba sem conversa."""
+        reaberta (`adotar`). A não confirmada continua não confirmada: o agente pode ter recebido. Vão embora as que já saíram, as de bots (têm validade) e as de uma aba sem conversa."""
         with self._trava:
             for m in self._rows("SELECT id, tid, situacao, chave FROM fila_mensagens WHERE tid = ?", (tid,)):
                 self.envios.pop(m["id"], None)
                 if m["situacao"] == "enviando":
                     self._fim(m, INCERTA)
             self._exec("DELETE FROM fila_mensagens WHERE tid = ? AND (session_id IS NULL OR situacao = 'enviando' OR de IS NOT NULL)", (tid,))
-            self._exec("UPDATE fila_mensagens SET situacao = 'retida', motivo = ? WHERE tid = ?", (REABERTA, tid))
+            self._exec("UPDATE fila_mensagens SET situacao = 'retida', motivo = CASE WHEN motivo = ? THEN motivo ELSE ? END WHERE tid = ?",
+                       (SEM_CONFIRMACAO, REABERTA, tid))
             self.livre_desde.pop(tid, None)
 
     def adotar(self, tid: str, session_id: str | None) -> int:
