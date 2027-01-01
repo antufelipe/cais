@@ -33,9 +33,9 @@ from fastapi import HTTPException, Request
 from pydantic import BaseModel
 
 from . import bordo, chat, estado, i18n, segundo_plano, sessions, tunel
-from .fila import pergunta_da_chave
 from .i18n import M
 
+RE_CHAVE_RESPOSTA = re.compile(r"as-[0-9]{1,12}-[0-9a-f]{16}-[0-9a-f]{8}")  # cartão, pergunta e envio
 HORAS_MAX = 24
 VISTA_S = 25.0            # o front consulta a cada 5 s com a Torre aberta; sumiu, as permissões voltam ao terminal
 FEED_MAX = 80
@@ -59,6 +59,11 @@ _K_DO_ESTADO = {"trabalhando": ATIVO, "aguardando_subagentes": SUBAG, "aguardand
 # =========================================================================
 # linha do tempo
 # =========================================================================
+
+def pergunta_da_chave(chave: str | None) -> str | None:
+    """O começo da chave de uma mensagem da fila, que diz o cartão e a pergunta. None: não é a resposta de um cartão."""
+    return chave.rpartition("-")[0] if chave and RE_CHAVE_RESPOSTA.fullmatch(chave) else None
+
 
 def _uma_linha(texto: Any, maximo: int) -> str:
     t = re.sub(r"\s+", " ", str(texto or "")).strip()

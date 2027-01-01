@@ -33,6 +33,7 @@ from pydantic import BaseModel, Field
 
 from . import estado, ferramental
 from .i18n import M
+from .torre import pergunta_da_chave
 
 TEXTO_MAX = 100_000
 MAX_POR_ABA = 50
@@ -47,7 +48,6 @@ DIAS_GUARDA = 30
 MAX_FINS = 1000           # quantas mensagens com chave ainda se sabe como acabaram (em memória)
 MAX_TIRADAS = 20          # as últimas que o usuário tirou, inteiras: o "Desfazer" do aviso traz de volta (em memória)
 RE_CHAVE = r"^[A-Za-z0-9-]{8,64}$"
-RE_CHAVE_RESPOSTA = re.compile(r"as-[0-9]{1,12}-[0-9a-f]{16}-[0-9a-f]{8}")  # a resposta de um cartão: cartão, pergunta e envio
 # diálogo na tela: cauda curta (a do ferramental é longa e "erra para o lado seguro", o que aqui prenderia a fila)
 CAUDA_DIALOGO = 900
 
@@ -75,11 +75,6 @@ def limpar(texto: str) -> str:
 def colagem(texto: str) -> str:
     """Bracketed paste, com \\r nas quebras como o xterm faz: o que está dentro não envia."""
     return "\x1b[200~" + texto.replace("\n", "\r") + "\x1b[201~"
-
-
-def pergunta_da_chave(chave: str | None) -> str | None:
-    """O começo da chave que diz o cartão e a pergunta. None: não é a resposta de um cartão."""
-    return chave.rpartition("-")[0] if chave and RE_CHAVE_RESPOSTA.fullmatch(chave) else None
 
 
 def eh_comando(texto: str) -> bool:

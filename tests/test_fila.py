@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
+import subprocess
+import sys
 import time
+import unittest
+from pathlib import Path
 from unittest import mock
 
 from tests.fakes import TOKEN, GerenciadorFalso, TesteApi
@@ -183,6 +187,14 @@ class ConfiancaTests(BaseFila):
             self.fila.passo()
         self.assertEqual(self.ver()[0]["motivo"], "menu")
         self.assertEqual(self.colados(), [])
+
+
+class ImportarTests(unittest.TestCase):
+    def test_cada_modulo_abre_sozinho(self):
+        """Quem importa a fila primeiro não pode cair num import circular: o app e os testes importam noutra ordem."""
+        ver = "import importlib, sys\nfor m in ('fila', 'torre', 'distribuir', 'ferramental', 'tunel'):\n    [sys.modules.pop(x) for x in list(sys.modules) if x == 'co' or x.startswith('co.')]\n    importlib.import_module('co.' + m)"
+        r = subprocess.run([sys.executable, "-c", ver], cwd=Path(__file__).parents[1], capture_output=True, text=True, timeout=120)
+        self.assertEqual(r.returncode, 0, r.stderr[-800:])
 
 
 class GuardaTests(BaseFila):
