@@ -314,7 +314,9 @@
       return `${tx("distSit_fila")}: ${l.motivo ? tx(`filaMotivo_${l.motivo}`, { hora: t ? horaDaVolta(t.info.limite_volta_em) : "" }) : tx("distVaiJa")}`;
     }
     const chave = { falhou: "distFalhou", conferir: "distConferir", sem_destino: "distSem" }[l.sit];
-    return chave ? `${tx(`distSit_${l.sit}`)}: ${tx(`${chave}_${l.motivo || "erro"}`)}` : tx(`distSit_${l.sit}`);
+    if (!chave) return tx(`distSit_${l.sit}`);
+    const porque = `${chave}_${l.motivo}`;
+    return `${tx(`distSit_${l.sit}`)}: ${tx(CO_I18N.existe(porque) ? porque : `${chave}_erro`)}`;
   }
 
   function pintarEstadoDa(l) {
