@@ -351,7 +351,9 @@ def resposta_final(caminho: str | os.PathLike | None) -> dict[str, Any] | None:
 
 
 _RE_LISTA = re.compile(r"^\s*(?:[-*+•]|\d+[.)]|[a-zA-Z][.)])\s+")
-_RE_ITEM = re.compile(r"^\s*(?:[-*+•]|\d{1,9}[.)])\s+\S", re.M)  # o RE_ITEM de static/distribuir.js
+# o RE_ITEM de static/distribuir.js, que lê linha a linha: o espaço daqui não pode passar de uma linha para outra, senão milhares
+# de linhas vazias seguidas custam segundos
+_RE_ITEM = re.compile(r"(?:^|(?<=\r))[^\S\r\n]*(?:[-*+•]|\d{1,9}[.)])[^\S\r\n]+\S", re.M)
 _RE_FIM_PERGUNTA = re.compile(r"\?[\s*_`\"'”’)\]]*$")
 
 

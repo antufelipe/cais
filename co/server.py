@@ -2972,7 +2972,8 @@ def criar_app(
         fala = estado.resposta_final(caminho) if caminho else None
         if fala and fala["ts"] != memo[1]:
             # o bloco de texto inteiro, cortado onde o Chat corta: a mesma lista lida daqui ou de lá tem de ser a mesma
-            memo = (sid, fala["ts"], next((chat._cortar(x, chat.TEXTO_MAX) for x in reversed(fala["partes"]) if estado.pode_ter_lista(x)), None))
+            cortadas = (chat._cortar(x, chat.TEXTO_MAX) for x in reversed(fala["partes"]))
+            memo = (sid, fala["ts"], next((x for x in cortadas if estado.pode_ter_lista(x)), None))
         term.lista_memo = memo
         return memo[1] if memo[2] else None
 

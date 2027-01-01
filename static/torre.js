@@ -393,13 +393,15 @@
 
   const cabecalhoDoAssunto = (a, codigo = null) => el("div", { class: "tw-acao-cab" }, codigo, a.bot ? BotsAba.rosto(a.bot.agente_id, 20) : null, el("strong", {}, a.titulo),
     el("span", { class: "tw-sub" }, [a.bot?.nome, a.projeto].filter(Boolean).join(" · ")));
+  /** Por que olhar a aba antes de responder. */
+  const notaDoCartao = (a) => (a.talvez_respondida || a.resposta_incerta ? el("p", { class: "tw-nota" }, tx(a.talvez_respondida ? "twTalvezRespondida" : "twRespostaIncerta")) : null);
   function cartaoPerguntaAssunto(a) {
     const retomar = () => { fechar({ foco: false }); abrirTerminal("resume", a.session_id, a.hub_id); };
     const vivo = a.tid || a.bot; // o cartão de um bot responde pelo OpenBot, sem aba
     const nao = retidasDoCartao(a);
     return el("div", { class: "tw-acao" }, cabecalhoDoAssunto(a, celulaCodigo("aguarda")),
       el("p", { class: "tw-acao-txt" }, a.pergunta), nao.length ? naoChegou(estado.terminais.get(a.tid), `a${a.id}`) : null,
-      a.talvez_respondida ? el("p", { class: "tw-nota" }, tx("twTalvezRespondida")) : null,
+      notaDoCartao(a),
       vivo ? el("div", { class: "tw-botoes" }, ...a.opcoes.map((o) => botao(o, () => responder(a, o)))) : null,
       vivo ? campo(`a${a.id}`, tx("twResponderDica"), (texto) => responder(a, texto), tx("twResponder")) : el("p", { class: "tw-nota" }, tx("twConversaFechada")),
       el("div", { class: "tw-botoes tw-rodape" },
@@ -443,7 +445,7 @@
     cortado: ({ t }) => [`c${t.info.tid}|${t.info.estado_desde}`, () => cartaoCortado(t)],
     resposta: ({ t }) => [`r${t.info.tid}|${t.info.pergunta.em}|${JSON.stringify(retidas(t))}`, () => cartaoResposta(t)],
     erro: ({ t }) => [`e${t.info.tid}|${chaveAvisoN1(t)}|${detalheDe(t.info)}`, () => cartaoErro(t)],
-    pergunta: ({ a }) => [`a${a.id}|${a.atualizado_em}|${a.tid}|${a.talvez_respondida}|${JSON.stringify(retidasDoCartao(a))}`, () => cartaoPerguntaAssunto(a)],
+    pergunta: ({ a }) => [`a${a.id}|${a.atualizado_em}|${a.tid}|${a.talvez_respondida}|${a.resposta_incerta}|${JSON.stringify(retidasDoCartao(a))}`, () => cartaoPerguntaAssunto(a)],
     bot: ({ b }) => [`b${b.id}|${b.pendencias}`, () => cartaoPedidoBot(b)],
   };
 
@@ -696,7 +698,7 @@
     fechar();
   });
 
-  const pecas = { paraPainel, enviadas, avisoDoAssunto, retidasDoCartao, retidas, naoChegou, CARTAO, porCartoes, pintar, botao, campo, chamar, responder, faixa, fraseDe, hhmm, assuntosEsperando: () => [...(tw.perguntas?.values() || [])] };
+  const pecas = { paraPainel, enviadas, avisoDoAssunto, notaDoCartao, retidasDoCartao, retidas, naoChegou, CARTAO, porCartoes, pintar, botao, campo, chamar, responder, faixa, fraseDe, hhmm, assuntosEsperando: () => [...(tw.perguntas?.values() || [])] };
   window.Torre = { pecas, atualizar: buscar, itensVoce, guardarPerguntas, abrir, fechar, alternar, aoPush, aoSincronizar, acoesPaleta, aberta: () => tw.aberta, _tw: tw };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", montar);
   else montar();

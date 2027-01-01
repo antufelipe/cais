@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import json
+import random
 import shutil
 import subprocess
+import time
 import unittest
 
 from tests.fakes import TesteApi, a, escrever_jsonl, u
@@ -61,9 +63,43 @@ class ServidorTests(TesteApi):
         self.assertEqual(self.lista()[0], None)
         self.assertEqual(self.cli.get("/api/terminais/nada/lista").status_code, 404)
 
+    def test_muitas_linhas_vazias_nao_param_o_servidor(self):
+        """Uma resposta com milhares de linhas vazias custava segundos, com todas as abas esperando."""
+        vazias = "a" + "\n" * 30_000
+        for texto, sim in ((vazias, False), (vazias.replace("\n", " \n"), False), (vazias.replace("\n", "\r"), False), (vazias + "- x\n- y", True)):
+            antes = time.perf_counter()
+            self.assertEqual(estado.pode_ter_lista(texto), sim)
+            self.assertLess(time.perf_counter() - antes, 1.0)
+
+    def test_a_lista_so_conta_ate_onde_a_tela_le(self):
+        self.turno(u("divida"), a("- a\n" + "x" * chat.TEXTO_MAX + "\n- b"))
+        self.assertEqual(self.lista()[0], None, "o segundo item ficou de fora do texto que a tela recebe")
+
     def test_a_peneira_deixa_passar_tudo_o_que_a_tela_aceita(self):
-        for texto, sim in (("- a\n- b", True), ("* a\n\n+ b", True), ("1) a\n2) b", True), ("• a\n   • b", True), ("- a\n-\n", False), ("um - a\ndois - b", False), ("", False)):
+        for texto, sim in (("- a\n- b", True), ("* a\n\n+ b", True), ("1) a\n2) b", True), ("• a\n   • b", True), ("- a\n-\n", False), ("um - a\ndois - b", False), ("", False),
+                            ("\u00a01.\u00a0a\n\t2. b", True), ("- a\r- b", True), ("- a\r\n\r\n- b", True), ("- \n\na\n- \n\nb", False)):
             self.assertEqual(estado.pode_ter_lista(texto), sim, texto)
+
+
+@unittest.skipUnless(shutil.which("node"), "sem node")
+class MesmasListasTests(unittest.TestCase):
+    def test_servidor_e_tela_reconhecem_as_mesmas(self):
+        """Toda lista que a tela aceita passa pela peneira do servidor, em textos sorteados com todo tipo de quebra e de espaço."""
+        sorte = random.Random(7)
+        pedacos = ["- ", "-", "* ", "+ ", "• ", "1. ", "2) ", "12", "1234567890. ", "a", "b c", "\n", "\n", "\n", "\r\n", "\r", " ", "   ", "\t", "\u00a0", "\u2003", "```\n", "# "]
+        textos = ["".join(sorte.choice(pedacos) for _ in range(sorte.randint(2, 24))) for _ in range(8000)]
+        codigo = JS + f"\nconst x = {json.dumps(textos)};" + "console.log(JSON.stringify(x.map((t) => (globalThis.window || globalThis).Distribuir.puro.listasDoTexto(t).length > 0)));"
+        p = subprocess.run(["node", "-"], input=codigo, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr[-2000:])
+        tela = json.loads(p.stdout)
+        self.assertGreater(sum(tela), 300, "o sorteio tem de trazer listas")
+        self.assertEqual([t for t, sim in zip(textos, tela) if sim and not estado.pode_ter_lista(t)], [])
+
+    def test_a_tela_tambem_nao_para(self):
+        codigo = JS + "\nconst f = (globalThis.window || globalThis).Distribuir.puro.listasDoTexto;for (const t of ['a' + '\\n'.repeat(60000), '- a\\n- b' + ' \\n'.repeat(30000), '- ' + ' '.repeat(60000) + 'x', '`'.repeat(60000)]) { const a = performance.now(); f(t); console.log(Math.round(performance.now() - a)); }"
+        p = subprocess.run(["node", "-"], input=codigo, capture_output=True, text=True, encoding="utf-8", timeout=60)
+        self.assertEqual(p.returncode, 0, p.stderr[-2000:])
+        self.assertLess(max(map(int, p.stdout.split())), 1000, p.stdout)
 
 
 _CABECALHO = r"""

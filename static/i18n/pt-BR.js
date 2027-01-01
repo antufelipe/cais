@@ -2054,6 +2054,7 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "twRespondida": "Resposta a caminho da aba",
   "twJaRespondi": "Já respondi",
   "twJaRespondiDica": "Tira a pergunta do cartão sem mandar nada ao agente",
+  "twRespostaIncerta": "O agente não confirmou a sua resposta. Confira a aba antes de responder de novo.",
   "twTalvezRespondida": "Você mandou mensagem nesta conversa depois da pergunta. Talvez já esteja respondida.",
   "twConversaFechada": "A conversa deste cartão está fechada. Retome para responder.",
   "twPerguntaNova": "“{titulo}” tem uma pergunta para você",

@@ -2054,6 +2054,7 @@ CO_I18N.registrar("en", "English", {
   "twRespondida": "Answer on its way to the tab",
   "twJaRespondi": "Already answered",
   "twJaRespondiDica": "Clears the question from the card without sending anything",
+  "twRespostaIncerta": "The agent didn't confirm your answer. Check the tab before answering again.",
   "twTalvezRespondida": "You've sent a message in this conversation since the question. It may be answered already.",
   "twConversaFechada": "This card's conversation is closed. Resume it to answer.",
   "twPerguntaNova": "“{titulo}” has a question for you",

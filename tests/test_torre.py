@@ -10,7 +10,7 @@ from unittest import mock
 from tests.base import TesteIsolado
 from tests.fakes import TesteApi, a, escrever_jsonl, u
 
-from co import estado, limite, sessions, torre
+from co import estado, hook, limite, sessions, torre
 
 
 def em(ano, mes, dia, h, m=0) -> float:
@@ -275,6 +275,73 @@ class AssuntosTests(BaseTorre):
         self.assertEqual((cartao()["coluna"], cartao()["resposta"]), ("voce", None), "tirada antes de ir: pergunta aberta")
         self.chegou(responder("Z"))
         self.assertEqual((cartao()["coluna"], cartao()["pergunta"] or ""), ("andando", ""))
+
+    def respondida_sem_confirmar(self, **campos):
+        """"Enviar já" com o agente trabalhando: a mensagem vai para a fila dele, e o hook não diz nada."""
+        fila, term = self.app.state.fila, self.app.state.terminais.obter(self.tid)
+        self.hook(self.tid, "UserPromptSubmit", self.sid, prompt="x")
+        self.assunto(assunto="a", titulo="Tema", pergunta="Qual?", **campos)
+        aid = self.cli.get("/api/torre").json()["assuntos"][0]["id"]
+        mid = self.cli.post(f"/api/assuntos/{aid}/responder", json={"texto": "X"}).json()["id"]
+        self.assertEqual(self.cli.post(f"/api/terminais/{self.tid}/fila/{mid}/agora").status_code, 200)
+        fila.envios[mid]["em"] -= 3600
+        term.otimista = None
+        fila.passo()
+        self.assertIsNone(fila._linha(mid), "o turno roda: saiu da fila sem confirmação")
+        return aid
+
+    def test_sem_confirmacao_a_pergunta_fica_com_o_aviso(self):
+        aid = self.respondida_sem_confirmar(opcoes=["X"])
+        ver = lambda: [self.cli.get("/api/torre").json()["assuntos"][0][k] for k in ("coluna", "pergunta", "opcoes", "resposta_incerta", "talvez_respondida")]  # noqa: E731
+        self.assertEqual(ver(), ["voce", "Qual?", ["X"], True, False])
+        # a confirmação que só vem depois: o cartão passa a dizer que talvez já esteja respondida
+        self.app.state.store.registrar_evento(self.sid, "UserPromptSubmit", {"prompt": "[Tema] X"}, self.tid, ts=estado.iso(time.time() + 5))
+        self.assertEqual(ver()[3:], [True, True])
+        self.cli.patch(f"/api/assuntos/{aid}", json={"respondida": True})  # a saída: "Já respondi"
+        self.assertEqual((ver()[0], ver()[3]), ("andando", False))
+
+    def test_sem_confirmacao_da_para_responder_de_novo(self):
+        aid = self.respondida_sem_confirmar()
+        mid = self.cli.post(f"/api/assuntos/{aid}/responder", json={"texto": "X"}).json()["id"]
+        self.assertEqual(self.cli.get("/api/torre").json()["assuntos"][0]["coluna"], "andando")
+        self.chegou(mid)
+        self.assertFalse(self.cli.get("/api/torre").json()["assuntos"][0]["pergunta"])
+
+    def test_chave_estranha_ou_erro_no_cartao_nao_param_a_fila(self):
+        fila, avisos = self.app.state.fila, []
+        self.assunto(assunto="a", titulo="Tema", pergunta="Qual?")
+        for chave in ("as-abcdefgh", "as-1-xyz-12345678", "as-" + "9" * 40, "as-1-0123456789abcdef-1234567", "outra-coisa-1"):
+            fila.ao_chegar({"chave": chave, "tid": self.tid})
+            self.chegou(fila.por(self.tid, "oi", chave=chave)["id"])
+        self.assertEqual(self.cli.get("/api/torre").json()["assuntos"][0]["pergunta"], "Qual?")
+        with mock.patch.object(fila, "ao_chegar", side_effect=ValueError("x")), mock.patch.object(hook, "_log_excecao") as log, \
+                mock.patch.object(fila, "publicar", avisos.append):
+            mid = fila.por(self.tid, "oi", chave="qualquer-uma")["id"]
+            avisos.clear()
+            fila._escrever(self.app.state.terminais.obter(self.tid), fila._linha(mid))
+            self.hook(self.tid, "UserPromptSubmit", self.sid, prompt="x")
+            fila.passo()
+        self.assertEqual((fila._linha(mid), avisos, log.call_count), (None, [self.tid], 1))
+
+    def test_pergunta_feita_no_mesmo_instante_nao_se_perde(self):
+        """O agente troca a pergunta entre a leitura do cartão e a gravação da resposta da antiga."""
+        self.hook(self.tid, "UserPromptSubmit", self.sid, prompt="x")
+        self.assunto(assunto="a", titulo="Tema", pergunta="Qual?")
+        assuntos = self.app.state.assuntos
+        aid = self.cli.get("/api/torre").json()["assuntos"][0]["id"]
+        mid = self.cli.post(f"/api/assuntos/{aid}/responder", json={"texto": "X"}).json()["id"]
+        um, trocas = assuntos.um, [1]
+
+        def le_e_troca(x):
+            lido = um(x)
+            if trocas:
+                trocas.pop()
+                self.assunto(assunto="a", pergunta="E a outra?", opcoes=["S", "N"])
+            return lido
+        with mock.patch.object(assuntos, "um", le_e_troca):
+            self.chegou(mid)
+        x = self.cli.get("/api/torre").json()["assuntos"][0]
+        self.assertEqual((trocas, x["pergunta"], x["opcoes"]), ([], "E a outra?", ["S", "N"]))
 
     def test_pergunta_nova_nao_sai_com_a_resposta_da_antiga(self):
         self.hook(self.tid, "UserPromptSubmit", self.sid, prompt="x")

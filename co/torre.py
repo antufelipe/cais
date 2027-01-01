@@ -35,6 +35,7 @@ from pydantic import BaseModel
 from . import bordo, chat, estado, i18n, segundo_plano, sessions, tunel
 from .i18n import M
 
+RE_CHAVE_RESPOSTA = re.compile(r"as-[0-9]{1,12}-[0-9a-f]{16}-[0-9a-f]{8}")  # cartão, pergunta e envio
 HORAS_MAX = 24
 VISTA_S = 25.0            # o front consulta a cada 5 s com a Torre aberta; sumiu, as permissões voltam ao terminal
 FEED_MAX = 80
@@ -367,6 +368,14 @@ class Assuntos:
             conn.commit()
         return self.um(atual["id"])  # type: ignore[return-value]
 
+    def respondida(self, aid: int, pergunta: str) -> bool:
+        """Tira a pergunta do cartão, se ainda for esta: o agente pode ter feito outra neste instante."""
+        conn = self.st().conn
+        n = conn.execute("UPDATE assuntos SET pergunta = NULL, opcoes = '[]', atualizado_em = ? WHERE id = ? AND pergunta = ?",
+                         (estado.iso(time.time()), aid, pergunta)).rowcount
+        conn.commit()
+        return n > 0
+
     def apagar(self, aid: int) -> bool:
         conn = self.st().conn
         n = conn.execute("DELETE FROM assuntos WHERE id = ?", (aid,)).rowcount
@@ -613,16 +622,18 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
         vivos = {x.tid for x in terms if not x.encerrado}
         lista = []
         respostas = _respostas_na_fila()
+        incertas = {_pergunta_da_chave(c) for c in app.state.fila.incertas()}
         nomes_bots = {SID_BOT + m["agente_id"]: m["nome"] for m in st()._all("SELECT agente_id, nome FROM membros_externos")}
         for a in assuntos.listar():
             dona = por_sessao.get(a["session_id"]) or (a["tid"] if a["tid"] in vivos else None)
             if tid and dona != tid:
                 continue
             upd = estado._ts(a["atualizado_em"]) or 0
-            m = respostas.get(_chave_resposta(a)) if a["coluna"] == "voce" else None
+            chave = _chave_resposta(a) if a["coluna"] == "voce" else None
+            m = respostas.get(chave)
             if m and not m["presa"]:
                 a["coluna"] = "andando"  # respondida, e a resposta a caminho: já não espera você
-            lista.append({**a, "tid": dona, "resposta": m, "projeto": hubs.get(a["hub_id"]),
+            lista.append({**a, "tid": dona, "resposta": m, "resposta_incerta": chave is not None and chave in incertas, "projeto": hubs.get(a["hub_id"]),
                           "bot": {"agente_id": a["session_id"][len(SID_BOT):], "nome": nomes_bots.get(a["session_id"]) or "OpenBot"}
                           if a["origem"] == "openbot" else None,
                           "talvez_respondida": bool(a["pergunta"] and dona and a["origem"] != "openbot" and ultimo_prompt.get(dona, 0) > upd + 2)})
@@ -693,10 +704,15 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
         _publicar(None)
         return {"ok": True, "tid": None, "bot": True, "na_frente": 0}
 
-    # A pergunta de um cartão só sai dele quando a resposta chega ao agente: se a entrega falhar, ela continua lá. Quem liga as
-    # duas é a chave da mensagem na fila, que sobrevive ao app fechar.
+    # A pergunta de um cartão só sai dele quando o agente confirma a resposta: se a entrega falhar, ela continua lá; se não der
+    # para saber (o agente trabalhando guarda o "Enviar já" na fila dele), também, com o aviso de conferir a aba. Quem liga as duas
+    # é a chave da mensagem na fila, que sobrevive ao app fechar.
     def _chave_resposta(a: dict[str, Any]) -> str:
         return f"as-{a['id']}-{hashlib.sha256(a['pergunta'].encode()).hexdigest()[:16]}"
+
+    def _pergunta_da_chave(chave: str | None) -> str | None:
+        """A `_chave_resposta` de onde veio a chave de uma mensagem. None: não é a resposta de um cartão."""
+        return chave.rpartition("-")[0] if chave and RE_CHAVE_RESPOSTA.fullmatch(chave) else None
 
     def _respostas_na_fila() -> dict[str, dict[str, Any]]:
         r: dict[str, dict[str, Any]] = {}
@@ -704,19 +720,18 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, f: Fontes) -> None:
         for m in st()._all("SELECT id, tid, texto, situacao, chave FROM fila_mensagens ORDER BY id"):
             if m["situacao"] == "retida":
                 presas.add(m["tid"])
-            if (m["chave"] or "").startswith("as-"):
-                r[m["chave"].rsplit("-", 1)[0]] = {"id": m["id"], "presa": m["situacao"] != "enviando" and m["tid"] in presas,
-                                                   "texto": m["texto"].partition("] ")[2] or m["texto"]}
+            if pergunta := _pergunta_da_chave(m["chave"]):
+                r[pergunta] = {"id": m["id"], "presa": m["situacao"] != "enviando" and m["tid"] in presas,
+                               "texto": m["texto"].partition("] ")[2] or m["texto"]}
         return r
 
     def _resposta_chegou(m: dict[str, Any]) -> None:
-        if not m["chave"].startswith("as-"):
+        pergunta = _pergunta_da_chave(m["chave"])
+        if pergunta is None:
             return
-        a = assuntos.um(int(m["chave"].split("-")[1]))
-        if a is None or not a["pergunta"] or _chave_resposta(a) != m["chave"].rsplit("-", 1)[0]:
+        a = assuntos.um(int(pergunta.split("-")[1]))
+        if a is None or not a["pergunta"] or _chave_resposta(a) != pergunta or not assuntos.respondida(a["id"], a["pergunta"]):
             return  # apagado, ou o agente já fez outra pergunta
-        assuntos.gravar(sid=a["session_id"], slug=a["slug"], hub_id=a["hub_id"], tid=a["tid"], origem=a["origem"], atual=a,
-                        campos={"pergunta": ""})
         _op(a, {"op": "respondida"})
         _publicar(m["tid"])
 

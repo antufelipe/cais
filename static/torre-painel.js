@@ -167,7 +167,7 @@
       cab,
       pergunta || indo.length ? el("p", { class: "tw-acao-txt" }, a.pergunta) : null, ...indo,
       nao.length ? P.naoChegou(t, `a${a.id}`) : null,
-      pergunta && a.talvez_respondida ? el("p", { class: "tw-nota" }, tx("twTalvezRespondida")) : null,
+      pergunta ? P.notaDoCartao(a) : null,
       pergunta && pode && a.opcoes.length ? el("div", { class: "tw-botoes" }, ...a.opcoes.map((o) => P.botao(o, () => P.responder(a, o)))) : null,
       pode ? caixa : null,
       linha(tx("twEspera"), a.espera), linha(tx("twProximo"), a.proximo), linha(tx("twContexto"), a.resumo),
@@ -200,7 +200,7 @@
     const pos = foco && [foco.dataset.chave, foco.selectionStart, foco.selectionEnd];
     const editando = estado.editando && x.ass.contains(estado.editando.input); // renomeando: espera acabar
     if (!editando) {
-      P.porCartoes(x.ass, abertos.map((a) => [`${a.id}|${a.atualizado_em}|${a.coluna}|${a.talvez_respondida}|${pode}|${JSON.stringify(a.resposta && t.info.fila)}`, () => cartaoAssunto(t, a)]), pn.assuntos, () => {
+      P.porCartoes(x.ass, abertos.map((a) => [`${a.id}|${a.atualizado_em}|${a.coluna}|${a.talvez_respondida}|${a.resposta_incerta}|${pode}|${JSON.stringify(a.resposta && t.info.fila)}`, () => cartaoAssunto(t, a)]), pn.assuntos, () => {
         pn.vazio ||= el("p", { class: "tw-vazio" });
         pn.vazio.textContent = tx(pode ? "tpSemAssuntos" : "tpSemAssuntosBasica");
         return pn.vazio;
