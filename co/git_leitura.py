@@ -309,7 +309,7 @@ def _numstat(pasta: str, head: str | None) -> dict[str, tuple[int | None, int | 
     if not head:
         return {}
     # diff-index (plumbing): o `git diff` de porcelana regrava o .git/index mesmo com --no-optional-locks
-    saida, _ = rodar(pasta, ["diff-index", "--numstat", "-z", *_DIFF, "HEAD"])
+    saida, _ = rodar(pasta, ["diff-index", "--numstat", "-z", *_DIFF, "HEAD", "--"])  # com o "--", um arquivo chamado HEAD não confunde o git
     r: dict[str, tuple[int | None, int | None]] = {}
     for reg in saida.split(b"\0"):
         partes = reg.split(b"\t", 2)
@@ -327,7 +327,7 @@ def _commits_desde(pasta: str, desde: datetime | None) -> list[dict[str, Any]]:
         return []
     marca = "\x1e"
     saida, _ = rodar(pasta, ["log", "--no-color", "--no-renames", f"--since={desde.isoformat(timespec='seconds')}",
-                             f"-n{MAX_COMMITS}", f"--format={marca}%h%x1f%cI%x1f%s", "--name-only", "HEAD"])
+                             f"-n{MAX_COMMITS}", f"--format={marca}%h%x1f%cI%x1f%s", "--name-only", "HEAD", "--"])
     commits = []
     for bloco in _txt(saida).split(marca):
         linhas = bloco.strip("\n").split("\n")

@@ -265,6 +265,16 @@ class LeituraTests(TesteIsolado):
         self.assertTrue(d["cortado"])
         self.assertLess(time.monotonic() - inicio, 8, "cortar não pode esperar o git terminar de escrever")
 
+    def test_arquivo_chamado_head(self):
+        (self.repo / "HEAD").write_text("x\n", encoding="utf-8")
+        _git(self.repo, "add", "HEAD")
+        _git(self.repo, "commit", "-q", "-m", "com HEAD")
+        (self.repo / "HEAD").write_text("x\ny\n", encoding="utf-8")
+        r = git_leitura.conferir(str(self.repo), sessao_desde=git_leitura.instante("2020-01-01T00:00:00Z"))
+        self.assertEqual([(m["caminho"], m["adicionadas"], m["removidas"]) for m in r["mudados"]], [("HEAD", 1, 0)])
+        self.assertEqual(r["commits"][0]["assunto"], "com HEAD")
+        self.assertIn("+y", git_leitura.diff_arquivo(str(self.repo), "HEAD")["diff"])
+
     def test_sem_commits_nao_mostra_arquivo_ignorado(self):
         vazio = self.tmp / "vazio2"
         vazio.mkdir()
