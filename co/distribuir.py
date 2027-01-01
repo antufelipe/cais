@@ -98,7 +98,7 @@ def registrar(app: Any, st: Callable[[], Any], g: Any, fila: fila_mod.Fila) -> N
             if antiga["situacao"] == "retida":
                 fila.tirar(antiga["tid"], antiga["id"])
         try:
-            fila.por(x.tid, texto, chave=x.chave, presa=True)
+            fila.por(x.tid, texto, chave=x.chave, presa_a=x.session_id)
         except HTTPException as exc:
             return _r("falhou", {409: "cheia", 413: "grande"}.get(exc.status_code, "erro"))
         return situacao_da(fila.por_chave(x.chave))

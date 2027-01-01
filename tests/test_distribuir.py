@@ -148,6 +148,24 @@ class DestinoTests(BaseDistribuir):
         self.assertEqual([(x["situacao"], x["motivo"]) for x in self.mandar(a)], [("sem_destino", "outra_conversa")])
         self.assertEqual(self.app.state.fila.da_aba(self.a), [])
 
+    def test_outra_conversa_entre_a_conferencia_e_a_gravacao(self):
+        a, fila = self.linha(self.a, "x"), self.app.state.fila
+        conferida, por = a["session_id"], fila.por
+
+        def troca_antes(*args, **kw):
+            self.hook(self.a, "SessionStart", "conversa-nova", source="clear")
+            return por(*args, **kw)
+
+        with mock.patch.object(fila, "por", troca_antes):
+            self.mandar(a)
+        self.assertEqual(self.sid(self.a), "conversa-nova")
+        linha = self.app.state.store._one("SELECT session_id, presa FROM fila_mensagens WHERE chave = ?", (a["chave"],))
+        self.assertEqual((linha["session_id"], linha["presa"]), (conferida, 1))
+        self.passo()
+        self.passo()
+        self.assertEqual(self.situacao(a), [("sem_destino", "outra_conversa")])
+        self.assertEqual(self.colados(self.a), [])
+
     def test_outra_conversa_enquanto_espera_na_fila(self):
         self.prompt(self.a, "trabalhando")
         a = self.linha(self.a, "x")

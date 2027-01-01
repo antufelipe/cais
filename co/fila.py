@@ -129,9 +129,10 @@ class Fila:
         return bool(m.get("presa")) and m.get("session_id") != term.lancamento.session_id
 
     def por(self, tid: str, texto: str, de: str | None = None, validade_s: float | None = None,
-            chave: str | None = None, presa: bool = False) -> dict[str, Any]:
+            chave: str | None = None, presa_a: str | None = None) -> dict[str, Any]:
         """`de`: o par ob:<Nome> de um bot (None = o usuário). `validade_s`: passou disto sem sair, some: o pedido de um
-        bot é sobre a aba de agora, e não vale solto horas depois. `chave` e `presa`: ver o começo do arquivo."""
+        bot é sobre a aba de agora, e não vale solto horas depois. `chave`: ver o começo do arquivo. `presa_a`: a conversa que quem chama já conferiu; a aba pode mudar
+        de conversa até aqui, e por isso vale esta, e não a de agora."""
         limpo = limpar(texto)
         if not limpo.strip():
             raise HTTPException(400, M("fila.vazia"))
@@ -147,8 +148,8 @@ class Fila:
             conn = self.st().conn
             cur = conn.execute(
                 "INSERT INTO fila_mensagens (tid, session_id, texto, criada_em, motivo, de, validade, chave, presa) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                (tid, term.lancamento.session_id, limpo, estado.iso(time.time()), self.bloqueio(term), de,
-                 estado.iso(time.time() + validade_s) if validade_s else None, chave, int(presa)))
+                (tid, presa_a or term.lancamento.session_id, limpo, estado.iso(time.time()), self.bloqueio(term), de,
+                 estado.iso(time.time() + validade_s) if validade_s else None, chave, int(bool(presa_a))))
             conn.commit()
             mid = int(cur.lastrowid)
         self.publicar(tid)
