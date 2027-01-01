@@ -1,6 +1,12 @@
 /* Distribuir tarefas (static/distribuir.js): o botão no fim da mensagem com lista e o painel das linhas */
 .chat-dist { margin: var(--e-2) 0 0 var(--recuo, 0); }
 .cmp-chat-user .chat-dist { margin-left: 0; }
+/* nas mensagens anteriores ele fica fora do texto e só aparece com o mouse ou o foco nela; o Tab sempre chega */
+@media (hover: hover) {
+  .chat-dist.anterior { position: absolute; z-index: 1; right: 0; bottom: 0; margin: 0; border-radius: var(--raio-xs); background: var(--bg); opacity: 0; transition: opacity var(--rapido); }
+  .cmp-chat-user .chat-dist.anterior { top: 100%; bottom: auto; }
+  .lt-msg:hover > .chat-dist.anterior, .lt-msg:focus-within > .chat-dist.anterior { opacity: 1; }
+}
 
 .dt-dlg .dlg-corpo { flex: 1; display: flex; flex-direction: column; gap: var(--e-4); }
 .dt-dlg .campo { margin: 0; }
@@ -17,6 +23,8 @@
 .dt-previa { display: flex; flex-direction: column; gap: 2px; margin: 4px 0 0 9px; color: var(--texto-2); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }
 .dt-previa[hidden] { display: none; }
 .dt-aviso { color: var(--texto-3); }
+.dt-nome { margin: 4px 0 0 9px; color: var(--texto-2); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }
+.dt-nome[hidden] { display: none; }
 .dt-estado { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
 .dt-estado:empty { display: none; }
 .dt-sit { display: flex; align-items: flex-start; gap: 6px; flex: 1 1 100%; margin: 0; color: var(--texto-2); font-size: var(--fs-sm); line-height: 1.45; overflow-wrap: anywhere; }

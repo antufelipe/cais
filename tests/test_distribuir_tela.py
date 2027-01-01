@@ -1,0 +1,152 @@
+"""Distribuir tarefas, a janela montada (static/distribuir.js) num DOM mínimo: o que o campo mostra, o que vai no pedido, onde fica o foco."""
+import json
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+
+from tests.test_chat import _DOM as _DOM_DO_CHAT
+
+ESTATICO = Path(__file__).resolve().parent.parent / "static"
+JS = (ESTATICO / "distribuir.js").read_text(encoding="utf-8")
+
+_DOM = _DOM_DO_CHAT.replace("capsDaAba = () => ({})", 'capsDaAba = () => ({ hooks: "completo" })').replace(
+    "const el = (tag, attrs, ...f) => { const n = new No(tag, attrs || {}); n.append(...f); return n; };", r"""
+const el = (tag, attrs, ...f) => {
+  const n = new No(tag, {});
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === undefined || v === null || v === false) continue;
+    if (k.startsWith("on")) n.addEventListener(k.slice(2), v);
+    else if (["value", "disabled", "hidden", "rows"].includes(k)) n[k] = v;
+    else n.a[k] = v;
+  }
+  n.append(...f);
+  return n;
+};
+Object.defineProperties(No.prototype, {
+  textContent: { get() { return this.f.map((x) => (x instanceof No ? x.textContent : String(x))).join(""); }, set(v) { this.f = [String(v)]; } },
+  lastChild: { get() { return this.f[this.f.length - 1]; } }, childNodes: { get() { return this.f; } }, clientWidth: { get: () => 300 },
+  classList: { get() { const n = this; return { toggle(c, sim) { n.a.class = [...n.cls.filter((x) => x && x !== c), ...(sim ? [c] : [])].join(" "); } }; } },
+});
+No.prototype.showModal = function () { this.open = true; };
+No.prototype.close = function () { this.open = false; for (const fn of this.ouvintes.close || []) fn(); };
+No.prototype.focus = function () { if (!this.disabled && !this.hidden) foco = this; };
+""")
+
+_CASOS = r"""
+document.body = el("body");
+document.createElement = () => ({ getContext: () => ({ measureText: (x) => ({ width: x.length * 7 }) }) });
+window.addEventListener = () => {};
+const getComputedStyle = () => ({ font: "x" }), nada = () => {}, CO_I18N = { existe: () => false };
+const tituloPartida = (t) => t.info.titulo, rotuloEstado = () => "livre", temEstadoDeTurno = () => true, horaDaVolta = () => "";
+const toast = nada, copiar = nada, focarTerminalDe = nada, sincronizarTerminais = async () => {};
+const LONGO = "Conferência do relatório semanal de indicadores da equipe de revisão ";
+const aba = (tid, titulo) => [tid, { info: { tid, titulo, hub_id: 7, vivo: true, modo: "novo", session_id: `s-${tid}` } }];
+const estado = { terminais: new Map([aba("a", "Livre"), aba("b", "Cheia"), aba("c", `${LONGO}1`), aba("d", `${LONGO}2`)]) };
+let chaves = 0, pedidos = [], responder;
+Compositor.novaChave = () => `chave-${++chaves}`;
+const api = async (metodo, rota, corpo) => {
+  if (rota.endsWith("/andamento")) return { i: null, listas: corpo.listas.map(() => []) };
+  if (rota === "/api/distribuir") pedidos.push(...corpo.linhas.map((x) => ({ ...x })));
+  return responder(metodo, rota, corpo);
+};
+const para = (sit, motivo) => (m, r, c) => ({ linhas: c.linhas.map((x) => ({ chave: x.chave, situacao: sit, motivo })) });
+const tique = (ms = 5) => new Promise((ok) => setTimeout(ok, ms));
+const dispara = (n, tipo) => { for (const fn of n.ouvintes[tipo] || []) fn({ target: n, preventDefault: nada }); };
+const dlg = () => document.body.querySelector("dialog");
+const campo = (i) => dlg().querySelectorAll("li")[i].querySelector("textarea"), seletor = (i) => dlg().querySelectorAll("li")[i].querySelector("select");
+const botao = (txt) => dlg().querySelector("footer").querySelectorAll("button").concat(dlg().querySelectorAll("li button")).find((b) => b.textContent === txt && !b.hidden);
+const aperta = (txt) => { const b = botao(txt); b.focus(); dispara(b, "click"); };
+const escreve = (n, v) => { n.value = v; dispara(n, "input"); };
+const escolhe = (i, tid) => { seletor(i).value = tid; dispara(seletor(i), "change"); };
+const comum = () => dlg().querySelector("input");
+const onde = () => (!foco || foco.disabled || foco.hidden || !document.body.contains(foco) ? "BODY" : foco.tag === "button" ? foco.textContent : foco.tag);
+async function janela(itens) { pedidos = []; Distribuir.abrir(estado.terminais.get("a"), { listas: [itens] }); await tique(); }
+const Distribuir = window.Distribuir, r = {};
+
+(async () => {
+  // falhou, editar, mudar a instrução e repetir
+  await janela(["Parte A", "Parte B", "/limpar"]);
+  escreve(comum(), "não publicar"); escolhe(1, "b"); escolhe(2, "b");
+  responder = para("falhou", "cheia"); aperta("distEnviar"); await tique();
+  r.voltou = [campo(1).value, campo(2).value, campo(1).readOnly];
+  aperta("distRepetir"); await tique();
+  r.mesmaChave = pedidos[0].chave === pedidos[2].chave && pedidos[0].texto === pedidos[2].texto;
+  escreve(campo(1), `${campo(1).value}!`); escreve(comum(), "em inglês");
+  pedidos = []; responder = para("fila", "ocupada"); aperta("distRepetir"); await tique();
+  r.repetida = pedidos.map((x) => x.texto); r.outraChave = !["chave-1", "chave-2"].includes(pedidos[0].chave);
+  r.naFila = campo(1).value;
+  // tirar da fila também devolve só o corpo
+  responder = () => ({ situacao: "sem_destino", motivo: "removida" }); aperta("distTirar"); await tique();
+  r.tirada = campo(1).value;
+
+  // a resposta se perdeu, a pessoa mudou o texto, e a primeira tinha chegado: a linha mostra o que foi
+  await janela(["Parte A", "Parte B"]); escreve(comum(), "x"); escolhe(0, "a");
+  responder = (m, rota) => { if (rota === "/api/distribuir") throw new Error("rede"); return { linhas: [{ chave: pedidos[0].chave, situacao: "desconhecida" }] }; };
+  aperta("distEnviar"); await tique(800);
+  escreve(campo(0), "Parte A, mudada"); const primeira = pedidos[0].chave;
+  responder = (m, rota, c) => ({ linhas: [{ chave: c.linhas[0].chave, situacao: "entregue", vale: primeira, tid: "a", session_id: "s-a" }] });
+  aperta("distRepetir"); await tique();
+  r.jaTinhaIdo = [pedidos.length, campo(0).value, campo(0).readOnly];
+
+  // foco: no envio vai para Fechar; quem já foi para outro campo fica nele; ao repetir, também
+  await janela(["Parte A", "Parte B"]); escolhe(0, "b");
+  let solta; responder = (...x) => new Promise((ok) => { solta = () => ok(para("falhou", "cheia")(...x)); });
+  aperta("distEnviar"); r.foco = [onde()]; await tique(); solta(); await tique(); r.foco.push(onde());
+  aperta("distRepetir"); r.foco.push(onde()); campo(1).focus(); await tique(); solta(); await tique(); r.foco.push(onde(), foco === campo(1));
+  let seguiu = true; for (const fn of botao("fechar2").ouvintes.keydown || []) fn({ repeat: true, preventDefault: () => { seguiu = false; } });
+  r.enterPreso = seguiu;
+
+  // nomes que só diferem no fim
+  await janela(["Parte A", "Parte B", "Parte C"]); escolhe(0, "c"); escolhe(1, "d"); escolhe(2, "b");
+  r.nomes = [0, 1, 2].map((i) => { const n = dlg().querySelectorAll("li")[i].querySelector(".dt-nome"); return [n && !n.hidden ? n.textContent : null, seletor(i).title]; });
+
+  // várias listas na conversa
+  const lista = el("div"), msg = (com) => lista.append(el("article", { class: "lt-msg" }, com ? el("div", { class: "chat-dist" }, el("button")) : null));
+  const marca = () => { Distribuir.soAUltima?.(lista); return lista.querySelectorAll(".chat-dist").map((b) => b.cls.includes("anterior")); };
+  [1, 0, 1, 1, 0].forEach(msg); r.listas = [marca()]; msg(1); r.listas.push(marca());
+  console.log(JSON.stringify(r));
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@unittest.skipUnless(shutil.which("node"), "sem node")
+class TelaTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        p = subprocess.run([shutil.which("node"), "-"], input=_DOM + JS + _CASOS, capture_output=True, text=True, encoding="utf-8", timeout=30)
+        if p.returncode:
+            raise AssertionError(p.stderr[-3000:])
+        cls.r = json.loads(p.stdout)
+
+    def test_linha_que_volta_a_ser_editavel_traz_so_o_corpo(self):
+        self.assertEqual(self.r["voltou"], ["Parte B", "/limpar", False])
+        self.assertEqual(self.r["repetida"], ["Parte B!\n\nem inglês", "- /limpar\n\nem inglês"], "a instrução entra uma vez, a de agora")
+        self.assertEqual(self.r["naFila"], "Parte B!\n\nem inglês", "a que foi mostra o que a aba recebe")
+        self.assertEqual(self.r["tirada"], "Parte B!")
+
+    def test_mesma_chave_e_sempre_o_mesmo_texto(self):
+        self.assertTrue(self.r["mesmaChave"])
+        self.assertTrue(self.r["outraChave"])
+        self.assertEqual(self.r["jaTinhaIdo"], [2, "Parte A\n\nx", True], "a primeira tinha chegado: a linha mostra o texto dela, não o mudado")
+
+    def test_o_foco_do_envio_fica_na_janela(self):
+        self.assertEqual(self.r["foco"], ["fechar2", "fechar2", "fechar2", "textarea", True])
+        self.assertFalse(self.r["enterPreso"], "o Enter do envio, ainda apertado, não fecha a janela")
+
+    def test_nome_que_nao_cabe_aparece_inteiro(self):
+        longo = "Conferência do relatório semanal de indicadores da equipe de revisão "
+        self.assertEqual(self.r["nomes"], [[longo + "1", longo + "1 · livre"], [longo + "2", longo + "2 · livre"], [None, "Cheia · livre"]])
+
+    def test_so_o_botao_da_ultima_lista_fica_a_vista(self):
+        self.assertEqual(self.r["listas"], [[True, True, False], [True, True, True, False]])
+        chat = (ESTATICO / "chat.js").read_text(encoding="utf-8")
+        self.assertEqual(chat.count("soAUltima(ch.lista)"), 3, "ao abrir, ao chegar mensagem e ao carregar as anteriores")
+        regras = [x for x in (ESTATICO / "distribuir.css").read_text(encoding="utf-8").splitlines() if ".chat-dist.anterior" in x]
+        self.assertTrue(any("opacity: 0" in x for x in regras))
+        self.assertFalse(any("display" in x or "visibility" in x for x in regras), "escondido de outro jeito, o Tab pularia o botão")
+
+
+if __name__ == "__main__":
+    unittest.main()

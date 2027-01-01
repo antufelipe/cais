@@ -5,7 +5,8 @@
  *   - o destino é a conversa da aba (tid + session_id), nunca o título. Aba fechada ou com outra conversa: a linha fica
  *     sem destino, e linha sem destino não vai;
  *   - abas do Claude recebem pela fila do servidor (co/distribuir.py, co/fila.py) e cada linha mostra como ficou.
- *     "Repetir" manda só as que falharam, com a mesma chave; a entregue e a incerta não entram;
+ *     "Repetir" manda só as que falharam; a entregue e a incerta não entram. A mesma chave é sempre o mesmo texto: se a
+ *     linha ou a instrução mudou, a chave é outra, e quem barra a repetida é a posição na lista, no servidor;
  *   - o servidor lembra o que já saiu de cada lista (sem guardar o texto): recarregar a janela e reabrir mostra o andamento,
  *     e ele não aceita a mesma linha duas vezes. Mandar tudo outra vez é "Começar de novo";
  *   - outros agentes não confirmam a entrega: o texto entra na caixa deles sem Enter (onde isso foi comprovado) ou é copiado.
@@ -81,7 +82,7 @@
   }
 
   /** `n`: a posição na lista, que é como o servidor reconhece a linha depois de recarregar. */
-  const novaLinha = (texto, n = 0) => ({ texto, n, destino: null, sit: "", motivo: null, chave: null, aceita: false, enviado: null });
+  const novaLinha = (texto, n = 0) => ({ texto, original: texto, n, destino: null, sit: "", motivo: null, chave: null, aceita: false, enviado: null, textos: {} });
 
   const ESPERANDO = new Set(["mandando", "fila", "enviando"]);
   const FEITAS = new Set([...ESPERANDO, "entregue", "conferir", "inserida"]); // estas não mudam de destino nem de texto
@@ -108,8 +109,9 @@
 
   function pedido(hub, lista, linhas, comum, novaChave) {
     return { hub_id: hub, ...lista, linhas: linhas.map((l) => {
-      if (!l.chave) l.chave = novaChave();
-      l.enviado = compor(l.texto, comum);
+      const texto = compor(l.texto, comum);
+      if (!l.chave || l.textos[l.chave] !== texto) Object.assign(l, { chave: novaChave(), aceita: false });
+      l.textos[l.chave] = l.enviado = texto;
       l.sit = "mandando";
       l.motivo = null;
       return { chave: l.chave, n: l.n, tid: l.destino.tid, session_id: l.destino.sid || "", texto: l.enviado };
@@ -120,7 +122,8 @@
   function aplicar(l, r) {
     let { situacao: sit, motivo } = r;
     if (r.vale) { // o item já tinha saído (outra janela, antes de recarregar): é a mensagem de lá que conta, na aba dela
-      Object.assign(l, { chave: r.vale, enviado: null });
+      Object.assign(l, { chave: r.vale, enviado: l.textos[r.vale] || null });
+      if (!l.enviado) l.texto = l.original; // o que se mudou aqui não foi, e o que foi não está guardado
       if (l.destino?.tid !== r.tid) l.destino = { tid: r.tid, sid: r.session_id, tipo: sit === "inserida" ? "manual" : "fila", nome: "" };
     }
     if (sit === "desconhecida") [sit, motivo] = l.aceita ? ["conferir", "sem_registro"] : ["falhou", "nao_chegou"];
@@ -139,6 +142,9 @@
     }
   }
 
+  /** O que o campo da linha mostra: o que a aba recebeu ou, se a linha ainda pode mudar, só o corpo dela, sem a instrução. */
+  const noCampo = (l) => (FEITAS.has(l.sit) && l.enviado) || l.texto;
+
   function contar(linhas) {
     const n = { total: linhas.length, destino: 0, entregue: 0, espera: 0, falhou: 0, conferir: 0, sem: 0, inserida: 0 };
     for (const l of linhas) {
@@ -150,7 +156,7 @@
     return n;
   }
 
-  const puro = { listasDoTexto, itensEscritos, compor, novaLinha, escolher, conferirDestino, paraEnviar, paraRepetir, pedido, aplicar, restaurar, contar };
+  const puro = { listasDoTexto, itensEscritos, compor, novaLinha, escolher, conferirDestino, paraEnviar, paraRepetir, pedido, aplicar, restaurar, noCampo, contar };
 
   // ---- tela ----------------------------------------------------------------------------------------
   let dlg = null, D = null, timer = 0;
@@ -165,6 +171,7 @@
       dlg = el("dialog", { class: "dlg-largo dt-dlg", id: "dlg-distribuir", "aria-labelledby": "dt-titulo" });
       document.body.append(dlg);
       dlg.addEventListener("close", () => { clearTimeout(timer); timer = 0; });
+      raiz.addEventListener("resize", () => { if (dlg.open && D?.nos && D.linhas.length) pintarNomes(); });
     }
     const chave = fonte && `${t.info.tid}|${t.info.session_id}|${fonte}`;
     D = (chave && memoria.get(chave)) || { chave, tid: t.info.tid, hub: t.info.hub_id,
@@ -224,6 +231,12 @@
     if (!listas.length) return null;
     return el("div", { class: "chat-dist" }, el("button", { class: "btn btn-sm", type: "button", title: tx("distBotaoDica"), onclick: () => abrir(t, { listas, fonte: texto }) },
       icone("columns3"), tx("distBotao")));
+  }
+
+  /** Com várias listas na conversa, só o botão da última fica à vista; os outros aparecem com o mouse ou o foco na mensagem. */
+  function soAUltima(lista) {
+    const todos = lista.querySelectorAll(".chat-dist");
+    todos.forEach((b, i) => b.classList.toggle("anterior", i < todos.length - 1));
   }
 
   const abasDoProjeto = () => [...estado.terminais.values()].filter((t) => t.info.vivo && t.info.hub_id === D.hub && t.info.modo !== "shell");
@@ -286,7 +299,9 @@
     D.nos.recomecar = el("button", { class: "btn btn-fantasma", type: "button", onclick: recomecar }, tx("distRecomecar"));
     D.nos.repetir = el("button", { class: "btn", type: "button", onclick: () => mandar(paraRepetir(D.linhas)) }, icone("refresh"), el("span", {}));
     D.nos.enviar = el("button", { class: "btn primario", type: "button", onclick: () => mandar(paraEnviar(D.linhas)) }, icone("send"), el("span", {}));
-    rodape.append(D.nos.recomecar, el("button", { class: "btn", type: "button", onclick: fechar }, tx("fechar2")), D.nos.repetir, D.nos.enviar);
+    D.nos.fechar = el("button", { class: "btn", type: "button", onclick: fechar,
+      onkeydown: (ev) => { if (ev.repeat) ev.preventDefault(); } }, tx("fechar2")); // o foco chega aqui com o Enter do envio ainda apertado
+    rodape.append(D.nos.recomecar, D.nos.fechar, D.nos.repetir, D.nos.enviar);
     dlg.replaceChildren(cab, corpo, rodape);
     atualizar();
   }
@@ -302,12 +317,13 @@
         oninput: () => { l.texto = l.no.texto.value; pintarPrevia(l); pintarRodape(); } }),
       previa: el("p", { class: "dt-previa" }),
       destino: el("select", { "aria-label": tx("distDestinoN", { n, texto: curto(l.texto, 60) }), onchange: () => mudarDestino(l) }),
+      nome: el("p", { class: "dt-nome", "aria-hidden": "true", hidden: true }), // o seletor já diz o nome inteiro ao leitor de tela
       estado: el("div", { class: "dt-estado" }),
       sig: "", sigOps: "",
     };
     l.no.texto.value = l.texto;
     l.no.raiz = el("li", { class: "dt-linha" }, el("span", { class: "dt-n", "aria-hidden": "true" }, String(n)),
-      el("div", { class: "dt-txt" }, l.no.texto, l.no.previa), el("div", { class: "dt-para" }, l.no.destino, l.no.estado));
+      el("div", { class: "dt-txt" }, l.no.texto, l.no.previa), el("div", { class: "dt-para" }, l.no.destino, l.no.nome, l.no.estado));
     return l.no.raiz;
   }
 
@@ -326,19 +342,33 @@
     p.hidden = !p.childNodes.length;
   }
 
+  /** Pinta sem soltar o foco no vazio: se o controle em que a pessoa está for desabilitado, escondido ou trocado, o foco
+   *  vai para Fechar. Quem já foi para outro campo continua nele. */
+  function semPerderOFoco(pinta) {
+    const antes = document.activeElement, dentro = dlg.open && antes !== dlg && dlg.contains(antes);
+    pinta();
+    if (dentro && (!dlg.contains(antes) || antes.disabled || antes.hidden)) D.nos.fechar.focus();
+  }
+
   function atualizar() {
-    if (!D?.nos || !D.linhas.length) return;
+    if (D?.nos && D.linhas.length) semPerderOFoco(pintarTudo);
+  }
+
+  function pintarTudo() {
     const abas = new Map(abasDoProjeto().filter((t) => !claudeSaiu(t)).map((t) => [t.info.tid, { sid: sidDe(t), hub: t.info.hub_id }]));
     for (const l of D.linhas) conferirDestino(l, abas, D.hub);
     const ops = opcoes();
     for (const l of D.linhas) { pintarDestinoDa(l, ops); pintarEstadoDa(l); }
+    pintarNomes();
     pintarRodape();
   }
 
   function pintarDestinoDa(l, ops) {
     const s = l.no.destino, fixa = FEITAS.has(l.sit);
     s.disabled = fixa || D.voo;
-    if (l.no.texto.readOnly !== fixa) { l.no.texto.readOnly = fixa; if (fixa && l.enviado) { l.no.texto.value = l.enviado; l.no.texto.rows = linhasDe(l.enviado, 10); } pintarPrevia(l); }
+    const campo = l.no.texto, texto = noCampo(l);
+    if (campo.value !== texto) { campo.value = texto; campo.rows = linhasDe(texto, fixa ? 10 : 6); }
+    if (campo.readOnly !== fixa) { campo.readOnly = fixa; pintarPrevia(l); }
     l.no.raiz.dataset.sit = l.sit;
     const lista = l.destino && !ops.some((o) => o.tid === l.destino.tid) ? [...ops, { ...l.destino, rotulo: l.destino.nome || tx("distForaDaJanela") }] : ops; // já mandada para uma aba que fechou
     const sig = JSON.stringify(lista.map((o) => [o.tid, o.rotulo, o.tipo]));
@@ -348,6 +378,23 @@
       s.replaceChildren(...[el("option", { value: "" }, tx("distSemDestino")), grupo("fila"), grupo("manual")].filter(Boolean));
     }
     s.value = l.destino?.tid || "";
+    l.no.escolhida = lista.find((o) => o.tid === l.destino?.tid);
+  }
+
+  let regua = null;
+
+  /** O seletor fechado corta o nome comprido, e duas abas de começo igual ficariam iguais: o que não cabe aparece inteiro embaixo. */
+  function pintarNomes() {
+    const s = D.linhas[0].no.destino, espaco = s.clientWidth - 40; // recuo dos dois lados, a seta e as reticências
+    regua ||= document.createElement("canvas").getContext("2d");
+    regua.font = getComputedStyle(s).font;
+    const cabe = (x) => regua.measureText(x).width <= espaco;
+    for (const l of D.linhas) {
+      const o = l.no.escolhida, nome = o && (o.nome || o.rotulo);
+      l.no.destino.title = o ? o.rotulo : "";
+      l.no.nome.hidden = !o || cabe(nome);
+      if (o && l.no.nome.textContent !== nome) l.no.nome.textContent = nome;
+    }
   }
 
   const ICONE = { mandando: "send", fila: "pause", enviando: "send", entregue: "check", falhou: "x", conferir: "alert", sem_destino: "info", inserida: "terminal" };
@@ -383,7 +430,10 @@
   }
 
   function pintarRodape() {
-    if (!D.nos.enviar) return;
+    if (D.nos.enviar) semPerderOFoco(pintarBotoes);
+  }
+
+  function pintarBotoes() {
     const n = contar(D.linhas), vai = paraEnviar(D.linhas).length, rep = paraRepetir(D.linhas).length;
     const partes = [["entregue", "distN_entregue"], ["espera", "distN_espera"], ["falhou", "distN_falhou"], ["conferir", "distN_conferir"], ["inserida", "distN_inserida"]]
       .filter(([k]) => n[k]).map(([k, c]) => txp(c, n[k]));
@@ -391,13 +441,11 @@
     if (D.nos.resumo.textContent !== txt) D.nos.resumo.textContent = txt;
     D.nos.enviar.disabled = !vai || D.voo || D.lendo;
     D.nos.enviar.lastChild.textContent = vai ? txp("distEnviar", vai) : tx("distEnviarNada");
-    const focoNoRepetir = document.activeElement === D.nos.repetir && !rep;
     D.nos.repetir.hidden = !rep;
     D.nos.repetir.disabled = D.voo;
     D.nos.repetir.lastChild.textContent = txp("distRepetir", rep);
     D.nos.nota.hidden = !D.linhas.some((l) => FEITAS.has(l.sit) && !l.enviado);
     D.nos.recomecar.hidden = !jaFoi(D) || n.espera > 0;
-    if (focoNoRepetir) dlg.querySelector(".dlg-cabecalho button")?.focus(); // o botão sumiu com o foco nele
   }
 
   async function recomecar() {
@@ -488,7 +536,7 @@
   }
 
   raiz.Distribuir = {
-    puro, abrir, daAba, botaoDaMensagem,
+    puro, abrir, daAba, botaoDaMensagem, soAUltima,
     aoSincronizar: () => { if (dlg?.open && !D?.voo) atualizar(); },
     acoesPaleta: () => {
       const t = estado.terminais.get(estado.abaAtiva);

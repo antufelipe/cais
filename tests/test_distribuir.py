@@ -278,6 +278,19 @@ class DepoisDeRecarregarTests(BaseDistribuir):
         self.assertEqual(self.mandar(self.linha(self.b, "Parte B", n=1), itens=["x", "y"])[0]["situacao"], "fila")
         self.assertEqual(len(self.app.state.fila.da_aba(self.b)), 3)
 
+    def test_repetir_com_o_texto_mudado(self):
+        self.prompt(self.a, "trabalhando")
+        falhou = self.linha(self.a, "Parte A\n\nantiga", n=0)
+        with mock.patch.object(fila_mod, "MAX_POR_ABA", 0):
+            self.assertEqual(self.mandar(falhou)[0]["situacao"], "falhou")
+        nova = self.linha(self.a, "Parte A!\n\nnova", n=0)
+        self.assertEqual(self.mandar(nova)[0]["situacao"], "fila")
+        # a resposta se perdeu: a mesma chave, ou outra com o texto mudado, não põe a segunda nem troca a primeira
+        self.assertEqual(self.mandar({**nova, "texto": "outro"})[0]["situacao"], "fila")
+        r = self.mandar(self.linha(self.a, "mudado de novo", n=0))[0]
+        self.assertEqual((r["situacao"], r["vale"]), ("fila", nova["chave"]))
+        self.assertEqual([m["texto"] for m in self.app.state.fila.da_aba(self.a)], ["Parte A!\n\nnova"])
+
     def test_dois_envios_ao_mesmo_tempo_poem_uma_so(self):
         self.prompt(self.a, "trabalhando")
         linhas, r = [self.linha(self.a, "Parte A", n=0) for _ in range(4)], []

@@ -64,7 +64,7 @@ Any other `{{name}}` becomes a blank for you to fill. **Tab** goes to the next o
 
 ## Distribute a list
 
-When a message has a list, yours or the agent's, **Distribute** at the end of it opens the list as lines. Choose a tab for each line and click **Send**. You can also open it from the **⋯** menu, or from the palette (**Ctrl+K**, "Distribute a list across tabs"): it takes the list in the message box, then the last one in the conversation, or lets you write one.
+When a message has a list, yours or the agent's, **Distribute** at the end of it opens the list as lines. Only the latest list keeps the button in view: in the earlier ones it shows when you point at the message or reach it with **Tab**. Choose a tab for each line and click **Send**. You can also open it from the **⋯** menu, or from the palette (**Ctrl+K**, "Distribute a list across tabs"): it takes the list in the message box, then the last one in the conversation, or lets you write one.
 
 - A line without a destination is not sent. You can edit each line before sending.
 - **Instruction for every line** is added to the end of each one, and you see it under the line.

@@ -248,6 +248,7 @@ const Chat = (() => {
     ch.lista.replaceChildren();
     ch.lista.append(barraAntes(t), frag);
     if (!ch.lista.querySelector(".lt-msg, .chat-ferr, .chat-sis")) ch.lista.append(vazio(t));
+    window.Distribuir?.soAUltima(ch.lista);
     irAoFim(t);
     pintarStatus(t);
   }
@@ -286,6 +287,7 @@ const Chat = (() => {
       anexar(t, frag, (r.itens || []).map((it) => montarItem(t, it)));
       ch.ultimoTipo = tipoDepois;
       barra.after(frag);
+      window.Distribuir?.soAUltima(ch.lista);
       ch.lista.querySelector(":scope > .cmp-chat-vazio")?.remove();
       ch.inicio = r.inicio || 0;
       barra.hidden = !(ch.inicio > 0);
@@ -305,6 +307,7 @@ const Chat = (() => {
     const mudou = novos.length > 0;
     if (noFim) for (const n of novos.slice(-3)) chegar(n, { y: 8 }); // só o que chega ao vivo, à vista; o histórico já está lá
     if (mudou) ch.lista.querySelector(":scope > .cmp-chat-vazio")?.remove();
+    if (novos.some((n) => n.querySelector(".chat-dist"))) window.Distribuir.soAUltima(ch.lista);
     pintarStatus(t);
     if (noFim) irAoFim(t);
     else if (mudou) { ch.noFim = perto(ch.lista); ch.novas = true; pintarIrFim(t); }
