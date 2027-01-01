@@ -7,6 +7,7 @@
 - macOS 12 or newer.
 - Python 3.12, 3.13 or 3.14, from [python.org](https://www.python.org/downloads/), Homebrew (`brew install python@3.14`) or uv. The Python that comes with macOS is too old.
 - At least one agent installed and signed in: `claude`, `codex`, `cursor-agent` or `gemini`.
+- Optional: git 2.31 or newer, to [compare changes](bordo.md#check-against-git).
 - An internet connection the first time, to download the Python packages.
 
 ## Install

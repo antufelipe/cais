@@ -131,8 +131,8 @@ class Fila:
     def por(self, tid: str, texto: str, de: str | None = None, validade_s: float | None = None,
             chave: str | None = None, presa_a: str | None = None) -> dict[str, Any]:
         """`de`: o par ob:<Nome> de um bot (None = o usuário). `validade_s`: passou disto sem sair, some: o pedido de um
-        bot é sobre a aba de agora, e não vale solto horas depois. `chave`: ver o começo do arquivo. `presa_a`: a conversa que quem chama já conferiu; a aba pode mudar
-        de conversa até aqui, e por isso vale esta, e não a de agora."""
+        bot é sobre a aba de agora, e não vale solto horas depois. `chave`: ver o começo do arquivo.
+        `presa_a`: a conversa que quem chama já conferiu. A aba pode mudar de conversa até aqui: vale esta, e não a de agora."""
         limpo = limpar(texto)
         if not limpo.strip():
             raise HTTPException(400, M("fila.vazia"))
