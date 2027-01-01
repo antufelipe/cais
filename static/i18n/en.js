@@ -1438,6 +1438,7 @@ CO_I18N.registrar("en", "English", {
     "other": "{n} touched files are outside this repository."
   },
   "gitSemFiltro": "This repository defines its own filters, which Cais does not use: a filtered file may show as changed.",
+  "gitSubmodulos": "For submodules, only the commit is compared: an uncommitted change inside them doesn't show up here.",
   "gitSemCruzar": "Without a readable conversation, the agent's changes can't be told apart.",
   "gitSoLeitura": "Read-only (status, diff, log), in the tab's folder. Never runs by itself.",
   "gitPaleta": "Bordo: check against git",

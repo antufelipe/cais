@@ -39,7 +39,7 @@ It runs only when you click, and groups the result:
 
 Click a file to see its changes. To refresh, click **Check again**.
 
-Cais only runs git commands that read, and never writes to the repository. It uses the filters from your own git configuration, such as Git LFS, and not the ones defined inside the folder. It needs git 2.31 or newer. [How this is enforced](architecture.md#security)
+Cais only runs git commands that read, and never writes to the repository. It uses the filters from your own git configuration, such as Git LFS, and not the ones defined inside the folder. It needs git 2.31 or newer. For submodules it compares only the commit, and Bordo says so when the project has one. [How this is enforced](architecture.md#security)
 
 ## Good to know
 

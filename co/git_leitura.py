@@ -27,7 +27,7 @@ from typing import Any
 from co import caminhos, mac, processos
 
 TIMEOUT_S = 5.0  # por comando
-TIMEOUT_TOTAL_S = 10.0  # uma conferência inteira (seis comandos) nunca passa disto
+TIMEOUT_TOTAL_S = 10.0  # uma conferência inteira (até seis comandos) nunca passa disto
 MAX_SAIDA = 2 * 1024 * 1024  # status/numstat/log
 MAX_DIFF = 256 * 1024  # diff de um arquivo (o front mostra até aqui e diz "cortado")
 MAX_ENTRADAS = 500
@@ -40,8 +40,9 @@ _ENV_FORA = ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY
 _PREFIXO = ["--no-pager", "--no-optional-locks", "--literal-pathspecs",
             "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-c", "color.ui=never", "-c", "log.showSignature=false"]
 _DIFF = ["--no-color", "--no-ext-diff", "--no-textconv", "--no-renames", "--submodule=short", "--ignore-submodules=dirty"]
-# o `status` entraria em cada submódulo e leria a config dele; assim só compara o commit apontado
-_STATUS = ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"]
+# o `status` entraria em cada submódulo e leria a config dele; assim só compara o commit apontado.
+# v2 com --branch: o HEAD e o ramo vêm junto (no Windows cada git a mais custa uns 90 ms, quase todos de abrir o processo)
+_STATUS = ["status", "--porcelain=v2", "--branch", "--no-ahead-behind", "-z", "--no-renames", "--untracked-files=all", "--ignore-submodules=dirty"]
 # o nome pode ser vazio: [filter ""] vale para `filter=` no .gitattributes
 _FILTRO = re.compile(r"(filter|lfs\.extension)\.(.*)\.(clean|smudge|process|required)", re.S)
 # o que o `git lfs install` grava: um programa do PATH da pessoa, mesmo quando a gravação foi na pasta (--local).
@@ -266,29 +267,41 @@ def _programas_da_pasta(r: str) -> bool:
     return bool(vazios)
 
 
-def _head(pasta: str) -> str | None:
-    saida, _ = rodar(pasta, ["rev-parse", "-q", "--verify", "HEAD"], ok=(0, 1))
-    return _txt(saida).strip() or None
-
-
-def _branch(pasta: str) -> str | None:
-    saida, _ = rodar(pasta, ["symbolic-ref", "-q", "--short", "HEAD"], ok=(0, 1))
-    return _txt(saida).strip() or None  # None = HEAD destacado
-
-
-def _status(pasta: str) -> tuple[list[dict[str, Any]], bool]:
-    """`status --porcelain=v1 -z` sem detectar renomeação (uma entrada por caminho)."""
-    saida, cortado = rodar(pasta, _STATUS)
-    itens: list[dict[str, Any]] = []
+def _status(pasta: str, *caminho: str) -> dict[str, Any]:
+    """{head, branch, itens, cortado} de um `status` só. Sem detectar renomeação: uma entrada por caminho.
+    head None = sem commits; branch None = HEAD destacado."""
+    saida, cortado = rodar(pasta, [*_STATUS, *(("--", *caminho) if caminho else ())])
+    r: dict[str, Any] = {"head": None, "branch": None, "itens": []}
+    campos = {b"1": 8, b"u": 10}  # quantos vêm antes do caminho, que pode ter espaço
     for reg in saida.split(b"\0"):
-        if len(reg) < 4 or reg[2:3] != b" ":
+        tipo, _, resto = reg.partition(b" ")
+        if tipo == b"#":
+            nome, _, valor = _txt(resto).partition(" ")
+            campo = {"branch.oid": "head", "branch.head": "branch"}.get(nome)
+            if campo and valor not in ("(initial)", "(detached)"):
+                r[campo] = valor
             continue
-        if len(itens) >= MAX_ENTRADAS:
+        if tipo == b"?":
+            xy, sub, arquivo = "??", False, resto
+        elif tipo in campos:
+            partes = reg.split(b" ", campos[tipo])
+            if len(partes) <= campos[tipo]:
+                continue  # registro cortado pelo limite
+            xy, sub, arquivo = _txt(partes[1]).replace(".", " "), partes[2][:1] == b"S", partes[-1]
+        else:
+            continue
+        if len(r["itens"]) >= MAX_ENTRADAS:
             cortado = True
             break
-        xy = _txt(reg[:2])
-        itens.append({"caminho": _txt(reg[3:]), "x": xy[0], "y": xy[1]})
-    return itens, cortado
+        r["itens"].append({"caminho": _txt(arquivo), "x": xy[0], "y": xy[1], "submodulo": sub})
+    return {**r, "cortado": cortado}
+
+
+def _tem_submodulo(r: str, itens: list[dict[str, Any]]) -> bool:
+    try:
+        return any(it["submodulo"] for it in itens) or os.lstat(os.path.join(r, ".gitmodules")).st_size > 0
+    except OSError:
+        return False
 
 
 def _numstat(pasta: str, head: str | None) -> dict[str, tuple[int | None, int | None]]:
@@ -371,9 +384,9 @@ def _conferir(pasta: str, tocados: list[str] | None, sessao_desde: datetime | No
               turno_desde: datetime | None) -> dict[str, Any]:
     r = raiz(pasta)
     sem_filtro = _programas_da_pasta(r)
-    head = _head(r)
-    status, cortado = _status(r)
-    numstat = _numstat(r, head)
+    estado = _status(r)
+    head, status = estado["head"], estado["itens"]
+    numstat = _numstat(r, head) if any(it["x"] != "?" for it in status) else {}  # só arquivo novo, ou nada: não há o que contar
     commits = _commits_desde(r, sessao_desde) if head else []
     tocados_chave = {_chave(c): c for c in (tocados or [])}
     raiz_chave = _chave(r)
@@ -413,9 +426,9 @@ def _conferir(pasta: str, tocados: list[str] | None, sessao_desde: datetime | No
     # tocados primeiro (o que o agente fez), depois o resto; dentro de cada grupo, por caminho
     mudados.sort(key=lambda x: (not x["tocado"], x["caminho"].lower()))
     return {
-        "ok": True, "raiz": r, "branch": _branch(r), "head": head[:8] if head else None, "sem_commits": head is None,
-        "mudados": mudados, "tocados_limpos": limpos, "tocados_fora": fora, "truncado": cortado,
-        "sem_filtro": sem_filtro,
+        "ok": True, "raiz": r, "branch": estado["branch"], "head": head[:8] if head else None, "sem_commits": head is None,
+        "mudados": mudados, "tocados_limpos": limpos, "tocados_fora": fora, "truncado": estado["cortado"],
+        "sem_filtro": sem_filtro, "submodulos": _tem_submodulo(r, status),
         "commits": [{k: v for k, v in c.items() if k != "arquivos"} | {"n_arquivos": len(c["arquivos"])} for c in commits],
         "sessao_desde": sessao_desde.isoformat(timespec="seconds") if sessao_desde else None,
         "turno_desde": turno_desde.isoformat(timespec="seconds") if turno_desde else None,
@@ -502,9 +515,9 @@ def _diff_rel(r: str, caminho: Any) -> dict[str, Any]:
     if os.path.isdir(os.path.join(r, rel)):
         return {"ok": False, "motivo": "diretorio", "detalhe": None, "caminho": rel}
     _programas_da_pasta(r)
-    saida, _ = rodar(r, [*_STATUS, "--", rel])
-    novo = saida.split(b"\0", 1)[0] == b"?? " + rel.encode("utf-8")  # só o próprio caminho, nada mais
-    head = None if novo else _head(r)
+    estado = _status(r, rel)
+    novo = [(it["x"], it["caminho"]) for it in estado["itens"][:1]] == [("?", rel)]  # só o próprio caminho, nada mais
+    head = None if novo else estado["head"]
     if not head and not novo:
         return {"ok": True, "caminho": rel, "novo": False, "diff": "", "cortado": False, "limite": MAX_DIFF}  # limpo ou ignorado
     if head:

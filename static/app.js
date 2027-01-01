@@ -9888,6 +9888,7 @@ function montarSecaoGit(t, g) {
     const notas = [];
     if (r.truncado) notas.push(tx("gitTruncado"));
     if (r.sem_filtro) notas.push(tx("gitSemFiltro"));
+    if (r.submodulos) notas.push(tx("gitSubmodulos"));
     if (r.tocados_fora) notas.push(txp("gitTocadosFora", r.tocados_fora));
     if (!r.cruzado && t.info.modo !== "shell") notas.push(tx("gitSemCruzar"));
     if (notas.length) nos.push(el("p", { class: "bo-rodape" }, notas.join(" ")));

@@ -52,6 +52,39 @@ class LeituraTests(TesteIsolado):
         self.repo.mkdir()
         _repo(self.repo)
 
+    def test_situacoes_do_status(self):
+        """O HEAD, o ramo e cada arquivo saem de um `status` só: conferidos contra o que o git responde em separado."""
+        com_espaco = self.repo / "com espaço" / "ação 1.py"
+        com_espaco.parent.mkdir()
+        com_espaco.write_text("x\n", encoding="utf-8")
+        _git(self.repo, "add", ".")
+        _git(self.repo, "commit", "-q", "-m", "dois")
+        r = git_leitura.conferir(str(self.repo))
+        self.assertEqual((r["mudados"], r["submodulos"], r["branch"], r["head"]), ([], False, "main", _git(self.repo, "rev-parse", "HEAD")[:8]))
+        com_espaco.write_text("y\n", encoding="utf-8")
+        (self.repo / "b.py").unlink()
+        (self.repo / "a.py").write_text("um\n", encoding="utf-8")
+        _git(self.repo, "add", "a.py")
+        _git(self.repo, "mv", "c.py", "d.py")
+        (self.repo / "novo 2.py").write_text("n\n", encoding="utf-8")
+        _git(self.repo, "checkout", "-q", "--detach")
+        r = git_leitura.conferir(str(self.repo))
+        self.assertEqual({m["caminho"]: (m["status"], m["staged"], m["adicionadas"], m["removidas"]) for m in r["mudados"]}, {
+            "com espaço/ação 1.py": ("M", False, 1, 1), "b.py": ("D", False, 0, 1), "a.py": ("M", True, 0, 1),
+            "c.py": ("D", True, 0, 1), "d.py": ("A", True, 1, 0), "novo 2.py": ("??", False, None, None)})
+        self.assertIsNone(r["branch"])
+        self.assertIn("+y", git_leitura.diff_arquivo(str(self.repo), "com espaço/ação 1.py")["diff"])
+
+    def test_conflito(self):
+        _git(self.repo, "checkout", "-q", "-b", "outro/ramo")
+        (self.repo / "a.py").write_text("deles\n", encoding="utf-8")
+        _git(self.repo, "commit", "-qam", "deles")
+        _git(self.repo, "checkout", "-q", "main")
+        (self.repo / "a.py").write_text("nosso\n", encoding="utf-8")
+        _git(self.repo, "commit", "-qam", "nosso")
+        subprocess.run(["git", "-c", "user.name=T", "-c", "user.email=t@e.st", "merge", "-q", "outro/ramo"], cwd=self.repo, capture_output=True)
+        self.assertEqual([(m["caminho"], m["status"]) for m in git_leitura.conferir(str(self.repo))["mudados"]], [("a.py", "U")])
+
     def test_pasta_sem_git_e_git_ausente(self):
         solta = self.tmp / "solta"
         solta.mkdir()
@@ -444,7 +477,9 @@ class ProgramasConfiguradosTests(TesteIsolado):
         _git(dentro, "config", "filter.f.clean", cmd)
         self.tocar(dentro)
         self.referencia(marca, "status", "--short")
-        self.assertEqual(self.ler_tudo()["mudados"], [])
+        (dentro / "a.py").write_text("sem commit\n", encoding="utf-8")
+        r = self.ler_tudo()
+        self.assertEqual((r["mudados"], r["submodulos"]), ([], True), "a janela avisa que dele só se compara o commit")
         self.assertFalse(marca.exists())
         _git(dentro, "config", "--remove-section", "filter.f")
         _git(dentro, "commit", "-q", "--allow-empty", "-m", "novo")
@@ -485,6 +520,15 @@ class ProgramasConfiguradosTests(TesteIsolado):
             git_leitura._operacao.config = [("filter.a=b.clean", "")]
             env = git_leitura._env()
         self.assertEqual((env["GIT_CONFIG_COUNT"], env["GIT_CONFIG_KEY_0"], env["GIT_CONFIG_KEY_1"]), ("2", "core.abbrev", "filter.a=b.clean"))
+
+
+class AvisoDeSubmoduloTests(unittest.TestCase):
+    def test_na_tela_nos_dois_idiomas_e_so_com_submodulo(self):
+        estatico = Path(__file__).resolve().parent.parent / "static"
+        self.assertIn('if (r.submodulos) notas.push(tx("gitSubmodulos"));', (estatico / "app.js").read_text(encoding="utf-8"))
+        for lingua, trecho in (("pt-BR", "só se compara o commit"), ("en", "only the commit is compared")):
+            linha = next(x for x in (estatico / "i18n" / f"{lingua}.js").read_text(encoding="utf-8").splitlines() if '"gitSubmodulos"' in x)
+            self.assertIn(trecho, linha)
 
 
 @unittest.skipUnless(TEM_GIT, "git ausente")

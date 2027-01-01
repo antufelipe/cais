@@ -42,7 +42,7 @@ How specific features behave inside, for people changing the code. The big pictu
 [Check against git](bordo.md#check-against-git) follows these rules:
 
 - Runs only when you click: never polling, never from a hook.
-- Uses only read commands (`status`, `diff-index`, `log`), with `--no-optional-locks`, no pager, no external diff and no textconv. `diff-index` is used instead of `git diff` because the latter rewrites `.git/index`. Nothing is written to the repository.
+- Uses only read commands (`rev-parse`, `config --list`, `status`, `diff-index`, `log`), with `--no-optional-locks`, no pager, no external diff and no textconv. `diff-index` is used instead of `git diff` because the latter rewrites `.git/index`. Nothing is written to the repository.
 - Each command is an argument list, never a shell line. Variables that would redirect git (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_EXTERNAL_DIFF`…) are removed from the environment.
 - The folder comes from the tab launch, never from the UI. The diff path must be relative, inside the repository and outside `.git`.
 - Output is capped (2 MB and 500 entries per command) with a 5 s timeout per command.
