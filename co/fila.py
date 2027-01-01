@@ -8,6 +8,9 @@ deixavam a mensagem presa para sempre (ou sumida). Aqui:
 - quem decide é o servidor, que reconfere enquanto houver algo na fila, e não um evento que pode não vir;
 - a entrega é confirmada pelo hook (UserPromptSubmit). Sem confirmação, um Enter a mais; ainda sem, a mensagem fica
   "retida", à vista, com o motivo. Nada some calado;
+- quem envia pode dar uma `chave`: repetir o pedido com ela não põe outra mensagem, e `por_chave` conta o que houve com
+  a primeira mesmo depois de ela sair da fila (o envio para várias abas e a distribuição de tarefas usam isto);
+- a mensagem `presa` vale só para a conversa em que foi posta: a aba mudou de conversa, ela fica retida;
 - o motivo da espera é público (`motivo`): o front escreve "esperando o turno acabar", "limite até 14:50"…
 
 Situações: espera → enviando → (entregue: a linha some) | retida. Uma por vez, na ordem, por aba. Quem está em limite de
@@ -22,10 +25,11 @@ import os
 import re
 import threading
 import time
+from collections import OrderedDict
 from typing import Any, Callable
 
 from fastapi import HTTPException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from . import estado, ferramental
 from .i18n import M
@@ -40,6 +44,8 @@ REENTER_S = 5.0           # sem confirmação: um Enter a mais (o TUI engoliu o 
 CONFIRMAR_S = 20.0        # ainda sem confirmação: retida
 COMANDO_S = 2.0           # /comando, !bash e #memória não abrem turno: contam como entregues depois disto
 DIAS_GUARDA = 30
+MAX_FINS = 1000           # quantas mensagens com chave ainda se sabe como acabaram (em memória)
+RE_CHAVE = r"^[A-Za-z0-9-]{8,64}$"
 # diálogo na tela: cauda curta (a do ferramental é longa e "erra para o lado seguro", o que aqui prenderia a fila)
 CAUDA_DIALOGO = 900
 
@@ -49,10 +55,14 @@ _CONTROLE = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 OCUPADA, PERMISSAO, LIMITE, ERRO, ABRINDO = "ocupada", "permissao", "limite", "erro", "abrindo"
 MENU, RASCUNHO, DIGITANDO, PARADA = "menu", "rascunho", "digitando", "parada"
 REABERTA, SEM_CONFIRMACAO = "reaberta", "sem_confirmacao"
+OUTRA_CONVERSA = "outra_conversa"
+# como acabou uma mensagem com chave que já não está na tabela
+ENTREGUE, INCERTA, REMOVIDA = "entregue", "incerta", "removida"
 
 
 class FilaIn(BaseModel):
     texto: str
+    chave: str | None = Field(None, pattern=RE_CHAVE)
 
 
 def limpar(texto: str) -> str:
@@ -76,6 +86,7 @@ class Fila:
         self.app, self.st, self.g, self.publicar = app, st, g, publicar
         self.livre_desde: dict[str, float] = {}
         self.envios: dict[int, dict[str, Any]] = {}  # id → {marca, em, reenter}: só da mensagem "enviando"
+        self.fins: OrderedDict[str, dict[str, Any]] = OrderedDict()  # chave → {situacao, tid}
         self._trava = threading.RLock()
         self._acordar = threading.Event()
         self._parar = threading.Event()
@@ -97,23 +108,47 @@ class Fila:
     def resumo(self, tid: str) -> list[dict[str, Any]]:
         return [{**m, "texto": m["texto"][:PREVIA], "cortada": len(m["texto"]) > PREVIA} for m in self.da_aba(tid)]
 
-    def por(self, tid: str, texto: str, de: str | None = None, validade_s: float | None = None) -> dict[str, Any]:
+    def por_chave(self, chave: str | None) -> dict[str, Any] | None:
+        """O que houve com a mensagem desta chave: a linha dela, ou como acabou. None = nunca chegou (ou é antiga demais)."""
+        if not chave:
+            return None
+        with self._trava:
+            m = self.st()._one("SELECT id, tid, situacao, motivo FROM fila_mensagens WHERE chave = ?", (chave,))
+            return dict(m) if m else self.fins.get(chave)
+
+    def _fim(self, m: dict[str, Any], situacao: str) -> None:
+        """Chamar com a trava, junto do DELETE: entregue e tirada pelo usuário somem da tabela do mesmo jeito."""
+        if m.get("chave"):
+            self.fins[m["chave"]] = {"id": m["id"], "tid": m["tid"], "situacao": situacao, "motivo": None}
+            while len(self.fins) > MAX_FINS:
+                self.fins.popitem(last=False)
+
+    @staticmethod
+    def _mudou_de_conversa(term: Any, m: dict[str, Any]) -> bool:
+        """Chamar depois de `bloqueio`, que relê a conversa da aba."""
+        return bool(m.get("presa")) and m.get("session_id") != term.lancamento.session_id
+
+    def por(self, tid: str, texto: str, de: str | None = None, validade_s: float | None = None,
+            chave: str | None = None, presa: bool = False) -> dict[str, Any]:
         """`de`: o par ob:<Nome> de um bot (None = o usuário). `validade_s`: passou disto sem sair, some: o pedido de um
-        bot é sobre a aba de agora, e não vale solto horas depois."""
+        bot é sobre a aba de agora, e não vale solto horas depois. `chave` e `presa`: ver o começo do arquivo."""
         limpo = limpar(texto)
         if not limpo.strip():
             raise HTTPException(400, M("fila.vazia"))
         if len(limpo) > TEXTO_MAX:
             raise HTTPException(413, M("fila.grande", n=TEXTO_MAX))
-        term = self._term(tid)
         with self._trava:
+            ja = self.por_chave(chave)
+            if ja is not None:
+                return {"id": ja["id"], "na_frente": 0, "repetida": True}
+            term = self._term(tid)
             if len(self.da_aba(tid)) >= MAX_POR_ABA:
                 raise HTTPException(409, M("fila.cheia", n=MAX_POR_ABA))
             conn = self.st().conn
             cur = conn.execute(
-                "INSERT INTO fila_mensagens (tid, session_id, texto, criada_em, motivo, de, validade) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO fila_mensagens (tid, session_id, texto, criada_em, motivo, de, validade, chave, presa) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (tid, term.lancamento.session_id, limpo, estado.iso(time.time()), self.bloqueio(term), de,
-                 estado.iso(time.time() + validade_s) if validade_s else None))
+                 estado.iso(time.time() + validade_s) if validade_s else None, chave, int(presa)))
             conn.commit()
             mid = int(cur.lastrowid)
         self.publicar(tid)
@@ -139,8 +174,10 @@ class Fila:
 
     def tirar(self, tid: str, mid: int) -> None:
         with self._trava:
-            if not self._exec("DELETE FROM fila_mensagens WHERE id = ? AND tid = ?", (mid, tid)):
+            m = self._linha(mid)
+            if m is None or not self._exec("DELETE FROM fila_mensagens WHERE id = ? AND tid = ?", (mid, tid)):
                 raise HTTPException(404, M("fila.nao_encontrada"))
+            self._fim(m, INCERTA if m["situacao"] == "enviando" or m["motivo"] == SEM_CONFIRMACAO else REMOVIDA)
             self.envios.pop(mid, None)
         self.publicar(tid)
         self.acordar()  # se era a retida da frente, a próxima pode ir
@@ -149,8 +186,10 @@ class Fila:
         """Aba fechada pelo usuário: as mensagens dele ficam guardadas com a conversa e voltam, retidas, se ela for
         reaberta (`adotar`). Vão embora as que já saíram, as de bots (têm validade) e as de uma aba sem conversa."""
         with self._trava:
-            for m in self.da_aba(tid):
+            for m in self._rows("SELECT id, tid, situacao, chave FROM fila_mensagens WHERE tid = ?", (tid,)):
                 self.envios.pop(m["id"], None)
+                if m["situacao"] == "enviando":
+                    self._fim(m, INCERTA)
             self._exec("DELETE FROM fila_mensagens WHERE tid = ? AND (session_id IS NULL OR situacao = 'enviando' OR de IS NOT NULL)", (tid,))
             self._exec("UPDATE fila_mensagens SET situacao = 'retida', motivo = ? WHERE tid = ?", (REABERTA, tid))
             self.livre_desde.pop(tid, None)
@@ -171,12 +210,20 @@ class Fila:
         return n
 
     def soltar(self, tid: str) -> int:
-        """As retidas voltam a esperar a vez (o usuário mandou)."""
+        """As retidas voltam a esperar a vez (o usuário mandou). A presa a outra conversa passa a valer para a de agora."""
+        term = self.app.state.terminais.obter(tid)
         with self._trava:
+            if term is not None and term.lancamento.session_id:
+                self._exec("UPDATE fila_mensagens SET session_id = ? WHERE tid = ? AND situacao = 'retida' AND presa = 1",
+                           (term.lancamento.session_id, tid))
             n = self._exec("UPDATE fila_mensagens SET situacao = 'espera', motivo = NULL WHERE tid = ? AND situacao = 'retida'", (tid,))
         self.publicar(tid)
         self.acordar()
         return n
+
+    def _linha(self, mid: int) -> dict[str, Any] | None:
+        m = self.st()._one("SELECT id, tid, session_id, texto, situacao, motivo, chave, presa FROM fila_mensagens WHERE id = ?", (mid,))
+        return dict(m) if m else None
 
     # ---- decisão -----------------------------------------------------------------------------------
     def _term(self, tid: str) -> Any:
@@ -237,12 +284,14 @@ class Fila:
         na tela (o Enter escolheria uma opção) e o agente parado seguram."""
         term = self._term(tid)
         with self.app.state.tunel_trava, self._trava:
-            m = next((x for x in self.da_aba(tid) if x["id"] == mid), None)
-            if m is None or m["situacao"] == "enviando":
+            m = self._linha(mid)
+            if m is None or m["tid"] != tid or m["situacao"] == "enviando":
                 raise HTTPException(404, M("fila.nao_encontrada"))
             motivo = self.bloqueio(term)
             if motivo in (PERMISSAO, MENU, PARADA, ABRINDO):
                 raise HTTPException(409, M(f"fila.bloqueio_{motivo}"))
+            if self._mudou_de_conversa(term, m):
+                raise HTTPException(409, M("fila.bloqueio_outra_conversa"))
             self._escrever(term, m)
         self.publicar(tid)
         self.acordar()
@@ -263,6 +312,7 @@ class Fila:
                 # turno rodando sem o hook ter dito qual prompt: o Claude recebeu (fila dele, ou hook perdido)
                 passou >= CONFIRMAR_S and est == "trabalhando"):
             self._exec("DELETE FROM fila_mensagens WHERE id = ?", (m["id"],))
+            self._fim(m, ENTREGUE if confirmado else INCERTA)  # sem o hook, há turno rodando mas não se sabe de qual pedido
             self.envios.pop(m["id"], None)
             return True
         digitou = float(getattr(term, "ultima_digitacao", 0) or 0) > e["em"]
@@ -301,13 +351,16 @@ class Fila:
 
     def _passo_da_aba(self, term: Any, m: dict[str, Any]) -> bool:
         with self.app.state.tunel_trava, self._trava:
-            atual = self._rows("SELECT id, texto, situacao, motivo FROM fila_mensagens WHERE id = ?", (m["id"],))
-            if not atual:
+            atual = self._linha(m["id"])
+            if atual is None:
                 return False  # tirada nesse meio-tempo
-            m = {**m, **atual[0]}
+            m = atual
             if m["situacao"] == "enviando":
                 return self._confirmar(term, m)
             motivo = self.bloqueio(term)
+            if self._mudou_de_conversa(term, m):
+                self._exec("UPDATE fila_mensagens SET situacao = 'retida', motivo = ? WHERE id = ?", (OUTRA_CONVERSA, m["id"]))
+                return True
             if motivo:
                 self.livre_desde.pop(m["tid"], None)
                 if motivo == m["motivo"]:
@@ -366,7 +419,7 @@ def registrar(app: Any, st: Callable[[], Any], g: Any) -> Fila:
 
     @app.post("/api/terminais/{tid}/fila")
     def por_na_fila(tid: str, body: FilaIn) -> dict[str, Any]:
-        return fila.por(tid, body.texto)
+        return fila.por(tid, body.texto, chave=body.chave)
 
     @app.post("/api/terminais/{tid}/fila/soltar")
     def soltar_fila(tid: str) -> dict[str, Any]:

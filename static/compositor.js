@@ -77,9 +77,9 @@ const Compositor = (() => {
     );
     t.host.append(raiz);
     t.cmp = { raiz, texto, pop, fila, dica, destino, bEnviar, arquivo, bModo, bModelo, itens: [], sel: -1, popTipo: null,
-      hist: -1, rascunho: "", sigFila: "", enviandoAgora: false, destinoModo: "aba", destinoTids: [], timerArq: 0, buscaArq: 0 };
+      hist: -1, rascunho: "", sigFila: "", enviandoAgora: false, destinoModo: "aba", destinoTids: [], envio: null, timerArq: 0, buscaArq: 0 };
 
-    texto.addEventListener("input", () => { autoAltura(t); t.cmp.hist = -1; detectarArroba(t); pintarEnviar(t); });
+    texto.addEventListener("input", () => { if (!texto.value) largarParcial(t); autoAltura(t); t.cmp.hist = -1; detectarArroba(t); pintarEnviar(t); });
     texto.addEventListener("keydown", (ev) => teclas(t, ev));
     texto.addEventListener("paste", (ev) => colar(t, ev));
     texto.addEventListener("blur", () => setTimeout(() => { if (!t.cmp.raiz.contains(document.activeElement)) fecharPop(t); }, 150));
@@ -346,23 +346,26 @@ const Compositor = (() => {
     return prefs.fila && t.info.vivo && !claudeSaiu(t) && t.info.modo !== "shell" && capsDaAba(t).hooks === "completo";
   }
 
-  async function porNaFila(t, texto) {
-    const r = await api("POST", `/api/terminais/${encodeURIComponent(t.info.tid)}/fila`, { texto });
+  async function porNaFila(t, texto, chave) {
+    const r = await api("POST", `/api/terminais/${encodeURIComponent(t.info.tid)}/fila`, { texto, chave });
+    if (r.repetida) { sincronizarTerminais().catch(() => {}); return "fila"; } // a primeira tentativa tinha chegado
     // já aparece aqui: a próxima mensagem, mandada antes da sincronização, precisa ver que há fila
     t.info.fila = [...(t.info.fila || []), { id: r.id, texto: texto.slice(0, 400), situacao: "espera", motivo: null }];
     pintarFila(t);
     return "fila";
   }
 
-  async function enviarPara(t, texto, { agora }) {
+  /** "ok" | "fila" = recebido; null = não saiu. `chave`: repetir com ela não põe outra mensagem na fila do servidor.
+   *  `aoForcar`: a pessoa mandou "mesmo assim" pelo aviso, depois de o envio já ter terminado. */
+  async function enviarPara(t, texto, { agora, chave, aoForcar }) {
     montar(t);
-    if (!t.info.vivo) { toast(tx("cmpAbaEncerrada", { aba: t.info.titulo_sessao || t.info.titulo }), "aviso"); return; }
-    if (!agora && temFila(t) && (ocupado(t) || (t.info.fila || []).length || dialogoAberto(t))) return porNaFila(t, texto);
+    if (!t.info.vivo) { toast(tx("cmpAbaEncerrada", { aba: t.info.titulo_sessao || t.info.titulo }), "aviso"); return null; }
+    if (!agora && temFila(t) && (ocupado(t) || (t.info.fila || []).length || dialogoAberto(t))) return porNaFila(t, texto, chave);
     if (dialogoAberto(t)) {
       toast(tx("cmpDialogoAberto", { aba: t.info.titulo_sessao || t.info.titulo }), "aviso", {
         acoes: [
           { rotulo: tx("cmpIrTerminal"), icone: "terminal", fn: () => { if (Chat.ligado(t)) Chat.alternar(t, false); focarTerminalDe(t); } },
-          { rotulo: tx("cmpEnviarMesmoAssim"), icone: "send", fn: () => escreverNoPty(t, texto) },
+          { rotulo: tx("cmpEnviarMesmoAssim"), icone: "send", fn: () => { if (escreverNoPty(t, texto)) aoForcar?.(); } },
         ],
       });
       return null;
@@ -376,10 +379,25 @@ const Compositor = (() => {
       if (g) return membrosVivos(g).map((m) => estado.terminais.get(m.tid)).filter(Boolean);
     }
     if (t.cmp.destinoModo === "lista") {
-      const lista = t.cmp.destinoTids.map((id) => estado.terminais.get(id)).filter(Boolean);
-      if (lista.length) return lista;
+      return t.cmp.destinoTids.map((id) => estado.terminais.get(id)).filter(Boolean); // vazia se todas fecharam: esta aba não entra no lugar delas
     }
     return [t];
+  }
+
+  /** O envio em curso de um texto: quem já recebeu e a chave de cada aba. Vale enquanto o texto não muda. */
+  function envioDe(c, texto) {
+    if (c.envio?.texto !== texto) c.envio = { texto, recebidas: new Set(), chaves: new Map(), antes: c.envio?.antes || { modo: c.destinoModo, tids: c.destinoTids } };
+    return c.envio;
+  }
+
+  /** A caixa foi esvaziada com um envio pela metade: as abas que faltavam não ficam armadas para a próxima mensagem. */
+  function largarParcial(t) {
+    const c = t.cmp;
+    if (!c?.envio) return;
+    c.envio = null;
+    c.destinoModo = "aba";
+    c.destinoTids = [];
+    pintarDestino(t);
   }
 
   async function enviar(t, { agora }) {
@@ -388,28 +406,60 @@ const Compositor = (() => {
     if (!texto.trim()) return;
     texto = texto.replace(/\{\{cursor\}\}/g, "");
     if (c.enviandoAgora) return; // Enter repetido enquanto o servidor responde: não duplica
+    const todos = alvos(t);
+    if (!todos.length) { // só restavam abas que já fecharam
+      c.destinoModo = "aba";
+      c.destinoTids = [];
+      pintarDestino(t);
+      toast(tx("cmpDestinoFechou"), "aviso");
+      return;
+    }
     c.enviandoAgora = true;
-    const destino = alvos(t);
-    let n = 0, naFila = 0;
+    const envio = envioDe(c, texto);
+    let naFila = 0;
     try {
-      for (const d of destino) {
+      for (const d of todos) {
+        const tid = d.info.tid;
+        if (envio.recebidas.has(tid)) continue; // repetir vai só para quem ainda não recebeu
+        if (!envio.chaves.has(tid)) envio.chaves.set(tid, novaChave());
         let r = null;
-        try { r = await enviarPara(d, texto, { agora }); } catch (e) { toast(e.message, "erro"); }
-        if (r) n++;
+        try { r = await enviarPara(d, texto, { agora, chave: envio.chaves.get(tid), aoForcar: () => { envio.recebidas.add(tid); concluirEnvio(t, c, envio); } }); }
+        catch (e) { toast(e.message, "erro"); }
+        if (r) envio.recebidas.add(tid);
         if (r === "fila") naFila++;
       }
     } finally { c.enviandoAgora = false; }
-    if (!n || t.cmp !== c) return; // nada saiu: o texto fica na caixa
-    guardarHistorico(texto);
+    envio.todos = todos.map((d) => d.info.tid);
+    concluirEnvio(t, c, envio, { naFila });
+  }
+
+  // getRandomValues, e não randomUUID: o WebKit do Mac só dá o segundo a páginas https
+  const novaChave = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+
+  /** Depois de um envio: se todos receberam, a caixa esvazia; se falta alguém, o texto fica e o destino passa a ser só quem falta. */
+  function concluirEnvio(t, c, envio, { naFila = 0 } = {}) {
+    if (t.cmp !== c || c.envio !== envio || c.enviandoAgora || !envio.recebidas.size) return; // nada saiu: fica tudo como estava
+    const faltam = envio.todos.filter((tid) => !envio.recebidas.has(tid));
+    guardarHistorico(envio.texto);
+    if (faltam.length) {
+      c.destinoModo = "lista";
+      c.destinoTids = faltam;
+      pintarDestino(t);
+      pintarEnviar(t);
+      const nomes = faltam.map((tid) => { const o = estado.terminais.get(tid); return o ? o.info.titulo_sessao || o.info.titulo : "?"; }).join(", ");
+      toast(txp("cmpEnviadoFalta", faltam.length, { abas: nomes }), "aviso", { duracao: 8000, sub: tx("cmpEnviadoFaltaSub") });
+      return;
+    }
+    c.envio = null;
     c.texto.value = "";
     c.hist = -1;
     c.rascunho = "";
     autoAltura(t);
     pintarEnviar(t);
     fecharPop(t);
-    if (destino.length > 1) {
+    const n = envio.recebidas.size, antes = envio.antes;
+    if (n > 1) {
       // o destino múltiplo vale para um envio: armado, a próxima resposta ("sim, pode apagar") iria a todas
-      const antes = { modo: c.destinoModo, tids: c.destinoTids };
       c.destinoModo = "aba";
       c.destinoTids = [];
       pintarDestino(t);
@@ -849,7 +899,7 @@ const Compositor = (() => {
   }
 
   return { carregar, montar, aplicarVisivel, focar, visivel, aoAtualizar, receberAnexo, aoFechar, salvar, tecla, livre, comando, preencher,
-    dialogoAberto, linhasDaFila, pintar: pintarDica, retraduzir: (t) => { if (t.cmp) { delete t.cmp.bEnviar.dataset.parar; pintarDestino(t); pintarDica(t); } }, alternarChat: (t, forcar) => Chat.alternar(t, forcar),
+    dialogoAberto, linhasDaFila, novaChave, pintar: pintarDica, retraduzir: (t) => { if (t.cmp) { delete t.cmp.bEnviar.dataset.parar; pintarDestino(t); pintarDica(t); } }, alternarChat: (t, forcar) => Chat.alternar(t, forcar),
     get prefs() { return prefs; }, get carregado() { return carregado; } };
 })();
 

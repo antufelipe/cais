@@ -219,7 +219,9 @@ CREATE TABLE IF NOT EXISTS fila_mensagens (
     situacao   TEXT NOT NULL DEFAULT 'espera',
     motivo     TEXT,
     de         TEXT,
-    validade   TEXT
+    validade   TEXT,
+    chave      TEXT,
+    presa      INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS bot_chamados (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -318,6 +320,8 @@ COLUNAS_NOVAS = {
     "fila_mensagens": [
         ("de", "TEXT"),        # par ob:<Nome> do bot que pôs a mensagem (NULL = o usuário)
         ("validade", "TEXT"),  # passou disto sem sair, a mensagem do bot é descartada
+        ("chave", "TEXT"),  # dada por quem envia: repetir o pedido com a mesma chave não põe outra mensagem
+        ("presa", "INTEGER NOT NULL DEFAULT 0"),  # 1 = só vale para a conversa de session_id (tarefas distribuídas)
     ],
     "tunel_canais": [
         ("par", "TEXT"),  # canal de um membro externo (origem 'openbot'): o par ob:<Nome> dono do canal

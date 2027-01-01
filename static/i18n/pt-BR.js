@@ -1540,6 +1540,12 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "cmpSemConexao": "Sem conexão com o terminal desta aba",
   "cmpAbaEncerrada": "\"{aba}\" está encerrada: nada enviado para ela",
   "cmpEnviadoVarias": "Enviado para {n} abas",
+  "cmpEnviadoFalta": {
+    "=1": "1 aba não recebeu: {abas}",
+    "other": "{n} abas não receberam: {abas}"
+  },
+  "cmpEnviadoFaltaSub": "O texto continua na caixa. Enviar de novo vai só para quem falta.",
+  "cmpDestinoFechou": "A aba de destino fechou. Nada foi enviado; o destino voltou para esta aba.",
   "cmpNaFila": "Na fila: vai quando o agente terminar o turno",
   "cmpFilaCab": "Na fila ({n})",
   "cmpSemArquivos": "Nenhum arquivo encontrado",
@@ -1828,6 +1834,7 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "filaMotivo_rascunho": "há texto na caixa do terminal: envie ou apague",
   "filaMotivo_digitando": "você está digitando no terminal",
   "filaMotivo_parada": "o agente não está rodando nesta aba",
+  "filaMotivo_outra_conversa": "era para outra conversa desta aba: solte para mandar aqui, ou tire",
   "filaMotivo_reaberta": "ficou de antes de fechar o app",
   "filaMotivo_sem_confirmacao": "o agente não confirmou: confira o terminal",
   "filaEnviarJa": "Enviar já",

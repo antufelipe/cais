@@ -1540,6 +1540,12 @@ CO_I18N.registrar("en", "English", {
   "cmpSemConexao": "No connection to this tab's terminal",
   "cmpAbaEncerrada": "\"{aba}\" has ended: nothing sent to it",
   "cmpEnviadoVarias": "Sent to {n} tabs",
+  "cmpEnviadoFalta": {
+    "=1": "1 tab didn't get it: {abas}",
+    "other": "{n} tabs didn't get it: {abas}"
+  },
+  "cmpEnviadoFaltaSub": "The text stays in the box. Sending again goes only to the ones missing.",
+  "cmpDestinoFechou": "The destination tab was closed. Nothing was sent; the destination is this tab again.",
   "cmpNaFila": "Queued: goes out when the agent finishes its turn",
   "cmpFilaCab": "Queued ({n})",
   "cmpSemArquivos": "No files found",
@@ -1828,6 +1834,7 @@ CO_I18N.registrar("en", "English", {
   "filaMotivo_rascunho": "there's text in the terminal's box: send or clear it",
   "filaMotivo_digitando": "you're typing in the terminal",
   "filaMotivo_parada": "the agent isn't running in this tab",
+  "filaMotivo_outra_conversa": "it was for another conversation in this tab: release it to send here, or remove it",
   "filaMotivo_reaberta": "left over from before the app closed",
   "filaMotivo_sem_confirmacao": "the agent didn't confirm: check the terminal",
   "filaEnviarJa": "Send now",
