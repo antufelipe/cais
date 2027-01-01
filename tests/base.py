@@ -7,6 +7,8 @@ import os
 import shutil
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from pathlib import Path
 
@@ -44,6 +46,22 @@ so_powershell = so_windows("texto exato da linha do PowerShell; a do zsh está e
 def linha_da_aba(lanc) -> str:
     """O que a aba roda: no Windows, o último argumento do PowerShell; fora dele, a variável que o zsh lê."""
     return lanc.argv[-1] if WINDOWS else lanc.env.get("CO_CMD_INICIAL") or lanc.argv[-1]
+
+
+def parar_temporizadores(app, limite: float = 10.0) -> None:
+    """Chamar antes de fechar o banco. Cancelar não basta: o Timer do túnel que já disparou sai da lista do app, e fechar o
+    SQLite com ele no meio de uma leitura derruba o processo. Espera os que estão rodando; um deles pode marcar outro."""
+    fim = time.monotonic() + limite
+    while True:
+        app.state.cancelar_timers_tunel()
+        vivos = [x for x in threading.enumerate() if isinstance(x, threading.Timer) and x.function.__module__ == "co.server"]
+        if not vivos:
+            return
+        for x in vivos:
+            x.cancel()
+            x.join(max(0.0, fim - time.monotonic()))
+        if time.monotonic() > fim:
+            raise AssertionError(f"temporizadores ainda rodando: {vivos}")
 
 
 class TesteIsolado(unittest.TestCase):

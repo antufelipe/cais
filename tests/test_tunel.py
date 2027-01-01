@@ -16,7 +16,7 @@ from pathlib import Path
 from datetime import datetime
 from unittest import mock
 
-from tests.base import TesteIsolado, so_powershell
+from tests.base import TesteIsolado, parar_temporizadores, so_powershell
 from tests.fakes import TOKEN, GerenciadorFalso, TesteApi
 
 from co import ferramental, launcher, server, tunel, tunel_mcp
@@ -530,7 +530,29 @@ class EntregaAutomaticaTests(BaseTunel):
         with mock.patch.object(tunel, "AUTO_TENTATIVAS", 8):
             self.enviar(self.a, "oi", para=self.b)
             time.sleep(0.6)
+        parar_temporizadores(self.app)  # o que ainda rodava tem a conexão dele aberta com razão
         self.assertLessEqual(len(self.store._conexoes), antes + 1, "cada Timer fecha a conexão da thread dele")
+
+    def test_fechar_espera_o_temporizador_que_ja_disparou(self):
+        """Ele já saiu da lista do app: sem esperar, o banco fechava no meio de uma leitura e o processo caía."""
+        self.agrupar(self.a, self.b)
+        lendo, solta, fim = threading.Event(), threading.Event(), []
+        real = tunel.Tunel.destinos_pendentes
+
+        def devagar(eu, *a):
+            lendo.set()
+            solta.wait(5)
+            r = real(eu, *a)
+            fim.append(1)
+            return r
+
+        with mock.patch.object(tunel.Tunel, "destinos_pendentes", devagar):
+            self.enviar(self.a, "oi", para=self.b)
+            self.assertTrue(lendo.wait(5))
+            self.assertEqual(len(self.app.state.tunel_timers), 0)
+            threading.Timer(0.2, solta.set).start()
+            parar_temporizadores(self.app)
+            self.assertEqual(fim, [1])
 
     def test_enter_atrasado_nao_vai_se_o_usuario_digitou(self):
         """A linha fica na caixa, à vista; o Enter não manda junto o que o usuário digitou nesses 0,25 s."""

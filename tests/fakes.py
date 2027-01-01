@@ -9,7 +9,7 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from tests.base import TesteIsolado
+from tests.base import TesteIsolado, parar_temporizadores
 
 from co import hook
 from co.pty_bridge import GerenciadorTerminais, Terminal
@@ -94,7 +94,7 @@ class TesteApi(TesteIsolado):
         self.hid = self.cli.post("/api/hubs", json={"nome": "A", "pasta": str(self.pasta_hub)}).json()["id"]
 
     def tearDown(self) -> None:
-        self.app.state.cancelar_timers_tunel()  # entrega automática do túnel: nenhum Timer depois do teste
+        parar_temporizadores(self.app)  # entrega automática do túnel: nenhum Timer depois do teste
         if getattr(self.app.state, "openbot", None):  # OpenBot: nenhuma thread de polling depois do teste
             self.app.state.openbot.parar()
         self.store.close()
