@@ -55,7 +55,7 @@ Your projects, tabs, settings and history index are in `~/Library/Application Su
 | Window, adding a project, tabs with zsh | yes |
 | Closing a tab ends what was running in it | yes |
 | Cmd+T, Cmd+W, Cmd+K and Cmd+Shift+F | yes. The other shortcuts were tested only in a browser that says it is a Mac |
-| Claude Code: a new conversation, its state in the sidebar (free, working, waiting for you) and its automatic title | yes. Resuming a conversation, not yet |
+| Claude Code: a new conversation, its state in the sidebar (free, working, waiting for you) and its automatic title; resuming a conversation | yes |
 | Database and keys readable only by you | yes |
 | Reopening Terminal tabs in the same folder, and Cmd+Q ending everything | yes |
 | Dock badge and bounce, notifications | not yet |

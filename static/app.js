@@ -4841,6 +4841,7 @@ function montarTerminal(info, nova = false) {
     // nativa o Windows recebia "about:blank" e oferecia a loja. Só http/https (allowNonHttpProtocols fica desligado).
     linkHandler: { activate: (_ev, url) => abrirExterno("url", url) },
   });
+  Larguras.usar(term);
   const fit = new FitAddon.FitAddon();
   term.loadAddon(fit);
   // o xterm mora numa área própria: a faixa "Claude encerrou" entra acima dela sem cobrir a saída.
