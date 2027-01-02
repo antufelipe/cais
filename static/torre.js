@@ -269,8 +269,12 @@
     await sincronizarTerminais();
     if (tw.aberta) render();
     window.TorrePainel?.render();
-    const vistos = campos().filter((c) => c.offsetWidth);
-    (vistos.find((c) => onde?.contains(c)) || vistos[0])?.focus({ preventScroll: true });
+    for (let i = 0; i < 20; i++) { // uma leitura que saiu antes do Tirar pode chegar agora e esconder o campo até a próxima
+      const vistos = campos().filter((c) => c.offsetWidth), no = document.activeElement;
+      if (no !== document.body && !onde?.contains(no)) return; // a pessoa já foi para outro lugar
+      if (vistos.length) { (vistos.find((c) => onde?.contains(c)) || vistos[0]).focus({ preventScroll: true }); return; }
+      await new Promise((r) => setTimeout(r, 50));
+    }
   }
 
   /** Respondida ou mandada daqui, e ainda a caminho do agente: o que foi, por que espera, e Tirar (o texto volta ao campo
@@ -295,9 +299,10 @@
     return m ? { t, m: { ...m, texto: a.resposta.texto, cortada: false } } : null;
   };
   const avisoDoAssunto = (a) => { const r = a.coluna === "andando" && respostaDoCartao(a); return r ? aviso(r.t, r.m, `a${a.id}`, tx("twRespostaEnviada"), () => refazer(a, { coluna: "voce", resposta: null })) : []; };
-  /** O cartão já no estado novo, sem esperar a próxima leitura da Torre. */
+  /** O cartão já no estado novo, sem esperar a próxima leitura da Torre. Vale o de agora, na sala e no painel: `a` é o da
+   *  leitura em que o cartão foi desenhado, e pode ter vindo outra depois. */
   function refazer(a, campos) {
-    Object.assign(a, campos);
+    for (const x of [a, ...(tw.dados?.assuntos || []), ...(window.TorrePainel?._pn.dados?.assuntos || [])]) if (x.id === a.id) Object.assign(x, campos);
     if (tw.aberta) render();
     window.TorrePainel?.render();
   }
