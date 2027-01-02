@@ -890,6 +890,121 @@ class CabecalhoNaTelaTests(unittest.TestCase):
                     self.assertGreaterEqual(visivel, conteudo)
                     self.assertGreater(visivel, 60)
 
+    # ---- a sala aberta por cima do painel: os campos do mesmo cartão mostram o mesmo rascunho ----------
+    def painel_por_baixo(self, antes: str) -> tuple[int, str, str]:
+        """Escreve `antes` no campo do painel e abre a sala por "Torre completa". Devolve os campos do painel e da sala."""
+        p = self.p
+        cid, painel, _ = self.duas_perguntas("#torre-vista")
+        sala = painel.replace("#torre-vista", "#torre-sala")
+        p.js(f"{painel}.focus()")
+        if antes:
+            p.cmd("Input.insertText", text=antes)
+        self.clicar("#torre-vista", "Torre completa")
+        p.espera(f"{sala}?.offsetWidth && {sala}.value === {antes!r}")
+        p.js("quadros(4)")
+        return cid, painel, sala
+
+    def trocar(self, campo: str, texto: str) -> None:
+        """Apaga tudo e escreve, pelo teclado."""
+        self.p.js(f"{campo}.focus(); {campo}.select()")
+        for tipo in ("rawKeyDown", "keyUp"):
+            self.p.cmd("Input.dispatchKeyEvent", type=tipo, key="Backspace", code="Backspace", windowsVirtualKeyCode=8)
+        if texto:
+            self.p.cmd("Input.insertText", text=texto)
+
+    def test_o_rascunho_da_sala_chega_ao_painel_que_ficou_por_baixo(self):
+        p, tres = self.p, "primeira\nsegunda\nterceira"
+        for antes, depois in (("rascunho antigo", tres), ("", tres), ("rascunho antigo", ""), (tres, "")):
+            with self.caso(antes=antes, depois=depois):
+                _, painel, sala = self.painel_por_baixo(antes)
+                largura = p.js(f"{painel}.offsetWidth")
+                self.assertGreater(largura, 0, "o painel continua montado por baixo")
+                self.trocar(sala, depois)
+                p.js("quadros(3)")
+                self.assertTrue(p.js(f"document.activeElement === {sala}"))
+                self.clicar("#torre-sala", "Fechar")
+                p.espera(f"!{sala}?.offsetWidth")
+                p.js("quadros(3)")
+                self.assertEqual(p.js(f"[{painel}.value, {painel}.offsetWidth]"), [depois, largura])
+                visivel, conteudo = p.js(f"[{painel}.clientHeight, {painel}.scrollHeight]")
+                self.assertGreaterEqual(visivel, conteudo)
+                self.assertTrue(visivel > 60 if depois else visivel < 40, visivel)
+                # o que o Enter manda é o último texto escrito
+                p.js(f"{painel}.focus()")
+                self.tecla("Enter")
+                if depois:
+                    p.espera("(T().info.fila || []).length === 1")
+                else:
+                    p.js("new Promise((ok) => setTimeout(ok, 400))")
+                textos = [m["texto"] for m in self.fila()]
+                self.assertEqual(len(textos), 1 if depois else 0, textos)
+                if depois:
+                    self.assertTrue(textos[0].endswith(depois), textos)
+                    self.assertNotIn("rascunho antigo", textos[0])
+
+    def test_espelhar_o_rascunho_nao_mexe_em_quem_digita(self):
+        p = self.p
+        with self.caso(parte="cursor"):
+            _, painel, sala = self.painel_por_baixo("começo fim")
+            p.js(f"{sala}.focus(); {sala}.setSelectionRange(7, 7)")
+            for c in "meio ":
+                p.cmd("Input.insertText", text=c)
+            p.js("quadros(3)")
+            self.assertEqual(p.js(f"[{sala}.value, {painel}.value, {sala}.selectionStart, {sala}.selectionEnd, document.activeElement === {sala}]"), ["começo meio fim"] * 2 + [12, 12, True])
+        with self.caso(parte="acento"):
+            _, painel, sala = self.painel_por_baixo("caf")
+            p.js(f"{sala}.focus(); {sala}.setSelectionRange(3, 3); window.Fins = 0; {sala}.addEventListener('compositionend', () => {{ Fins++; }}); 0")
+            p.cmd("Input.imeSetComposition", text="´", selectionStart=1, selectionEnd=1)
+            p.js("quadros(3)")
+            self.assertEqual(p.js("Fins"), 0, "a composição segue aberta")
+            p.cmd("Input.imeSetComposition", text="é", selectionStart=1, selectionEnd=1)
+            p.cmd("Input.insertText", text="é")
+            p.js("quadros(3)")
+            self.assertEqual(p.js(f"[{sala}.value, {painel}.value, Fins]"), ["café", "café", 1])
+        with self.caso(parte="os dois à vista na sala"):  # a aba em Terminou, e a linha dela aberta
+            d = self.c.abas[1]
+            self.c.hook(d, "UserPromptSubmit", prompt="revise")
+            self.c.hook(d, "Stop", last_assistant_message="Pronto.")
+            self.abrir_torre()
+            campos = f"[...document.querySelectorAll('#torre-sala textarea[data-chave=t{d['tid']}]')].filter((c) => c.offsetWidth)"
+            p.espera(f"{campos}.length === 1")
+            p.js("quadros(6)")
+            p.js("document.querySelectorAll('.tw-linhas [aria-expanded=false]').forEach((b) => b.click()); 0")
+            p.espera(f"{campos}.length === 2")
+            for i, texto in enumerate(("um\ndois\n", "três\nquatro")):
+                p.js(f"{campos}[{i}].focus()")
+                p.cmd("Input.insertText", text=texto)
+                p.js("quadros(4)")
+                escrito = "um\ndois\n" + "três\nquatro" * i
+                self.assertEqual(p.js(f"{campos}.map((c) => [c.value, c.clientHeight >= c.scrollHeight, c === document.activeElement])"), [[escrito, True, i == 0], [escrito, True, i == 1]])
+
+    def test_o_campo_que_esta_enviando_nao_recebe_o_rascunho_do_outro(self):
+        p = self.p
+        for recusa in (False, True):
+            for outro in ("outra coisa", ""):
+                with self.caso(recusa=recusa, outro=outro):
+                    _, painel, sala = self.painel_por_baixo("vai agora")
+                    self.atrasar("POST", "responder$", recusa=recusa, ms=3100, antes=3000)  # até lá o servidor não fez nada: o cartão não muda
+                    p.js(f"window.Sala = {sala}; Sala.focus()")
+                    self.tecla("Enter")
+                    p.espera("Idas === 1 && Sala.disabled")
+                    self.clicar("#torre-sala", "Fechar")
+                    # o mesmo texto no painel, ainda sem resposta: o Enter dali não manda de novo
+                    p.js(f"{painel}.focus()")
+                    self.tecla("Enter")
+                    p.js("quadros(3)")
+                    self.assertEqual(p.js(f"[Idas, {painel}.value]"), [1, "vai agora"])
+                    self.trocar(painel, outro)
+                    p.js("quadros(3)")
+                    self.assertEqual(p.js("[Sala.value, Sala.disabled, Fim]"), ["vai agora", True, 0])
+                    p.espera("Fim && !Sala.disabled")
+                    p.js("quadros(3)")
+                    self.assertEqual(p.js("[Sala.value, Idas]"), [outro, 1])
+                    self.assertEqual(p.js("[...Torre._tw.rascunhos.entries()].filter(([k]) => k === Sala.dataset.chave).map(([, v]) => v).join()"), outro, "o que a pessoa escreveu no painel não se perde")
+                    self.assertEqual(len(self.fila()), 0 if recusa else 1)
+                    if recusa:
+                        self.assertEqual(p.js(f"{painel}.value"), outro)
+
     def por_no_chat(self, texto: str) -> None:
         self.c.api("POST", f"/api/terminais/{self.plano['tid']}/fila", {"texto": texto})
         self.p.js("sincronizarTerminais()")

@@ -258,12 +258,18 @@
     return r;
   }
   const camposDe = (chave) => [...document.querySelectorAll(`textarea[data-chave="${chave}"]`)];
+  /** O mesmo cartão pode ter campo na sala e no painel por baixo dela: todos mostram o rascunho de agora. `menos`: o de quem
+   *  digita. O que está enviando (`disabled`) fica como está até a resposta. Sem evento de input: ele é de quem escreve, e faria
+   *  o texto de um campo valer pelos outros. */
+  const espelhar = (chave, menos = null) => { for (const c of camposDe(chave)) if (c !== menos && !c.disabled) c._pegar(); };
+  const indo = new Set(); // chave|texto em envio: o Enter no outro campo do cartão, com o mesmo texto, não manda de novo
   /** Mandou: o texto sai do campo na resposta do servidor, e só ele. Depois disso, o que houver ali é outra coisa: o que a
    *  pessoa escreveu e não mandou, ou o que o Tirar acabou de devolver. */
   function saiu(chave, texto) {
     const mesmo = (x) => x.trim() === texto.trim();
-    for (const c of camposDe(chave)) if (mesmo(c.value)) { c.value = ""; c.dispatchEvent(new Event("input")); }
+    indo.delete(`${chave}|${texto.trim()}`);
     if (mesmo(tw.rascunhos.get(chave) || "")) tw.rascunhos.delete(chave);
+    for (const c of camposDe(chave)) if (!c.disabled || mesmo(c.value)) c._pegar();
   }
   /** O texto de volta ao campo daquela pergunta, na frente do que já estiver escrito nele. `fica`: o `ondeEstou` do clique. O foco só
    *  vai junto se a pessoa não foi para outro campo. `voltar`: refaz o cartão. O campo pode só existir depois de a tela saber que a
@@ -272,7 +278,7 @@
     const ja = tw.rascunhos.get(chave) || "";
     const junto = ja.trim() && ja.trim() !== texto.trim() ? `${texto}\n${ja}` : texto;
     tw.rascunhos.set(chave, junto);
-    for (const c of camposDe(chave)) { c.value = junto; c.dispatchEvent(new Event("input")); }
+    espelhar(chave);
     voltar?.();
     await sincronizarTerminais();
     if (tw.aberta) render();
@@ -404,19 +410,30 @@
     for (const { target: ta, contentRect: { width } } of vistos) if (width !== ta._largura) { ta._largura = width; if (width) ta._aparecer(); }
   });
   function campo(chave, dica, enviar, rotulo) {
-    const ta = el("textarea", { class: "tw-campo", rows: "1", "data-chave": chave, placeholder: dica, "aria-label": dica, oninput: () => { tw.rascunhos.set(chave, ta.value); altura(); } });
+    const ta = el("textarea", { class: "tw-campo", rows: "1", "data-chave": chave, placeholder: dica, "aria-label": dica, oninput: () => { tw.rascunhos.set(chave, ta.value); altura(); espelhar(chave, ta); } });
     const altura = () => { ta.style.height = "auto"; ta.style.height = `${Math.min(160, Math.max(30, ta.scrollHeight + 2))}px`; };
     const mandar = async () => {
-      if (!ta.value.trim() || ta.disabled) return;
+      const texto = ta.value, este = `${chave}|${texto.trim()}`;
+      if (!texto.trim() || ta.disabled || indo.has(este)) return;
       const fica = ondeEstou();
       ta.disabled = true;
-      await enviar(ta.value); // quem manda tira o texto do campo (`saiu`)
+      indo.add(este);
+      await enviar(texto); // quem manda tira o texto do campo (`saiu`)
+      indo.delete(este);
       ta.disabled = false;
+      ta._pegar(); // o que se escreveu no outro campo enquanto este enviava
       if (!fica()) return;
       if (ta.isConnected) ta.focus({ preventScroll: true });
       else if (tw.aberta && document.activeElement === document.body) tw.raiz.focus({ preventScroll: true }); // o cartão já é outro: Esc e as setas seguem na sala
     };
-    ta._aparecer = () => { const r = tw.rascunhos.get(chave) || ""; if (ta.value !== r) ta.value = r; altura(); };
+    let quadro = 0;
+    ta._pegar = () => { // a altura fica para o quadro seguinte: quem digita no outro campo não espera por ela
+      const r = tw.rascunhos.get(chave) || "";
+      if (ta.value === r) return;
+      ta.value = r;
+      quadro ||= requestAnimationFrame(() => { quadro = 0; if (ta.offsetWidth) altura(); });
+    };
+    ta._aparecer = () => { if (!ta.disabled) ta._pegar(); altura(); };
     ta._aparecer();
     obsCampo.observe(ta);
     ta.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); mandar(); } });
