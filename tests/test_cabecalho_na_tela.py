@@ -43,11 +43,17 @@ class CabecalhoNaTelaTests(unittest.TestCase):
         cls.addClassCleanup(cls.parar_servidor)
         cls.plano = cls.c.aba("Loja Aurora", "Plano da semana", [u("divida", uuid="p1"), a(LISTA, uuid="p2")])
         cls.p = p = nm.Pagina(cls.nav, "tela", {}, width=1440, height=900, deviceScaleFactor=1, mobile=False)
+        # a tela em português em qualquer máquina: os testes acham os botões pelo texto. Sem isto valeria o idioma do navegador. No
+        # servidor, como quem escolhe em Preferências, e já no primeiro desenho: trocar de idioma com a tela aberta refaria os cartões
+        cls.c.api("PUT", "/api/preferencias/idioma", {"idioma": "pt-BR"})
+        p.cmd("Page.addScriptToEvaluateOnNewDocument", source="if (location.protocol === 'http:') localStorage.setItem('co-idioma', 'pt-BR');")
         p.cmd("Emulation.setFocusEmulationEnabled", enabled=True)
         p.cmd("Page.navigate", url=f"http://127.0.0.1:{cls.c.porta}/?token={TOKEN}")
         p.espera("document.readyState === 'complete' && typeof estado !== 'undefined' && !document.querySelector('#splash')")
+        p.espera("idiomas.iniciado && CO_I18N.idioma === 'pt-BR'")
         p.espera(f"estado.terminais.has({cls.plano['tid']!r})", 20)
         p.js(f"ativarAba({cls.plano['tid']!r})")
+        p.espera("document.activeElement === estado.terminais.get(estado.abaAtiva).term.textarea")  # a aba ativada leva o foco um instante depois
         p.js("window.T = () => estado.terminais.get(estado.abaAtiva); window.topo = (c) => T().passe.querySelector(c); "
              "window.quadros = async (n = 3) => { while (n--) await new Promise((r) => requestAnimationFrame(r)); }; 0")
 
@@ -72,6 +78,7 @@ class CabecalhoNaTelaTests(unittest.TestCase):
         p.js("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); document.querySelectorAll('dialog[open]').forEach((d) => d.close()); Torre.fechar(); document.querySelectorAll('.toast').forEach((x) => x.remove()); Compositor.fecharFila(); if (Chat.ligado(T())) Chat.alternar(T()); 0")
         self.c.app.state.fila._exec("DELETE FROM fila_mensagens")
         p.js("Torre._tw.rascunhos.clear(); sincronizarTerminais()")
+        self.assertEqual(p.js("CO_I18N.idioma"), "pt-BR", "o teste anterior deixou a tela em outro idioma")
         p.espera("topo('.ps-dist') && !topo('.ps-fila')", 20)
 
     def fila(self) -> list[dict]:
@@ -337,12 +344,14 @@ class CabecalhoNaTelaTests(unittest.TestCase):
         self.tecla("Enter")
         p.espera("document.querySelector('.fila-pop')")
         # ainda há o que ver no painel: o foco fica nele, e Ctrl+Z desfaz dali
+        self.atrasar("POST", "voltar$", ms=0)
         tirar(".fila-pop")
         self.tecla("Enter")
         p.espera("T().info.fila.length === 1 && document.querySelector('.fila-pop').contains(document.activeElement)")
         for tipo in ("rawKeyDown", "keyUp"):
             p.cmd("Input.dispatchKeyEvent", type=tipo, key="z", code="KeyZ", modifiers=2, windowsVirtualKeyCode=90)
-        p.espera("T().info.fila.length === 2")
+        p.espera("T().info.fila.length === 2 && Fim && !sincEmVoo")  # o Desfazer terminou: o foco dele não chega no meio do próximo Tirar
+        p.js("api = api0; 0")
         self.assertEqual([m["id"] for m in self.fila()], ids)
         # a última: o painel fecha, e o foco vai para o Desfazer
         for n in (1, 0):
