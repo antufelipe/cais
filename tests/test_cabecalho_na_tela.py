@@ -67,7 +67,8 @@ class CabecalhoNaTelaTests(unittest.TestCase):
     def setUp(self):
         p = self.p
         p.cmd("Emulation.setDeviceMetricsOverride", width=1440, height=900, deviceScaleFactor=1, mobile=False)
-        p.js("document.querySelectorAll('dialog[open]').forEach((d) => d.close()); Torre.fechar(); document.querySelectorAll('.toast').forEach((x) => x.remove()); Compositor.fecharFila(); if (Chat.ligado(T())) Chat.alternar(T()); 0")
+        # o clique: quem chega a outro lugar da tela chega por ele ou por uma tecla, e as do teste anterior já não contam
+        p.js("document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); document.querySelectorAll('dialog[open]').forEach((d) => d.close()); Torre.fechar(); document.querySelectorAll('.toast').forEach((x) => x.remove()); Compositor.fecharFila(); if (Chat.ligado(T())) Chat.alternar(T()); 0")
         self.c.app.state.fila._exec("DELETE FROM fila_mensagens")
         p.js("Torre._tw.rascunhos.clear(); sincronizarTerminais()")
         p.espera("topo('.ps-dist') && !topo('.ps-fila')", 20)
@@ -82,11 +83,13 @@ class CabecalhoNaTelaTests(unittest.TestCase):
         self.p.js("sincronizarTerminais()")
         self.p.espera("topo('.ps-fila')")
 
-    def tecla(self, k: str) -> None:
+    def tecla(self, k: str, desce: bool = True, sobe: bool = True, repete: bool = False) -> None:
         extra = {"text": "\r"} if k == "Enter" else {"text": " "} if k == " " else {}
         codigo = {" ": "Space"}.get(k, k)
-        self.p.cmd("Input.dispatchKeyEvent", type="keyDown" if extra else "rawKeyDown", key=k, code=codigo, windowsVirtualKeyCode=TECLAS[k], **extra)
-        self.p.cmd("Input.dispatchKeyEvent", type="keyUp", key=k, code=codigo, windowsVirtualKeyCode=TECLAS[k])
+        if desce:
+            self.p.cmd("Input.dispatchKeyEvent", type="keyDown" if extra else "rawKeyDown", key=k, code=codigo, windowsVirtualKeyCode=TECLAS[k], autoRepeat=repete, **extra)
+        if sobe:
+            self.p.cmd("Input.dispatchKeyEvent", type="keyUp", key=k, code=codigo, windowsVirtualKeyCode=TECLAS[k])
 
     def ligar_chat(self) -> None:
         """Com o Chat na tela e o foco já na caixa: ele chega um quadro depois, e tiraria o que o teste focasse antes."""
@@ -346,8 +349,10 @@ class CabecalhoNaTelaTests(unittest.TestCase):
             self.tecla("Enter")
             p.espera(f"(T().info.fila || []).length === {n}")
         p.espera(no_desfazer)
+        time.sleep(0.6)  # antes disso o Enter ainda seria o que sobrou do Tirar
         self.tecla("Enter")
         p.espera("T().info.fila.length === 1 && document.activeElement === topo('.ps-fila')")
+        time.sleep(0.6)
         # acima da caixa do Chat: Esc deixa como está e volta a quem escreve
         self.ligar_chat()
         p.espera("document.querySelector('.cmp-fila .cmp-fila-ac.perigo')?.offsetWidth")
@@ -359,11 +364,11 @@ class CabecalhoNaTelaTests(unittest.TestCase):
         self.assertEqual(self.fila(), [])
 
     # ---- o servidor demora, e a pessoa já foi para outro campo: o foco é dela -------------------------
-    def atrasar(self, metodo: str, rota: str, recusa: bool = False) -> None:
-        """A resposta dessa rota chega 1,2 s depois (`recusa`: com erro). `Fim` conta as que já chegaram à tela."""
-        self.p.js(f"""window.api0 ||= api; window.Fim = 0; api = async (m, r, c) => {{ const alvo = m === {metodo!r} && /{rota}/.test(r);
+    def atrasar(self, metodo: str, rota: str, recusa: bool = False, ms: int = 1200, antes: int = 0) -> None:
+        """A resposta dessa rota chega 1,2 s depois (`recusa`: com erro; `antes`: a parte da demora em que o servidor ainda não fez nada). `Idas` conta os pedidos, e `Fim` as respostas que já chegaram à tela."""
+        self.p.js(f"""{{ window.api0 ||= api; window.Fim = window.Idas = 0; const vez = window.Vez = (window.Vez || 0) + 1; api = async (m, r, c) => {{ const alvo = m === {metodo!r} && /{rota}/.test(r); if (alvo) {{ Idas++; if ({antes}) await new Promise((ok) => setTimeout(ok, {antes})); }}
           const x = alvo && {str(recusa).lower()} ? null : await api0(m, r, c);
-          if (alvo) {{ await new Promise((ok) => setTimeout(ok, 1200)); setTimeout(() => Fim++, 60); if (!x) throw new Error("recusado"); }} return x; }}; 0""")
+          if (alvo) {{ await new Promise((ok) => setTimeout(ok, {ms - antes})); setTimeout(() => {{ if (vez === Vez) Fim++; }}, 60); if (!x) throw new Error("recusado"); }} return x; }}; }} 0""")
 
     def caso(self, **nome):
         """Um caso com a tela limpa antes, e os cartões dele apagados depois, tenha passado ou não."""
@@ -447,6 +452,131 @@ class CabecalhoNaTelaTests(unittest.TestCase):
                         p.espera(f"{ta}?.value === 'Azul'")
                         time.sleep(1.1)  # o foco espera o campo por até 1 s
                         self.assertEqual(p.js(f"[document.activeElement === {tb}, {ta}.value, {tb}.value]"), [True, "Azul", "para cá"])
+
+    # ---- a tecla repetida no painel da fila não cai no terminal, onde responderia a um pedido de permissão ----
+    def no_painel(self, rotulo: str, *textos: str) -> None:
+        """Abre o painel da fila com o foco nesse botão da primeira mensagem, e passa a contar o que o teclado manda ao terminal."""
+        p = self.p
+        self.por_na_fila(*(textos or ("Revise a página.",)))
+        p.js("topo('.ps-fila').click(); window.Foi = ''; window.Conta?.dispose(); window.Conta = T().term.onData((d) => { Foi += d; }); 0")
+        p.js(f"[...document.querySelectorAll('.fila-pop .cmp-fila-ac')].find((b) => b.textContent === {rotulo!r}).focus()")
+        self.assertEqual(p.js("document.activeElement.textContent"), rotulo)
+
+    def insistir(self, k: str, modo: str, espera: float) -> None:
+        """Um toque, vários (0, 150 e 500 ms, e daí em diante) ou a tecla segurada, até bem depois de a resposta chegar."""
+        fim = espera + 0.7
+        if modo == "um":
+            instantes = [0.0]
+        else:
+            instantes = [0.0, 0.15, 0.5] if modo == "vários" else [0.0, 0.25]
+            while instantes[-1] < fim:
+                instantes.append(instantes[-1] + (0.17 if modo == "vários" else 0.05))
+        t0 = time.monotonic()
+        for i, x in enumerate(instantes):
+            time.sleep(max(0, t0 + x - time.monotonic()))
+            self.tecla(k, sobe=modo != "segurada", repete=modo == "segurada" and i > 0)
+        time.sleep(max(0, t0 + fim - time.monotonic()))
+        if modo == "segurada":
+            self.tecla(k, desce=False)
+        self.p.js("quadros(3)")
+
+    def agente_recebe_na_hora(self) -> None:
+        """Sem agente de verdade ninguém confirma a mensagem enviada: aqui ela sai da fila assim que vai ao terminal."""
+        fila = self.c.app.state.fila
+        escrever = fila._escrever
+        q = mock.patch.object(fila, "_escrever", lambda t, m: (escrever(t, m), fila._exec("DELETE FROM fila_mensagens WHERE id = ?", (m["id"],))))
+        q.start()
+        self.addCleanup(q.stop)
+
+    def proc(self):
+        return self.c.app.state.terminais.terminais[self.plano["tid"]].proc
+
+    def repetir(self, rotulo: str, metodo: str, rota: str, confere, esperas: tuple = (0, 300, 700)) -> None:
+        """Cada espera com cada jeito de insistir na tecla. Nada chega ao terminal, e o pedido sai uma vez só."""
+        p = self.p
+        for ms in esperas:
+            for k, modo in (("Enter", "um"), ("Enter", "vários"), ("Enter", "segurada"), (" ", "vários"), (" ", "segurada")):
+                with self.caso(botao=rotulo, ms=ms, tecla=k, modo=modo):
+                    self.no_painel(rotulo)
+                    self.atrasar(metodo, rota, ms=ms, antes=ms // 2)
+                    antes = len(self.proc().escrito)
+                    self.insistir(k, modo, ms / 1000)
+                    p.espera("Fim && !topo('.ps-fila')")
+                    self.assertEqual(p.js("Foi"), "", "nada do teclado chega ao terminal")
+                    self.assertEqual(p.js("[Idas, [...document.querySelectorAll('.toast.erro, .toast.aviso')].map((x) => x.textContent)]"), [1, []])
+                    confere(antes)
+
+    def test_a_tecla_que_sobra_do_tirar_nao_vai_ao_terminal(self):
+        p = self.p
+        self.por_na_fila("x")
+        p.js("window.Foi = ''; window.Conta = T().term.onData((d) => { Foi += d; }); T().term.focus()")
+        self.tecla("Enter")
+        self.tecla(" ")
+        self.assertEqual(p.js("Foi"), "\r ", "a conta enxerga o que chega ao terminal")
+        self.setUp()
+
+        def confere(antes):
+            self.assertEqual(self.proc().escrito[antes:], [])
+            self.assertEqual(self.fila(), [], "o Desfazer não foi acionado sozinho")
+            self.assertTrue(p.js("document.activeElement.matches('.toast-acao')"), "o foco espera no Desfazer")
+            time.sleep(0.6)
+            self.tecla("Enter")  # agora é de propósito
+            p.espera("T().info.fila?.length === 1")
+            self.assertEqual(p.js("Foi"), "")
+        self.repetir("Tirar", "DELETE", "fila", confere)
+
+    def test_a_tecla_que_sobra_do_enviar_ja_nao_vai_ao_terminal(self):
+        p = self.p
+        self.agente_recebe_na_hora()
+
+        def confere(_):
+            self.assertTrue(p.js("document.activeElement === T().term.textarea"))
+            time.sleep(0.6)
+            self.tecla("Enter")
+            self.assertEqual(p.js("Foi"), "\r", "o terminal volta a receber a tecla")
+        self.repetir("Enviar já", "POST", "agora", confere, (0, 300))
+
+    def test_a_tecla_que_sobra_do_editar_nao_manda_o_texto(self):
+        p = self.p
+        confere = lambda _: self.assertEqual(p.js("[document.activeElement === T().cmp.texto, T().cmp.texto.value]"), [True, "Revise a página."])  # noqa: E731
+        self.repetir("Editar", "DELETE", "fila", confere, (0, 300))
+
+    def test_quem_segue_digitando_depois_do_painel_nao_perde_tecla(self):
+        p = self.p
+        self.agente_recebe_na_hora()
+        with self.caso(segue="terminal"):
+            self.no_painel("Enviar já")
+            self.tecla("Enter")
+            p.espera("document.activeElement === T().term.textarea")
+            p.cmd("Input.dispatchKeyEvent", type="keyDown", key="a", code="KeyA", text="a", windowsVirtualKeyCode=65)
+            p.cmd("Input.dispatchKeyEvent", type="keyUp", key="a", code="KeyA", windowsVirtualKeyCode=65)
+            self.tecla(" ")
+            self.tecla("Enter")
+            self.assertEqual(p.js("Foi"), "a \r")
+        with self.caso(segue="Tab"):  # o botão para onde a pessoa foi some com o painel: o foco não pode sobrar no terminal
+            self.no_painel("Tirar")
+            self.atrasar("DELETE", "fila", ms=700, antes=600)
+            self.tecla("Enter")
+            self.tecla("Tab")
+            p.espera("document.activeElement.matches('.toast-acao')")
+            self.tecla("Enter")
+            time.sleep(0.2)
+            self.assertEqual([p.js("Foi"), self.fila()], ["", []])
+        with self.caso(segue="a próxima mensagem"):  # a lista continua aberta: o Enter seguinte tira a outra
+            self.no_painel("Tirar", "um", "dois")
+            self.tecla("Enter")
+            p.espera("T().info.fila.length === 1 && document.activeElement.matches('.fila-pop')")
+            p.js("document.querySelector('.fila-pop .cmp-fila-ac.perigo').focus()")
+            self.tecla("Enter")
+            p.espera("document.activeElement.matches('.toast-acao')")
+            self.assertEqual([p.js("Foi"), self.fila()], ["", []])
+        with self.caso(segue="recusado"):  # saiu sozinha enquanto a pessoa a tirava: o foco volta ao terminal, sem a tecla
+            self.no_painel("Tirar")
+            self.c.app.state.fila._exec("DELETE FROM fila_mensagens")
+            self.atrasar("DELETE", "fila", ms=300)
+            self.insistir("Enter", "vários", 0.3)
+            p.espera("document.activeElement === T().term.textarea")
+            self.assertEqual(p.js("Foi"), "")
 
     def test_o_campo_do_cartao_nasce_com_a_altura_do_texto(self):
         """Uma linha só esconderia o rascunho, e o Enter mandaria junto o que a pessoa não está vendo."""

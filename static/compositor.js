@@ -546,18 +546,23 @@ const Compositor = (() => {
   let desfazerUltima = null; // Ctrl+Z no painel da fila
   async function tirarDaFila(t, m, ev) {
     const teclado = ev.detail === 0, torre = ev.currentTarget.closest("#torre-sala, #torre-vista");
-    // Só pelo teclado o foco vai para o Desfazer. Como o painel que fecha leva o foco ao terminal sozinho, olhar onde ele está não
-    // basta: se a pessoa apertou uma tecla ou clicou enquanto o servidor respondia, o foco é dela
-    const espera = new AbortController();
-    let mexeu = false;
-    if (teclado) for (const e of ["keydown", "pointerdown"]) document.addEventListener(e, () => { mexeu = true; espera.abort(); }, { capture: true, signal: espera.signal });
-    if (!await acaoDaFila(t, "DELETE", `/${m.id}`)) { espera.abort(); return; }
+    // Só pelo teclado o foco vai para o Desfazer. Até ele aparecer, o painel que fecha não leva o foco ao terminal: se está noutro
+    // lugar, é porque a pessoa foi para lá
+    const painel = teclado && popFila?.no.contains(ev.currentTarget) ? popFila : null;
+    if (painel) painel.tirando++;
+    try { await tirar(t, m, teclado, torre, painel); } finally { if (painel) painel.tirando--; }
+  }
+  async function tirar(t, m, teclado, torre, painel) {
+    if (!await acaoDaFila(t, "DELETE", `/${m.id}`)) {
+      if (painel && !popFila && document.activeElement === document.body) { semTeclaQueSobrou(); t.term.focus(); }
+      return;
+    }
     const noAviso = () => document.activeElement === document.body || !!document.activeElement?.closest("#toasts");
     const focoDeVolta = () => {
       if (popFila) popFila.no.focus({ preventScroll: true });
       else if (torre?.offsetWidth) (torre.matches("[tabindex]") ? torre : torre.querySelector(".cmp-fila-ac, button"))?.focus({ preventScroll: true });
       else if (Chat.ligado(t)) t.cmp?.texto.focus();
-      else (t.passe.querySelector(".ps-fila") || t.term).focus();
+      else { semTeclaQueSobrou(); (t.passe.querySelector(".ps-fila") || t.term).focus(); }
     };
     const voltar = async () => {
       await api("POST", `/api/terminais/${encodeURIComponent(t.info.tid)}/fila/${m.id}/voltar`);
@@ -580,13 +585,40 @@ const Compositor = (() => {
     // tirou pelo teclado e a lista se foi: o foco vai para o Desfazer, e Esc volta a quem escreve. Com o painel da fila ainda
     // aberto ele fica lá, onde Ctrl+Z desfaz
     await sincronizarTerminais().catch(() => {});
-    await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); // o painel que fechou devolve o foco ao terminal no próximo quadro
-    espera.abort();
     const b = aviso.querySelector(".toast-acao");
-    if (mexeu || popFila || !(noAviso() || t.host.contains(document.activeElement))) return;
+    if (popFila || !noAviso()) return;
     b.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); aviso._sair(); focoDeVolta(); } });
+    semTeclaQueSobrou();
     b.focus({ preventScroll: true });
   }
+
+  // Quem repete ou segura o Enter num botão do painel continua apertando depois que o painel some, e a tecla cairia onde o foco
+  // foi parar: no terminal, no Desfazer, na caixa do Chat. Chame ao mudar o foco. O Enter e o Espaço voltam a valer com a tecla
+  // solta e meio segundo sem nenhum dos dois, ou assim que a pessoa fizer outra coisa (outra tecla, um clique).
+  const SOBRA_MS = 500;
+  let sobraAte = 0;
+  const semTeclaQueSobrou = () => { sobraAte = performance.now() + SOBRA_MS; };
+  for (const tipo of ["keydown", "keyup"]) window.addEventListener(tipo, (ev) => {
+    if (!sobraAte || ["Shift", "Control", "Alt", "Meta"].includes(ev.key)) return;
+    const solta = tipo === "keyup";
+    if ((ev.key === "Enter" || ev.key === " ") && (solta || ev.repeat || performance.now() < sobraAte)) {
+      if (!solta) semTeclaQueSobrou();
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+    } else if (!solta) sobraAte = 0;
+  }, true);
+  window.addEventListener("pointerdown", () => { sobraAte = 0; }, true);
+
+  /** No painel, repetir a tecla no mesmo botão não pede de novo: nem antes da resposta, nem até a lista se refazer com ela. */
+  const umaVez = (fn) => {
+    let indo = false;
+    return async (ev) => {
+      if (!popFila?.no.contains(ev.currentTarget)) return fn(ev);
+      if (indo) return;
+      indo = true;
+      try { await fn(ev); await sincronizarTerminais().catch(() => {}); } finally { indo = false; }
+    };
+  };
 
   /** A fila da aba (compositor, cabeçalho e Modo Torre usam a mesma lista). `editar(texto)`: para onde vai o texto ao editar.
    *  `itens`: só estas, quando o resto já está à vista noutro cartão. `doCartao(m)`: num cartão da Torre, o campo dele para
@@ -596,7 +628,7 @@ const Compositor = (() => {
     const retidas = itens.some((m) => m.situacao === "retida");
     const linhas = itens.map((m, i) => {
       const enviando = m.situacao === "enviando";
-      const botao = (rot, fn, classe = "", dica) => el("button", { class: `cmp-fila-ac ${classe}`.trim(), type: "button", disabled: enviando, title: dica, onclick: fn }, rot);
+      const botao = (rot, fn, classe = "", dica) => el("button", { class: `cmp-fila-ac ${classe}`.trim(), type: "button", disabled: enviando, title: dica, onclick: umaVez(fn) }, rot);
       const para = m.de ? null : doCartao ? doCartao(m) : editar;
       const levar = async () => {
         const fica = ondeEstou();
@@ -641,12 +673,13 @@ const Compositor = (() => {
       autoAltura(t);
       pintarEnviar(t);
       if (foco) c.texto.focus();
+      return foco;
     };
   }
 
   // ---- a fila com a aba no terminal: "1 na fila" no cabeçalho, e a lista num painel por cima ----------
   // Por cima, e não embaixo do terminal: abrir espaço mudaria a altura dele a cada mensagem que entra e sai.
-  let popFila = null; // { no, tid, sig, textos: id → o texto inteiro das longas }
+  let popFila = null; // { no, tid, sig, textos: id → o texto inteiro das longas, tirando: quantos "Tirar" do teclado esperam o servidor }
 
   function botaoDaFila(t) {
     const n = (t.info.fila || []).length;
@@ -666,7 +699,7 @@ const Compositor = (() => {
       else teclasDoPop(ev, fecharPopFila);
     });
     document.body.append(no);
-    popFila = { no, tid: t.info.tid, sig: "", textos: new Map() };
+    popFila = { no, tid: t.info.tid, sig: "", textos: new Map(), tirando: 0 };
     t.passe.querySelector(".ps-fila")?.setAttribute("aria-expanded", "true");
     obsPopFila.observe(no);
     pintarPopFila(t);
@@ -683,7 +716,7 @@ const Compositor = (() => {
     popFila.sig = sig;
     const dentro = no.contains(document.activeElement);
     const editar = editarNaCaixa(t);
-    const [cab, ...linhas] = linhasDaFila(t, editar && ((texto, fica) => { fecharPopFila(false); editar(texto, fica); }));
+    const [cab, ...linhas] = linhasDaFila(t, editar && ((texto, fica) => { fecharPopFila(false); if (editar(texto, fica)) semTeclaQueSobrou(); }));
     cab.firstChild.replaceWith(el("h2", { id: "fila-pop-titulo" }, tx("filaPopTitulo"), el("span", { class: "contador" }, String(itens.length))));
     cab.append(el("button", { class: "btn-icone btn-icone-sm", type: "button", "aria-label": tx("fechar2"), title: tx("fechar2"), onclick: () => fecharPopFila() }, icone("x")));
     no.replaceChildren(cab, el("div", { class: "fila-pop-lista" }, ...linhas));
@@ -725,7 +758,7 @@ const Compositor = (() => {
     if (!foco || !t) return;
     const b = (t.info.fila || []).length && !Chat.ligado(t) && t.passe.querySelector(".ps-fila");
     if (b) b.focus({ preventScroll: true });
-    else if (!Chat.ligado(t)) focarTerminalDe(t); // saiu a última: o botão vai sumir com ela
+    else if (!Chat.ligado(t) && !p.tirando) { semTeclaQueSobrou(); focarTerminalDe(t); } // saiu a última: o botão vai sumir com ela
   }
   document.addEventListener("pointerdown", (ev) => { if (popFila && !ev.target.closest?.(".fila-pop, .ps-fila, .menu, dialog")) fecharPopFila(false); }, true);
   /** O painel fica junto do botão. `passe`: só se for deste cabeçalho, que acabou de mudar de largura. */
