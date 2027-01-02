@@ -5,6 +5,7 @@ Sem Chrome nem Edge, ou se ele não abrir nesta máquina, é pulado."""
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import shutil
 import tempfile
@@ -726,6 +727,164 @@ class CabecalhoNaTelaTests(unittest.TestCase):
                     else:
                         self.escrever_em(comum)
                     p.js(f"{comum}.value = ''; {comum}.dispatchEvent(new Event('input')); document.querySelector('#dlg-distribuir').close(); window.confirmar0 && (confirmar = confirmar0); 0")
+
+    # ---- Distribuir: a resposta do servidor não desfaz o que a pessoa fez enquanto isso ----------------
+    PRIMEIRA = "document.querySelector('.dt-linha textarea')"
+    SEGUNDA = "document.querySelectorAll('.dt-linha textarea')[1]"
+
+    def listas(self, nome: str, *quantas: int) -> list[list[str]]:
+        """Listas que nenhum outro caso usou: o servidor lembra o que já saiu de cada uma."""
+        return [[f"{nome} {'ABC'[i]}{n + 1}: revisar" for n in range(q)] for i, q in enumerate(quantas)]
+
+    def mandada(self, itens: list[str], n: int = 0) -> None:
+        """Outra janela já mandou esta linha."""
+        t = self.p.js("[T().info.session_id, T().info.hub_id]")
+        r = self.c.api("POST", "/api/distribuir", {"hub_id": t[1], "origem": t[0], "itens": itens, "linhas": [
+            {"chave": f"teste-{abs(hash(itens[n])):020d}"[:36], "n": n, "tid": self.plano["tid"], "session_id": t[0], "texto": itens[n]}]})
+        self.assertIn(r["linhas"][0]["situacao"], ("fila", "enviando", "entregue"), r)
+
+    def abrir_distribuir(self, listas: list[list[str]]) -> None:
+        self.p.js(f"Distribuir.abrir(T(), {{ listas: {json.dumps(listas)}, fonte: 'x' }}); 0")
+        self.addCleanup(self.p.js, "document.querySelector('#dlg-distribuir').close(); 0")
+
+    def escolher(self, seletor: str, valor: str) -> None:
+        self.p.js(f"(() => {{ const s = {seletor}; s.focus(); s.value = {valor}; s.dispatchEvent(new Event('change', {{ bubbles: true }})); }})()")
+
+    def test_distribuir_abrindo_devagar_nao_troca_a_lista_de_quem_ja_mexeu(self):
+        p = self.p
+        janela = "[document.querySelector('#dt-lista').value, [...document.querySelectorAll('.dt-linha')].map((x) => x.dataset.sit), document.querySelector('.dt-linha textarea').value]"
+        for ms in (100, 1500):
+            for onde in ("nada", "linha", "instrução", "destino", "lista", "só o foco"):
+                with self.caso(ms=ms, onde=onde):
+                    a, b, c = ls = self.listas(f"{onde} {ms}", 2, 3, 2)
+                    self.mandada(a)
+                    self.atrasar("POST", "andamento", ms=ms)
+                    self.abrir_distribuir(ls)
+                    self.assertEqual(p.js("document.querySelector('#dt-lista').value"), "2")
+                    alvo, lista, primeira = self.PRIMEIRA, "2", c[0]
+                    if onde == "destino":
+                        alvo = "document.querySelector('.dt-linha select')"
+                        self.escolher(alvo, "[...s.options].find((o) => o.value).value")
+                    elif onde == "lista":
+                        alvo, lista, primeira = "document.querySelector('#dt-lista')", "1", b[0]
+                        self.escolher(alvo, "'1'")
+                    elif onde != "nada":
+                        alvo = "document.querySelector('#dt-comum')" if onde == "instrução" else alvo
+                        p.js(f"{alvo}.focus(); {alvo}.setSelectionRange(0, 0)")
+                        if onde != "só o foco":
+                            p.cmd("Input.insertText", text="Meu ")
+                            primeira = "Meu " + primeira if onde == "linha" else primeira
+                    self.assertFalse(p.js("!!Fim"), "a resposta ainda não tinha chegado")
+                    p.espera("Fim")
+                    p.js("quadros(4)")
+                    agora = p.js(janela)
+                    if onde == "nada":  # ninguém mexeu: abre na lista que já começou, com a linha travada
+                        self.assertEqual([agora[0], agora[1][0] != "", agora[2]], ["0", True, a[0]])
+                        continue
+                    self.assertEqual([agora[0], set(agora[1]), agora[2]], [lista, {""}, primeira])
+                    self.assertTrue(p.js(f"document.activeElement === {alvo}"), "o foco fica onde a pessoa está")
+                    if onde == "linha":
+                        self.assertEqual(p.js(f"{alvo}.selectionStart"), 4)
+                    # a que já começou segue travada quando a pessoa vai até ela
+                    self.escolher("document.querySelector('#dt-lista')", "'0'")
+                    self.assertEqual(p.js("[...document.querySelectorAll('.dt-linha')].map((x) => [!!x.dataset.sit, x.querySelector('textarea').readOnly, x.querySelector('select').disabled])"),
+                                     [[True] * 3, [False] * 3])
+
+    def test_distribuir_linha_que_ja_saiu_trava_mesmo_com_a_pessoa_nela(self):
+        p = self.p
+        for onde in ("linha", "destino"):
+            with self.caso(onde=onde):
+                ls = self.listas(f"já saiu {onde}", 2)
+                self.mandada(ls[0])
+                self.atrasar("POST", "andamento", ms=600)
+                self.abrir_distribuir(ls)
+                if onde == "linha":
+                    p.js(f"{self.PRIMEIRA}.focus(); {self.PRIMEIRA}.setSelectionRange(0, 0)")
+                    p.cmd("Input.insertText", text="Meu ")
+                else:
+                    self.escolher("document.querySelector('.dt-linha select')", "[...s.options].findLast((o) => o.value).value")
+                self.assertFalse(p.js("!!Fim"))
+                p.espera("Fim")
+                p.js("quadros(4)")
+                texto = ("Meu " if onde == "linha" else "") + ls[0][0]
+                self.assertEqual(p.js(f"[{self.PRIMEIRA}.value, {self.PRIMEIRA}.readOnly, document.querySelector('.dt-linha select').disabled, document.querySelector('.dt-linha select').value, document.activeElement === {self.PRIMEIRA}]"),
+                                 [texto, True, True, self.plano["tid"], True])
+                self.assertEqual(p.js("document.querySelector('.dt-linha').textContent.includes(tx('distEscritaTarde'))"), onde == "linha")
+                self.assertTrue(p.js("[...document.querySelectorAll('#dlg-distribuir button.primario')].every((x) => x.disabled)"), "não há o que enviar: ela já foi")
+
+    def test_distribuir_comecar_de_novo_devagar_guarda_o_que_a_pessoa_fez(self):
+        p = self.p
+        botao = "[...document.querySelectorAll('#dlg-distribuir button')].find((b) => b.offsetWidth && b.textContent.trim() === tx('distRecomecar'))"
+        for onde in ("nada", "linha", "destino", "lista"):
+            with self.caso(onde=onde):
+                ls = self.listas(f"de novo {onde}", 3, 2)
+                self.mandada(ls[0])
+                self.c.app.state.fila._exec("DELETE FROM fila_mensagens")  # saiu da fila sem registro: "conferir"
+                p.js("window.confirmar0 ||= confirmar; confirmar = async () => true; 0")
+                self.addCleanup(p.js, "confirmar = confirmar0; 0")
+                self.abrir_distribuir(ls)
+                p.espera(botao)
+                p.js(f"{self.SEGUNDA}.value = 'escrito antes'; {self.SEGUNDA}.dispatchEvent(new Event('input')); document.querySelector('#dt-lista').disabled = false; 0")
+                self.atrasar("POST", "recomecar", ms=1500)
+                p.js(f"(() => {{ const b = {botao}; b.focus(); b.click(); }})()")
+                p.espera("Idas === 1")
+                alvo = {"linha": self.SEGUNDA, "destino": "document.querySelectorAll('.dt-linha select')[1]", "lista": "document.querySelector('#dt-lista')"}.get(onde)
+                if onde == "linha":
+                    p.js(f"{alvo}.focus(); {alvo}.setSelectionRange(0, 0)")
+                    p.cmd("Input.insertText", text="Meu ")
+                elif onde == "destino":
+                    self.escolher(alvo, "[...s.options].find((o) => o.value).value")
+                    self.assertTrue(p.js("[...document.querySelectorAll('#dlg-distribuir button.primario')].every((x) => x.disabled)"), "enquanto o servidor esquece a lista, nada sai")
+                elif onde == "lista":
+                    p.js(f"{alvo}.focus()")
+                self.assertFalse(p.js("!!Fim"))
+                p.espera("Fim")
+                p.js("quadros(4)")
+                self.assertEqual(p.js("[...document.querySelectorAll('.dt-linha')].map((x) => [x.dataset.sit, x.querySelector('textarea').value, x.querySelector('textarea').readOnly, x.querySelector('select').disabled, !!x.querySelector('select').value])"),
+                                 [["", ls[0][0], False, False, False], ["", "Meu escrito antes" if onde == "linha" else ls[0][1], False, False, onde == "destino"], ["", ls[0][2], False, False, False]])
+                self.assertTrue(p.js(f"document.activeElement === {alvo or 'document.querySelector(`.dt-linha select`)'}"), "o foco fica onde a pessoa está")
+                if onde == "linha":
+                    p.cmd("Input.insertText", text="texto ")
+                    self.assertEqual(p.js(f"{alvo}.value"), "Meu texto escrito antes")
+
+    def test_o_rascunho_aparece_inteiro_na_outra_torre_que_estava_escondida(self):
+        p = self.p
+        for largura, como in ((1440, "digitado"), (360, "digitado"), (1440, "tirar"), (1440, "devolvido")):  # na outra; "devolvido": direto no campo escondido
+            for primeiro, depois in (("#torre-vista", "#torre-sala"), ("#torre-sala", "#torre-vista")):
+                with self.caso(largura=largura, reabre=primeiro, como=como):
+                    p.cmd("Emulation.setDeviceMetricsOverride", width=largura, height=900, deviceScaleFactor=1, mobile=False)
+                    abrir = lambda raiz: p.js("mostrarBordo('torre'); TorrePainel.atualizar(); 0") if raiz == "#torre-vista" else self.abrir_torre()  # noqa: E731
+                    fechar = lambda raiz: p.js("fecharBordo(); 0" if raiz == "#torre-vista" else "Torre.fechar(); 0")  # noqa: E731
+                    cid = self.cartao(self.plano, assunto="cor", titulo="Cor do botão", pergunta="Qual cor?", opcoes=["Azul"])
+                    campo = lambda raiz: f"document.querySelector('{raiz} textarea[data-chave=a{cid}]')"  # noqa: E731
+                    abrir(primeiro)
+                    p.espera(f"{campo(primeiro)}?.offsetWidth")
+                    p.js("quadros(4)")
+                    fechar(primeiro)
+                    p.espera(f"!{campo(primeiro)}?.offsetWidth")
+                    abrir(depois)
+                    p.espera(f"{campo(depois)}?.offsetWidth")
+                    p.js(f"{campo(depois)}.focus()")
+                    p.cmd("Input.insertText", text="um\ndois\ntrês\nquatro")
+                    p.js("quadros(4)")
+                    if como == "devolvido":  # sem barra de rolagem: ela estreitaria o campo, e só por isso a altura seria refeita
+                        p.js(f"document.querySelectorAll('textarea[data-chave=a{cid}]').forEach((c) => {{ c.style.scrollbarWidth = 'none'; }}); 0")
+                        p.js(f"document.querySelectorAll('textarea[data-chave=a{cid}]').forEach((c) => {{ c.value = {campo(depois)}.value; c.dispatchEvent(new Event('input')); }}); 0")
+                    if como == "tirar":
+                        self.clicar(depois, "Azul")
+                        p.espera(f"[...document.querySelectorAll('{depois} button')].some((x) => x.offsetWidth && x.textContent === 'Tirar')")
+                        p.js("quadros(6)")
+                        self.clicar(depois, "Tirar")
+                        p.espera(f"/^Azul/.test({campo(depois)}?.value)")
+                    fechar(depois)
+                    p.js("quadros(4)")
+                    abrir(primeiro)
+                    p.espera(f"{campo(primeiro)}?.offsetWidth")
+                    p.js("quadros(6)")
+                    self.assertEqual(p.js(f"{campo(primeiro)}.value"), ("Azul\n" if como == "tirar" else "") + "um\ndois\ntrês\nquatro")
+                    visivel, conteudo = p.js(f"[{campo(primeiro)}.clientHeight, {campo(primeiro)}.scrollHeight]")
+                    self.assertGreaterEqual(visivel, conteudo)
+                    self.assertGreater(visivel, 60)
 
     def por_no_chat(self, texto: str) -> None:
         self.c.api("POST", f"/api/terminais/{self.plano['tid']}/fila", {"texto": texto})

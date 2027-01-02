@@ -1731,6 +1731,7 @@ CO_I18N.registrar("en", "English", {
   "distSit_falhou": "Failed",
   "distSit_conferir": "Check the tab",
   "distSit_sem_destino": "No destination",
+    "distEscritaTarde": "This line had already gone. What you changed here was not sent.",
   "distSit_inserida": "In the terminal, not sent. Check it there and press Enter.",
   "distFalhou_vazia": "the line is empty",
   "distFalhou_comando": "the agent would read the text as a command",

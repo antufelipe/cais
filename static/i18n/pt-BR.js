@@ -1731,6 +1731,7 @@ CO_I18N.registrar("pt-BR", "Português (Brasil)", {
   "distSit_falhou": "Falhou",
   "distSit_conferir": "Confira a aba",
   "distSit_sem_destino": "Sem destino",
+    "distEscritaTarde": "Esta linha já tinha saído. O que você mudou aqui não foi.",
   "distSit_inserida": "No terminal, sem enviar. Confira lá e aperte Enter.",
   "distFalhou_vazia": "a linha está vazia",
   "distFalhou_comando": "o agente leria o texto como comando",

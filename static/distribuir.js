@@ -139,12 +139,25 @@
     for (const r of guardadas || []) {
       const l = linhas[r.n];
       if (!l || FEITAS.has(l.sit) || (r.situacao === "sem_destino" && (l.destino || l.sit))) continue;
+      const { texto } = l; // o que a pessoa já escreveu nela fica à vista, mesmo que a linha trave
       aplicar(l, { ...r, vale: r.chave });
+      l.texto = texto;
     }
   }
 
   /** O que o campo da linha mostra: o que a aba recebeu ou, se a linha ainda pode mudar, só o corpo dela, sem a instrução. */
   const noCampo = (l) => (FEITAS.has(l.sit) && l.enviado) || l.texto;
+  /** A linha já tinha saído (antes de recarregar, ou noutra janela), e a pessoa escreveu nela antes de o servidor dizer. */
+  const escritaTarde = (l) => FEITAS.has(l.sit) && !l.enviado && l.texto !== l.original;
+
+  /** "Começar de novo", já aceito: as linhas voltam ao texto da lista, sem destino. O que a pessoa escreveu ou escolheu depois do
+   *  clique (`antes`: linha → como estava nele) fica. */
+  function zerar(linhas, antes) {
+    for (const l of linhas) {
+      const a = antes.get(l) || { texto: l.original, destino: l.sit ? l.destino : null }; // trocou de lista e voltou
+      Object.assign(l, novaLinha(l.original, l.n), { aviso: null, texto: l.texto === a.texto ? l.original : l.texto, destino: l.destino === a.destino ? null : l.destino });
+    }
+  }
 
   function contar(linhas) {
     const n = { total: linhas.length, destino: 0, entregue: 0, espera: 0, falhou: 0, conferir: 0, sem: 0, inserida: 0 };
@@ -157,7 +170,7 @@
     return n;
   }
 
-  const puro = { listasDoTexto, itensEscritos, compor, novaLinha, escolher, conferirDestino, paraEnviar, paraRepetir, pedido, aplicar, restaurar, noCampo, contar };
+  const puro = { listasDoTexto, itensEscritos, compor, novaLinha, escolher, conferirDestino, paraEnviar, paraRepetir, pedido, aplicar, restaurar, noCampo, escritaTarde, zerar, contar };
 
   // ---- tela ----------------------------------------------------------------------------------------
   let dlg = null, D = null, timer = 0;
@@ -183,7 +196,7 @@
     }
     const chave = fonte && chaveDe(t, listas);
     D = (chave && memoria.get(chave)) || { chave, tid: t.info.tid, hub: t.info.hub_id,
-      origem: t.info.session_id || t.info.tid, listas, i: Math.max(0, listas.length - 1), guardadas: [], comum: "", linhas: [], voo: false, lendo: false };
+      origem: t.info.session_id || t.info.tid, listas, i: Math.max(0, listas.length - 1), guardadas: [], comum: "", linhas: [], voo: false, lendo: false, mexeu: false, recomecando: null };
     if (!D.linhas.length) usarLista();
     pintar();
     if (!dlg.open) dlg.showModal();
@@ -196,28 +209,23 @@
     restaurar(D.linhas, D.guardadas[D.i]);
   }
 
-  /** Trocou a lista depois de uma resposta do servidor: os campos nascem de novo. Quem escrevia na instrução comum continua nela, no
-   *  mesmo ponto; num seletor, o que a pessoa digita escolheria outro destino. */
-  function pintarLista() {
-    const a = document.activeElement, pos = a?.id === "dt-comum" && [a.selectionStart, a.selectionEnd];
-    usarLista();
-    pintar();
-    const comum = pos && dlg.querySelector("#dt-comum");
-    if (comum) { comum.focus(); comum.setSelectionRange(...pos); }
-    else (dlg.querySelector(".dt-linha select:not(:disabled)") || dlg.querySelector(".dlg-cabecalho button")).focus();
-  }
+  const focarPrimeira = () => (dlg.querySelector(".dt-linha select:not(:disabled)") || dlg.querySelector(".dlg-cabecalho button")).focus();
 
-  /** Pergunta ao servidor o que já saiu destas listas. Sem resposta, segue: no envio ele confere de novo. */
+  /** Pergunta ao servidor o que já saiu destas listas, e abre na que já começou. Se a pessoa já mexeu na janela ou foi para outro
+   *  campo, a lista fica: só travam as linhas que já saíram. Sem resposta, segue: no envio ele confere de novo. */
   async function carregar(d) {
     if (d.listas.length) {
+      const fica = ondeEstou();
       d.lendo = true;
       pintarRodape();
       try {
         const r = await api("POST", "/api/distribuir/andamento", { origem: d.origem, listas: d.listas.slice(0, 100).map(itensDe) });
         d.guardadas = r.listas;
-        if (D === d && r.i != null && r.i !== d.i && d.linhas.every((l) => !l.destino && !l.sit)) {
+        if (D === d && !d.mexeu && fica() && r.i != null && r.i !== d.i && d.linhas.every((l) => !l.destino && !l.sit)) {
           d.i = r.i;
-          pintarLista();
+          usarLista();
+          pintar();
+          focarPrimeira();
         } else restaurar(d.linhas, d.guardadas[d.i]); // pode travar a linha que estava com o foco
       } catch { /* o servidor recusa a repetida */ }
       d.lendo = false;
@@ -225,7 +233,10 @@
     if (D !== d) return;
     const foco = document.activeElement;
     atualizar();
-    if (dlg.open && foco?.disabled) (dlg.querySelector(".dt-linha select:not(:disabled)") || dlg.querySelector(".dlg-cabecalho button")).focus();
+    if (dlg.open && foco?.disabled) { // a linha já tinha saído: quem mexia nela fica nela, no texto
+      const campo = d.mexeu && foco.closest(".dt-linha")?.querySelector("textarea");
+      if (campo) campo.focus(); else focarPrimeira();
+    }
     agendar(0);
   }
 
@@ -306,12 +317,13 @@
       return;
     }
     if (D.listas.length > 1) {
-      const sel = el("select", { id: "dt-lista", disabled: jaFoi(D) || undefined, onchange: (ev) => { D.i = Number(ev.target.value); usarLista(); pintar(); dlg.querySelector("#dt-lista")?.focus(); } },
+      const sel = el("select", { id: "dt-lista", disabled: jaFoi(D) || undefined, onchange: (ev) => { D.mexeu = true; D.i = Number(ev.target.value); usarLista(); pintar(); dlg.querySelector("#dt-lista")?.focus(); agendar(0); } },
         ...D.listas.map((x, i) => el("option", { value: String(i), selected: i === D.i || undefined }, txp("distListaN", x.length, { i: i + 1, texto: curto(x[0], 50) }))));
+      D.nos.lista = sel;
       corpo.append(el("div", { class: "campo" }, el("label", { for: "dt-lista" }, tx("distLista")), sel));
     }
     const comum = el("input", { id: "dt-comum", type: "text", maxlength: "1000", value: D.comum, placeholder: tx("distComumExemplo"), autocomplete: "off",
-      oninput: () => { D.comum = comum.value; for (const l of D.linhas) pintarPrevia(l); } });
+      oninput: () => { D.mexeu = true; D.comum = comum.value; for (const l of D.linhas) pintarPrevia(l); } });
     D.nos.nota = el("p", { class: "dt-nota", hidden: true }, tx("distReaberta")); // junto do campo: o resto da lista iria sem a instrução
     corpo.append(el("div", { class: "campo" }, el("label", { for: "dt-comum" }, tx("distComum")), comum, D.nos.nota));
     corpo.append(el("ol", { class: "dt-linhas", "aria-label": tx("distLinhas") }, ...D.linhas.map(montarLinha)));
@@ -335,7 +347,7 @@
     const n = i + 1;
     l.no = {
       texto: el("textarea", { rows: linhasDe(l.texto, 6), "aria-label": tx("distTextoN", { n }),
-        oninput: () => { l.texto = l.no.texto.value; pintarPrevia(l); pintarRodape(); } }),
+        oninput: () => { D.mexeu = true; l.texto = l.no.texto.value; pintarPrevia(l); pintarRodape(); } }),
       previa: el("p", { class: "dt-previa" }),
       destino: el("select", { "aria-label": tx("distDestinoN", { n, texto: curto(l.texto, 60) }), onchange: () => mudarDestino(l) }),
       nome: el("p", { class: "dt-nome", "aria-hidden": "true", hidden: true }), // o seletor já diz o nome inteiro ao leitor de tela
@@ -349,6 +361,7 @@
   }
 
   function mudarDestino(l) {
+    D.mexeu = true;
     const o = opcoes().find((x) => x.tid === l.no.destino.value);
     escolher(l, o ? { tid: o.tid, sid: o.sid, tipo: o.tipo, insere: o.insere, nome: o.nome } : null);
     atualizar();
@@ -435,13 +448,14 @@
 
   function pintarEstadoDa(l) {
     const manual = l.destino?.tipo === "manual" && !l.sit;
-    const sig = JSON.stringify([l.sit, l.motivo, manual, l.destino?.tid, l.destino?.insere, l.aviso, l.sit === "fila" ? textoDoEstado(l) : ""]);
+    const sig = JSON.stringify([l.sit, l.motivo, manual, l.destino?.tid, l.destino?.insere, l.aviso, escritaTarde(l), l.sit === "fila" ? textoDoEstado(l) : ""]);
     if (sig === l.no.sig) return;
     l.no.sig = sig;
     const botao = (rot, ic, fn) => el("button", { class: "btn btn-sm", type: "button", onclick: fn }, icone(ic), rot);
     const ir = () => botao(tx("distIrAba"), "arrow-right", () => { const t = estado.terminais.get(l.destino?.tid); dlg.close(); if (t) focarTerminalDe(t); });
     const nos = [];
     if (l.sit) nos.push(el("p", { class: "dt-sit" }, icone(ICONE[l.sit] || "info"), el("span", {}, textoDoEstado(l))));
+    if (escritaTarde(l)) nos.push(el("p", { class: "dt-sit" }, icone("info"), el("span", {}, tx("distEscritaTarde"))));
     if (manual) {
       nos.push(el("p", { class: "dt-sit" }, icone("info"), el("span", {}, l.aviso ? tx(`distInserir_${l.aviso}`) : tx(l.destino.insere ? "distManualInsere" : "distManualCopia"))));
       if (l.destino.insere) nos.push(botao(tx("distInserir"), "terminal", () => inserir(l)));
@@ -462,10 +476,10 @@
       .filter(([k]) => n[k]).map(([k, c]) => txp(c, n[k]));
     const txt = partes.length ? partes.join(" · ") : opcoes().length ? tx("distN_destino", { n: n.destino, total: n.total }) : tx("distSemAbas");
     if (D.nos.resumo.textContent !== txt) D.nos.resumo.textContent = txt;
-    D.nos.enviar.disabled = !vai || D.voo || D.lendo;
+    D.nos.enviar.disabled = !vai || D.voo || D.lendo || !!D.recomecando;
     D.nos.enviar.lastChild.textContent = vai ? txp("distEnviar", vai) : tx("distEnviarNada");
     D.nos.repetir.hidden = !rep;
-    D.nos.repetir.disabled = D.voo;
+    D.nos.repetir.disabled = D.voo || !!D.recomecando;
     D.nos.repetir.lastChild.textContent = txp("distRepetir", rep);
     D.nos.nota.hidden = !D.linhas.some((l) => FEITAS.has(l.sit) && !l.enviado);
     D.nos.recomecar.hidden = !jaFoi(D) || n.espera > 0;
@@ -473,18 +487,28 @@
 
   async function recomecar() {
     const d = D, talvez = contar(d.linhas).conferir;
+    if (d.recomecando) return;
     if (talvez) { // pode ter chegado: esquecer isso e mandar de novo entregaria duas vezes
       const sim = confirmar({ titulo: tx("distRecomecarTitulo"), mensagem: txp("distRecomecarMsg", talvez), ok: tx("distRecomecarOk") });
       document.getElementById("cf-cancelar").focus(); // um Enter ainda apertado cancela, não confirma
       if (!(await sim) || D !== d) return;
     }
-    try {
-      if (!(await api("POST", "/api/distribuir/recomecar", listaDe(d))).ok) { carregar(d); return; } // outra janela tem linha a caminho
-    } catch (e) { toast(e.message, "erro"); return; }
+    const fica = ondeEstou(), i = d.i, antes = new Map(d.linhas.map((l) => [l, { ...l }]));
+    d.recomecando = api("POST", "/api/distribuir/recomecar", listaDe(d)); // enquanto isso nada sai: iria duas vezes
+    pintarRodape();
+    let r = null;
+    try { r = await d.recomecando; } catch (e) { toast(e.message, "erro"); }
+    d.recomecando = null;
+    if (!r?.ok) { if (r) carregar(d); else if (D === d) atualizar(); return; } // outra janela tem linha a caminho
     if (d.chave) memoria.delete(d.chave);
-    d.guardadas[d.i] = [];
+    d.guardadas[i] = [];
+    if (d.i === i) zerar(d.linhas, antes);
     if (D !== d) return;
-    pintarLista();
+    if (d.i === i && d.nos.lista) d.nos.lista.disabled = false;
+    const ali = fica(); // antes de pintar: o botão some, e o foco dele iria para Fechar
+    atualizar();
+    for (const l of d.linhas) pintarPrevia(l);
+    if (ali && dlg.open) focarPrimeira();
   }
 
   // ---- envio ---------------------------------------------------------------------------------------
@@ -492,7 +516,7 @@
 
   async function mandar(linhas) {
     const d = D;
-    if (!linhas.length || d.voo) return;
+    if (!linhas.length || d.voo || d.recomecando) return;
     d.voo = true;
     if (d.chave) { memoria.set(d.chave, d); while (memoria.size > 20) memoria.delete(memoria.keys().next().value); }
     const corpo = pedido(d.hub, listaDe(d), linhas, d.comum, Compositor.novaChave);
@@ -552,6 +576,11 @@
   }
 
   async function inserir(l) {
+    if (D.recomecando) {
+      const d = D;
+      await d.recomecando.catch(() => {});
+      if (D !== d || !l.destino || l.sit) return;
+    }
     const t = estado.terminais.get(l.destino.tid);
     // sem a colagem entre marcas ligada no terminal, cada quebra de linha seria um Enter
     if (!t?.term.modes?.bracketedPasteMode) l.aviso = "abrindo";

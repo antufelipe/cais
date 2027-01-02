@@ -398,9 +398,10 @@
     });
   }
   // O campo nasce fora da tela, onde não há altura para medir: ele se ajusta ao aparecer com um rascunho dentro, e de novo se a
-  // largura mudar. Só a largura conta: a altura muda a cada linha digitada, e dela quem cuida é o oninput.
+  // largura mudar. Escondido, a largura é 0: ao voltar ele pega o rascunho de agora, que pode ter mudado na outra Torre (sala ou
+  // painel), e a altura dele. Só a largura conta: a altura muda a cada linha digitada, e dela quem cuida é o oninput.
   const obsCampo = new ResizeObserver((vistos) => {
-    for (const { target: ta, contentRect: { width } } of vistos) if (width && width !== ta._largura) { ta._largura = width; ta._altura(); }
+    for (const { target: ta, contentRect: { width } } of vistos) if (width !== ta._largura) { ta._largura = width; if (width) ta._aparecer(); }
   });
   function campo(chave, dica, enviar, rotulo) {
     const ta = el("textarea", { class: "tw-campo", rows: "1", "data-chave": chave, placeholder: dica, "aria-label": dica, oninput: () => { tw.rascunhos.set(chave, ta.value); altura(); } });
@@ -415,8 +416,8 @@
       if (ta.isConnected) ta.focus({ preventScroll: true });
       else if (tw.aberta && document.activeElement === document.body) tw.raiz.focus({ preventScroll: true }); // o cartão já é outro: Esc e as setas seguem na sala
     };
-    ta.value = tw.rascunhos.get(chave) || "";
-    ta._altura = altura;
+    ta._aparecer = () => { const r = tw.rascunhos.get(chave) || ""; if (ta.value !== r) ta.value = r; altura(); };
+    ta._aparecer();
     obsCampo.observe(ta);
     ta.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); mandar(); } });
     return el("div", { class: "tw-escrever" }, ta, botao(rotulo, mandar, { ic: "send" }));
