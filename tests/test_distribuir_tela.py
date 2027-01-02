@@ -43,7 +43,7 @@ document.createElement = () => ({ getContext: () => ({ measureText: (x) => ({ wi
 window.addEventListener = () => {};
 const getComputedStyle = () => ({ font: "x" }), nada = () => {}, pintarPasse = nada, terminaisVisiveis = () => visiveis, CO_I18N = { existe: () => false };
 const tituloPartida = (t) => t.info.titulo, rotuloEstado = () => "livre", temEstadoDeTurno = () => true, horaDaVolta = () => "";
-const toast = nada, copiar = nada, focarTerminalDe = nada, sincronizarTerminais = async () => {};
+const toast = nada, copiar = nada, focarTerminalDe = nada, ondeEstou = () => { const de = foco; return () => !foco || foco === de || foco === document.body; }, sincronizarTerminais = async () => {};
 const LONGO = "Conferência do relatório semanal de indicadores da equipe de revisão ";
 const aba = (tid, titulo) => [tid, { info: { tid, titulo, hub_id: 7, vivo: true, modo: "novo", session_id: `s-${tid}` } }];
 const estado = { terminais: new Map([aba("a", "Livre"), aba("b", "Cheia"), aba("c", `${LONGO}1`), aba("d", `${LONGO}2`)]) };

@@ -265,10 +265,10 @@
     for (const c of camposDe(chave)) if (mesmo(c.value)) { c.value = ""; c.dispatchEvent(new Event("input")); }
     if (mesmo(tw.rascunhos.get(chave) || "")) tw.rascunhos.delete(chave);
   }
-  /** O texto de volta ao campo daquela pergunta, na frente do que já estiver escrito nele. `voltar`: refaz o cartão. O campo pode
-   *  só existir depois de a tela saber que a mensagem saiu da fila: o foco espera por ele. */
-  async function devolver(chave, texto, voltar = null) {
-    const onde = document.activeElement?.closest?.("#torre-sala, #torre-vista");
+  /** O texto de volta ao campo daquela pergunta, na frente do que já estiver escrito nele. `fica`: o `ondeEstou` do clique. O foco só
+   *  vai junto se a pessoa não foi para outro campo. `voltar`: refaz o cartão. O campo pode só existir depois de a tela saber que a
+   *  mensagem saiu da fila: o foco espera por ele. */
+  async function devolver(chave, texto, fica, voltar = null) {
     const ja = tw.rascunhos.get(chave) || "";
     const junto = ja.trim() && ja.trim() !== texto.trim() ? `${texto}\n${ja}` : texto;
     tw.rascunhos.set(chave, junto);
@@ -278,9 +278,9 @@
     if (tw.aberta) render();
     window.TorrePainel?.render();
     for (let i = 0; i < 20; i++) { // uma leitura que saiu antes do Tirar pode chegar agora e esconder o campo até a próxima
-      const vistos = camposDe(chave).filter((c) => c.offsetWidth), no = document.activeElement;
-      if (no !== document.body && !onde?.contains(no)) return; // a pessoa já foi para outro lugar
-      if (vistos.length) { (vistos.find((c) => onde?.contains(c)) || vistos[0]).focus({ preventScroll: true }); return; }
+      if (!fica()) return;
+      const vistos = camposDe(chave).filter((c) => c.offsetWidth);
+      if (vistos.length) { (vistos.find((c) => fica.area?.contains(c)) || vistos[0]).focus({ preventScroll: true }); return; }
       await new Promise((r) => setTimeout(r, 50));
     }
   }
@@ -289,10 +289,11 @@
    *  `chave`). */
   function aviso(t, m, chave, rotulo, voltar) {
     const tirar = async () => {
+      const fica = ondeEstou();
       const texto = m.cortada ? await Compositor.textoInteiro(t, m) : m.texto; // antes de tirar: depois não há mais de onde ler
       if (texto == null || !await chamar("DELETE", `/api/terminais/${enc(t.info.tid)}/fila/${m.id}`)) return;
       tw.tiradas.add(m.id);
-      await devolver(chave, texto, voltar);
+      await devolver(chave, texto, fica, voltar);
     };
     return [el("p", { class: "tw-enviada-txt" }, icone("send"), el("span", {}, el("strong", {}, rotulo), " ", m.texto + (m.cortada ? "…" : ""))),
       el("div", { class: "tw-botoes tw-rodape" }, el("span", { class: "tw-sub tw-enviada-mot", role: "status" }, Compositor.motivoDaFila(t, m)),
@@ -334,7 +335,7 @@
     if (!itens.length || (noPainel && Chat.ligado(t))) return null; // no Chat a lista já está em cima da caixa
     const doAssunto = chave[0] === "a"; // ali só a resposta dele volta ao campo; o que está junto na fila é outra conversa
     return el("div", { class: "tl-fila tw-retida" }, ...Compositor.linhasDaFila(t, null, itens, (m) => (!temCampo || (doAssunto && `a${m.assunto}` !== chave) ? null
-      : (texto) => devolver(chave, doAssunto ? texto.replace(/^\[.*?\] /, "") : texto))));
+      : (texto, fica) => devolver(chave, doAssunto ? texto.replace(/^\[.*?\] /, "") : texto, fica))));
   }
 
   /** Terminou e você ainda não olhou: a última resposta, uma caixa para seguir dali e "Visto". */
@@ -401,9 +402,11 @@
     const altura = () => { ta.style.height = "auto"; ta.style.height = `${Math.min(160, Math.max(30, ta.scrollHeight + 2))}px`; };
     const mandar = async () => {
       if (!ta.value.trim() || ta.disabled) return;
+      const fica = ondeEstou();
       ta.disabled = true;
       await enviar(ta.value); // quem manda tira o texto do campo (`saiu`)
       ta.disabled = false;
+      if (!fica()) return;
       if (ta.isConnected) ta.focus({ preventScroll: true });
       else if (tw.aberta && document.activeElement === document.body) tw.raiz.focus({ preventScroll: true }); // o cartão já é outro: Esc e as setas seguem na sala
     };

@@ -546,7 +546,12 @@ const Compositor = (() => {
   let desfazerUltima = null; // Ctrl+Z no painel da fila
   async function tirarDaFila(t, m, ev) {
     const teclado = ev.detail === 0, torre = ev.currentTarget.closest("#torre-sala, #torre-vista");
-    if (!await acaoDaFila(t, "DELETE", `/${m.id}`)) return;
+    // Só pelo teclado o foco vai para o Desfazer. Como o painel que fecha leva o foco ao terminal sozinho, olhar onde ele está não
+    // basta: se a pessoa apertou uma tecla ou clicou enquanto o servidor respondia, o foco é dela
+    const espera = new AbortController();
+    let mexeu = false;
+    if (teclado) for (const e of ["keydown", "pointerdown"]) document.addEventListener(e, () => { mexeu = true; espera.abort(); }, { capture: true, signal: espera.signal });
+    if (!await acaoDaFila(t, "DELETE", `/${m.id}`)) { espera.abort(); return; }
     const noAviso = () => document.activeElement === document.body || !!document.activeElement?.closest("#toasts");
     const focoDeVolta = () => {
       if (popFila) popFila.no.focus({ preventScroll: true });
@@ -576,8 +581,9 @@ const Compositor = (() => {
     // aberto ele fica lá, onde Ctrl+Z desfaz
     await sincronizarTerminais().catch(() => {});
     await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); // o painel que fechou devolve o foco ao terminal no próximo quadro
+    espera.abort();
     const b = aviso.querySelector(".toast-acao");
-    if (popFila || !(noAviso() || t.host.contains(document.activeElement))) return;
+    if (mexeu || popFila || !(noAviso() || t.host.contains(document.activeElement))) return;
     b.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); aviso._sair(); focoDeVolta(); } });
     b.focus({ preventScroll: true });
   }
@@ -593,8 +599,9 @@ const Compositor = (() => {
       const botao = (rot, fn, classe = "", dica) => el("button", { class: `cmp-fila-ac ${classe}`.trim(), type: "button", disabled: enviando, title: dica, onclick: fn }, rot);
       const para = m.de ? null : doCartao ? doCartao(m) : editar;
       const levar = async () => {
+        const fica = ondeEstou();
         const texto = await textoInteiro(t, m); // antes de tirar: depois não há mais de onde ler
-        if (texto != null && await acaoDaFila(t, "DELETE", `/${m.id}`)) para(texto);
+        if (texto != null && await acaoDaFila(t, "DELETE", `/${m.id}`)) para(texto, fica);
       };
       return el("div", { class: "cmp-fila-item", "data-situacao": m.situacao },
         el("span", { class: "cmp-fila-n" }, String(i + 1)),
@@ -627,13 +634,13 @@ const Compositor = (() => {
   /** Para onde vai o texto de "Editar": a caixa, que mora no Chat. null = esta aba não tem Chat. */
   function editarNaCaixa(t) {
     if (!Chat.pode(t) && !Chat.ligado(t)) return null;
-    return (texto) => {
-      const c = t.cmp;
-      if (!Chat.ligado(t)) Chat.alternar(t, true);
+    return (texto, fica) => {
+      const c = t.cmp, foco = fica() || document.activeElement === t.term.textarea; // abrir o Chat cobre o terminal
+      if (!Chat.ligado(t)) Chat.alternar(t, true, { foco });
       c.texto.value = c.texto.value.trim() ? `${texto}\n${c.texto.value}` : texto;
       autoAltura(t);
       pintarEnviar(t);
-      c.texto.focus();
+      if (foco) c.texto.focus();
     };
   }
 
@@ -676,7 +683,7 @@ const Compositor = (() => {
     popFila.sig = sig;
     const dentro = no.contains(document.activeElement);
     const editar = editarNaCaixa(t);
-    const [cab, ...linhas] = linhasDaFila(t, editar && ((texto) => { fecharPopFila(false); editar(texto); }));
+    const [cab, ...linhas] = linhasDaFila(t, editar && ((texto, fica) => { fecharPopFila(false); editar(texto, fica); }));
     cab.firstChild.replaceWith(el("h2", { id: "fila-pop-titulo" }, tx("filaPopTitulo"), el("span", { class: "contador" }, String(itens.length))));
     cab.append(el("button", { class: "btn-icone btn-icone-sm", type: "button", "aria-label": tx("fechar2"), title: tx("fechar2"), onclick: () => fecharPopFila() }, icone("x")));
     no.replaceChildren(cab, el("div", { class: "fila-pop-lista" }, ...linhas));

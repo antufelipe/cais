@@ -30,7 +30,7 @@ const Chat = (() => {
   function ligado(t) { return !!t?.chat; }
 
   // ---- ligar / desligar ---------------------------------------------------------------------------
-  function alternar(t, forcar, { manual = true } = {}) {
+  function alternar(t, forcar, { manual = true, foco = true } = {}) {
     const ligar = typeof forcar === "boolean" ? forcar : !t.chat;
     if (ligar === !!t.chat) return;
     if (ligar && !pode(t)) return;
@@ -39,6 +39,7 @@ const Chat = (() => {
     Compositor.aplicarVisivel(t);
     Compositor.pintar(t);
     if (typeof pintarPasse === "function") pintarPasse(t); // o botão Chat do cartão da aba
+    if (!foco) return;
     if (ligar) Compositor.focar(t) || requestAnimationFrame(() => t.chat?.lista.focus());
     else requestAnimationFrame(() => t.term.focus());
   }

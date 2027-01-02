@@ -196,6 +196,17 @@
     restaurar(D.linhas, D.guardadas[D.i]);
   }
 
+  /** Trocou a lista depois de uma resposta do servidor: os campos nascem de novo. Quem escrevia na instrução comum continua nela, no
+   *  mesmo ponto; num seletor, o que a pessoa digita escolheria outro destino. */
+  function pintarLista() {
+    const a = document.activeElement, pos = a?.id === "dt-comum" && [a.selectionStart, a.selectionEnd];
+    usarLista();
+    pintar();
+    const comum = pos && dlg.querySelector("#dt-comum");
+    if (comum) { comum.focus(); comum.setSelectionRange(...pos); }
+    else (dlg.querySelector(".dt-linha select:not(:disabled)") || dlg.querySelector(".dlg-cabecalho button")).focus();
+  }
+
   /** Pergunta ao servidor o que já saiu destas listas. Sem resposta, segue: no envio ele confere de novo. */
   async function carregar(d) {
     if (d.listas.length) {
@@ -206,9 +217,7 @@
         d.guardadas = r.listas;
         if (D === d && r.i != null && r.i !== d.i && d.linhas.every((l) => !l.destino && !l.sit)) {
           d.i = r.i;
-          usarLista();
-          pintar();
-          (dlg.querySelector(".dt-linha select:not(:disabled)") || dlg.querySelector(".dlg-cabecalho button")).focus();
+          pintarLista();
         } else restaurar(d.linhas, d.guardadas[d.i]); // pode travar a linha que estava com o foco
       } catch { /* o servidor recusa a repetida */ }
       d.lendo = false;
@@ -475,9 +484,7 @@
     if (d.chave) memoria.delete(d.chave);
     d.guardadas[d.i] = [];
     if (D !== d) return;
-    usarLista();
-    pintar();
-    dlg.querySelector(".dt-linha select")?.focus();
+    pintarLista();
   }
 
   // ---- envio ---------------------------------------------------------------------------------------
@@ -537,9 +544,11 @@
   }
 
   async function cancelar(l) {
+    const fica = ondeEstou();
     try { aplicar(l, await api("DELETE", `/api/distribuir/${l.chave}`)); } catch (e) { toast(e.message, "erro"); }
+    const ali = fica(); // antes de pintar: o botão Tirar some, e o foco dele iria para Fechar
     atualizar();
-    l.no.destino.focus();
+    if (ali) l.no.destino.focus();
   }
 
   async function inserir(l) {

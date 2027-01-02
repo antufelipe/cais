@@ -161,6 +161,7 @@
   }
 
   async function abrirBot(aid) {
+    const fica = ondeEstou();
     ob.vista = "bot";
     ob.atual = aid;
     focoWs(aid);
@@ -168,7 +169,7 @@
     await carregarConversa(aid);
     if (ob.atual === aid) {
       renderBot(true);
-      ob.raiz.querySelector(".ob-escrever textarea:not([disabled])")?.focus({ preventScroll: true });
+      if (fica()) ob.raiz.querySelector(".ob-escrever textarea:not([disabled])")?.focus({ preventScroll: true });
     }
   }
 
@@ -781,10 +782,16 @@
     const erro = el("p", { class: "alerta erro", role: "alert", hidden: true });
     const falhar = (e) => { erro.textContent = e.message; erro.hidden = false; };
     // resolvido: o <li> é trocado pela linha curta; se o foco estava nele, vai para o próximo pedido ou o compositor
+    // (só de quem ficou nele: num pedido, as teclas respondem)
+    const focoNoPedido = () => {
+      const nele = () => li.contains(document.activeElement), tinha = nele(), fica = ondeEstou();
+      return () => nele() || (tinha && fica());
+    };
     const resolver = (tipoAtividade, como, tinhaFoco) => {
+      const ir = tinhaFoco();
       aplicarEvento(aid, { type: "ACTIVITY_SNAPSHOT", activityType: tipoAtividade, replace: true, content: { ...d, estado: "resolvido", como } });
       renderBot(false);
-      if (tinhaFoco) requestAnimationFrame(() => {
+      if (ir) requestAnimationFrame(() => {
         const alvo = ob.raiz.querySelector('.ob-msgs .ob-pedido[data-estado="aberto"]') || ob.raiz.querySelector(".ob-escrever textarea:not([disabled])");
         alvo?.focus({ preventScroll: false });
       });
@@ -793,7 +800,7 @@
 
     if (p.tipo === "approval") {
       const decidir = async (decisao, botoes) => {
-        const tinhaFoco = li.contains(document.activeElement);
+        const tinhaFoco = focoNoPedido();
         botoes.forEach((b) => (b.disabled = true));
         try {
           await api("POST", `/api/openbot/agentes/${encodeURIComponent(aid)}/aprovacoes/${encodeURIComponent(d.requestId)}`, { decisao });
@@ -875,7 +882,7 @@
       const respostas = {};
       for (const f of campos) { const [k, v] = f(); if (v.length) respostas[k] = (respostas[k] || []).concat(v); }
       if (!Object.keys(respostas).length) { falhar(new Error(tx("obEscolhaResposta"))); return; }
-      const tinhaFoco = li.contains(document.activeElement);
+      const tinhaFoco = focoNoPedido();
       responder.disabled = true;
       try {
         await api("POST", `/api/openbot/agentes/${encodeURIComponent(aid)}/perguntas/${encodeURIComponent(d.requestId)}`, { respostas });
@@ -917,9 +924,10 @@
       if (bytes(texto) > LIMITE_BYTES) { toast(tx("obMuitoGrande", { max: LIMITE_BYTES / 1000 }), "aviso"); return; }
       ta.value = "";
       crescer();
+      const fica = ondeEstou();
       const ok = await enviar(aid, texto);
       if (!ok && !ta.value) { ta.value = texto; crescer(); }
-      ta.focus();
+      if (fica()) ta.focus();
     });
     return form;
   }
