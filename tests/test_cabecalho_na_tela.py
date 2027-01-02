@@ -252,14 +252,44 @@ class CabecalhoNaTelaTests(unittest.TestCase):
         self.assertEqual(self.fila(), [])
         self.assertFalse(p.js("[...document.querySelectorAll('.toast')].some((x) => /tirada da fila/.test(x.textContent))"), "o texto está no campo: não há o que desfazer")
         # Tirar também em "Resposta enviada", com o campo já escrito: os dois textos ficam
-        p.js(f"window.Enviou = document.querySelector('{campo}'); 0")
         self.tecla("Enter")
-        p.espera("Cartao('.tw-enviada') && !Enviou.disabled && !Enviou.value")  # enviar acaba limpando o rascunho
+        p.espera("Cartao('.tw-enviada')")
         p.js(f"Torre._tw.rascunhos.set('a{aid}', 'ou o cinza')")
         self.botao_do_cartao(".tw-enviada", "Tirar")
         p.espera(f"document.activeElement === document.querySelector('{campo}')")
         self.assertEqual(p.js(f"document.querySelector('{campo}').value"), "Azul\nou o cinza")
         p.js(f"Torre._tw.rascunhos.delete('a{aid}')")
+
+    def test_so_sai_do_campo_o_que_foi_mandado(self):
+        p, d = self.p, self.plano
+        aid = self.cartao(d, assunto="cor", titulo="Cor do botão", pergunta="Qual cor?", opcoes=["Azul", "Verde"])
+        self.abrir_torre()
+        campo = f"#torre-sala textarea[data-chave=a{aid}]"
+        # uma opção clicada com outro texto no campo: ele não foi mandado, então não some
+        p.espera(f"document.querySelector('{campo}')")
+        p.js(f"{{ const c = document.querySelector('{campo}'); c.value = 'ou o cinza'; c.dispatchEvent(new Event('input')); }} 0")
+        self.botao_do_cartao(f".tw-acao:has(textarea[data-chave=a{aid}])", "Azul")
+        p.espera("Cartao('.tw-enviada')")
+        self.botao_do_cartao(".tw-enviada", "Tirar")
+        p.espera(f"document.activeElement === document.querySelector('{campo}')")
+        self.assertEqual(p.js(f"document.querySelector('{campo}').value"), "Azul\nou o cinza")
+        # Tirar com o envio ainda terminando (a sincronização dele demora): o devolvido fica
+        p.js("""window.Fim = 0; window.Sinc = sincronizarTerminais; const api0 = api; let lento = 0;
+          api = async (m, r, c) => { const x = await api0(m, r, c); if (/responder$/.test(r)) lento = 1; return x; };
+          sincronizarTerminais = async () => { if (!lento) return Sinc(); lento = 0; await Sinc(); Torre.atualizar(); await new Promise((r) => setTimeout(r, 1500)); await Sinc(); Fim = 1; };
+          window.Voltar = () => { api = api0; sincronizarTerminais = Sinc; }; 0""")
+        try:
+            self.tecla("Enter")
+            p.espera("Cartao('.tw-enviada')")
+            self.botao_do_cartao(".tw-enviada", "Tirar")
+            p.espera(f"document.querySelector('{campo}')?.value === 'Azul\\nou o cinza'")
+            self.assertFalse(p.js("!!Fim"), "o envio ainda não tinha terminado")
+            p.espera("Fim")
+            p.js("quadros(4)")
+            self.assertEqual(p.js(f"[document.querySelector('{campo}').value, Torre._tw.rascunhos.get('a{aid}')]"), ["Azul\nou o cinza"] * 2)
+        finally:
+            p.js("Voltar(); 0")
+            p.js(f"Torre._tw.rascunhos.delete('a{aid}')")
 
     def test_tirar_com_o_campo_ja_escrito_nao_perde_nenhum(self):
         p, d = self.p, self.c.abas[0]
@@ -359,6 +389,7 @@ class CabecalhoNaTelaTests(unittest.TestCase):
         aviso = "[...document.querySelectorAll('.toast')].find((x) => /tirada da fila/.test(x.textContent))"
         p.espera(aviso)
         self.assertEqual([m["id"] for m in self.fila()], ids[:1])
+        p.espera("T().info.fila.length === 1")  # senão o "2" de baixo é o de antes do Tirar
         p.js(f"{aviso}.querySelector('.toast-acao').click()")
         p.espera("T().info.fila.length === 2")
         self.assertEqual([(m["id"], m["texto"]) for m in self.fila()], list(zip(ids, ["Revise.\nDepois publique.", longo])))

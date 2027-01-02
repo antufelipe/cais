@@ -151,7 +151,7 @@
     const mandar = async (texto) => {
       if (pergunta) return P.responder(a, texto);
       const r = await P.chamar("POST", `/api/assuntos/${a.id}/responder`, { texto }, tx("twEnviada"));
-      if (r) { pn.escrevendo.delete(a.id); caixa.hidden = true; bEscrever?.setAttribute("aria-expanded", "false"); setTimeout(() => bEscrever?.focus({ preventScroll: true })); }
+      if (r) { P.saiu(`a${a.id}`, texto); pn.escrevendo.delete(a.id); caixa.hidden = true; bEscrever?.setAttribute("aria-expanded", "false"); setTimeout(() => bEscrever?.focus({ preventScroll: true })); }
       return r;
     };
     if (pode && !caixa.hidden) abrirCaixa();

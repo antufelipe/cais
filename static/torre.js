@@ -23,7 +23,7 @@
   const CHAVE_HORAS = "co-torre-horas", CHAVE_VISITA = "co-torre-visita";
   const tw = {
     raiz: null, aberta: false, dados: null, horas: 6, hub: null, timer: 0, debounce: 0, buscando: false, denovo: false,
-    focoAntes: null, linhas: new Map(), acoes: new Map(), prontas: new Map(), rascunhos: new Map(), abertas: new Set(), visita: 0, perguntas: null, partes: null,
+    focoAntes: null, linhas: new Map(), acoes: new Map(), prontas: new Map(), rascunhos: new Map(), tiradas: new Set(), abertas: new Set(), visita: 0, perguntas: null, partes: null,
   };
 
   // =====================================================================
@@ -253,8 +253,17 @@
   async function mandarParaAba(t, texto) {
     const r = await chamar("POST", `/api/terminais/${enc(t.info.tid)}/fila`, { texto });
     if (!r) return null;
+    saiu(`t${t.info.tid}`, texto);
     await sincronizarTerminais();
     return r;
+  }
+  const camposDe = (chave) => [...document.querySelectorAll(`textarea[data-chave="${chave}"]`)];
+  /** Mandou: o texto sai do campo na resposta do servidor, e só ele. Depois disso, o que houver ali é outra coisa: o que a
+   *  pessoa escreveu e não mandou, ou o que o Tirar acabou de devolver. */
+  function saiu(chave, texto) {
+    const mesmo = (x) => x.trim() === texto.trim();
+    for (const c of camposDe(chave)) if (mesmo(c.value)) { c.value = ""; c.dispatchEvent(new Event("input")); }
+    if (mesmo(tw.rascunhos.get(chave) || "")) tw.rascunhos.delete(chave);
   }
   /** O texto de volta ao campo daquela pergunta, na frente do que já estiver escrito nele. `voltar`: refaz o cartão. O campo pode
    *  só existir depois de a tela saber que a mensagem saiu da fila: o foco espera por ele. */
@@ -262,15 +271,14 @@
     const onde = document.activeElement?.closest?.("#torre-sala, #torre-vista");
     const ja = tw.rascunhos.get(chave) || "";
     const junto = ja.trim() && ja.trim() !== texto.trim() ? `${texto}\n${ja}` : texto;
-    const campos = () => [...document.querySelectorAll(`textarea[data-chave="${chave}"]`)];
     tw.rascunhos.set(chave, junto);
-    for (const c of campos()) { c.value = junto; c.dispatchEvent(new Event("input")); }
+    for (const c of camposDe(chave)) { c.value = junto; c.dispatchEvent(new Event("input")); }
     voltar?.();
     await sincronizarTerminais();
     if (tw.aberta) render();
     window.TorrePainel?.render();
     for (let i = 0; i < 20; i++) { // uma leitura que saiu antes do Tirar pode chegar agora e esconder o campo até a próxima
-      const vistos = campos().filter((c) => c.offsetWidth), no = document.activeElement;
+      const vistos = camposDe(chave).filter((c) => c.offsetWidth), no = document.activeElement;
       if (no !== document.body && !onde?.contains(no)) return; // a pessoa já foi para outro lugar
       if (vistos.length) { (vistos.find((c) => onde?.contains(c)) || vistos[0]).focus({ preventScroll: true }); return; }
       await new Promise((r) => setTimeout(r, 50));
@@ -283,6 +291,7 @@
     const tirar = async () => {
       const texto = m.cortada ? await Compositor.textoInteiro(t, m) : m.texto; // antes de tirar: depois não há mais de onde ler
       if (texto == null || !await chamar("DELETE", `/api/terminais/${enc(t.info.tid)}/fila/${m.id}`)) return;
+      tw.tiradas.add(m.id);
       await devolver(chave, texto, voltar);
     };
     return [el("p", { class: "tw-enviada-txt" }, icone("send"), el("span", {}, el("strong", {}, rotulo), " ", m.texto + (m.cortada ? "…" : ""))),
@@ -379,10 +388,10 @@
     if (!texto.trim()) return null;
     return chamar("POST", `/api/assuntos/${a.id}/responder`, { texto }, tx("twRespondida")).then(async (r) => {
       if (!r) return r;
-      tw.rascunhos.delete(`a${a.id}`);
+      saiu(`a${a.id}`, texto);
       if (r.id) { // já na fila: o cartão diz "enviada" agora, sem esperar a próxima leitura
         await sincronizarTerminais();
-        refazer(a, { coluna: "andando", resposta: { id: r.id, texto: texto.trim() } });
+        if (!tw.tiradas.has(r.id)) refazer(a, { coluna: "andando", resposta: { id: r.id, texto: texto.trim() } });
       }
       return r;
     });
@@ -393,9 +402,8 @@
     const mandar = async () => {
       if (!ta.value.trim() || ta.disabled) return;
       ta.disabled = true;
-      const r = await enviar(ta.value);
+      await enviar(ta.value); // quem manda tira o texto do campo (`saiu`)
       ta.disabled = false;
-      if (r) { ta.value = ""; tw.rascunhos.delete(chave); altura(); }
       if (ta.isConnected) ta.focus({ preventScroll: true });
       else if (tw.aberta && document.activeElement === document.body) tw.raiz.focus({ preventScroll: true }); // o cartão já é outro: Esc e as setas seguem na sala
     };
@@ -643,7 +651,7 @@
     pintar(x.fila, [t.info.fila || [], t.info.limite_volta_em], () => (typeof Compositor === "undefined" ? [] : Compositor.linhasDaFila(t, null)));
     const pode = t.info.vivo && !claudeSaiu(t) && !abaBasica(t);
     pintar(x.pe, [pode], () => (pode ? [
-      campo(`t${t.info.tid}`, tx("twMandarDica"), (texto) => chamar("POST", `/api/terminais/${enc(t.info.tid)}/fila`, { texto }), tx("twMandar")),
+      campo(`t${t.info.tid}`, tx("twMandarDica"), (texto) => mandarParaAba(t, texto), tx("twMandar")),
       el("div", { class: "tw-botoes" }, botao(tx("twPedirCartao"), () => chamar("POST", `/api/terminais/${enc(t.info.tid)}/fila`, { texto: tx("twPedirCartaoTexto") }, tx("twEnviada")),
         { classe: "btn-fantasma", titulo: tx("twPedirCartaoDica") })),
     ] : [el("p", { class: "tw-nota" }, tx("twSemEnvio"))]));
@@ -717,7 +725,7 @@
     fechar();
   });
 
-  const pecas = { paraPainel, enviadas, avisoDoAssunto, notaDoCartao, retidasDoCartao, respostaPresa, notaDaPresa, retidas, naoChegou, CARTAO, porCartoes, pintar, botao, campo, chamar, responder, faixa, fraseDe, hhmm, assuntosEsperando: () => [...(tw.perguntas?.values() || [])] };
+  const pecas = { paraPainel, enviadas, avisoDoAssunto, notaDoCartao, retidasDoCartao, respostaPresa, notaDaPresa, retidas, naoChegou, CARTAO, porCartoes, pintar, botao, campo, chamar, responder, saiu, faixa, fraseDe, hhmm, assuntosEsperando: () => [...(tw.perguntas?.values() || [])] };
   window.Torre = { pecas, atualizar: buscar, itensVoce, guardarPerguntas, abrir, fechar, alternar, aoPush, aoSincronizar, acoesPaleta, aberta: () => tw.aberta, _tw: tw };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", montar);
   else montar();
