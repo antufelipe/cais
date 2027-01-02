@@ -568,7 +568,7 @@ const Compositor = (() => {
     const entrada = p && registrarDesfazer(t.info.hub_id, { rotulo: tx("filaDesfazerRotulo"), desfazer: voltar });
     desfazerUltima = () => (entrada ? desfazerAcao(entrada) : voltar().catch((e) => toast(e.message, "erro")));
     const texto = m.texto.replace(/\s+/g, " ").trim();
-    const aviso = toast(tx("filaTirada"), "info", { duracao: 10000, sub: texto.length > 80 ? `${texto.slice(0, 80)}…` : texto,
+    const aviso = toast(tx("filaTirada"), "info", { duracao: 10000, inteiro: true, previa: true, sub: texto.length > 200 ? `${texto.slice(0, 200)}…` : texto,
       acao: entrada ? acaoDesfazer(entrada) : { rotulo: tx("desfazer"), icone: "undo", fn: voltar } });
     if (entrada) setTimeout(() => {
       const i = p.desfazer.indexOf(entrada), dentro = aviso.contains(document.activeElement);

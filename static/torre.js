@@ -397,6 +397,11 @@
       return r;
     });
   }
+  // O campo nasce fora da tela, onde não há altura para medir: ele se ajusta ao aparecer com um rascunho dentro, e de novo se a
+  // largura mudar. Só a largura conta: a altura muda a cada linha digitada, e dela quem cuida é o oninput.
+  const obsCampo = new ResizeObserver((vistos) => {
+    for (const { target: ta, contentRect: { width } } of vistos) if (width && width !== ta._largura) { ta._largura = width; ta._altura(); }
+  });
   function campo(chave, dica, enviar, rotulo) {
     const ta = el("textarea", { class: "tw-campo", rows: "1", "data-chave": chave, placeholder: dica, "aria-label": dica, oninput: () => { tw.rascunhos.set(chave, ta.value); altura(); } });
     const altura = () => { ta.style.height = "auto"; ta.style.height = `${Math.min(160, Math.max(30, ta.scrollHeight + 2))}px`; };
@@ -411,6 +416,8 @@
       else if (tw.aberta && document.activeElement === document.body) tw.raiz.focus({ preventScroll: true }); // o cartão já é outro: Esc e as setas seguem na sala
     };
     ta.value = tw.rascunhos.get(chave) || "";
+    ta._altura = altura;
+    obsCampo.observe(ta);
     ta.addEventListener("keydown", (ev) => { if (ev.key === "Enter" && !ev.shiftKey && !ev.isComposing) { ev.preventDefault(); mandar(); } });
     return el("div", { class: "tw-escrever" }, ta, botao(rotulo, mandar, { ic: "send" }));
   }

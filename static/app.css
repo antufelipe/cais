@@ -987,6 +987,7 @@ dialog.dlg-atalhos { width: min(600px, calc(100vw - 32px)); }
 .toast.erro .toast-ic { color: var(--perigo); }
 .toast-sub { display: block; margin-top: 2px; font: var(--fs-sm)/1.4 var(--mono); color: var(--texto-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .toast.inteiro .toast-sub { font-family: var(--fonte); white-space: normal; }
+.toast.previa .toast-sub { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; } /* o começo de um texto da pessoa: duas linhas dizem qual é */
 .toast-msg { flex: 1; min-width: 0; padding-top: 2px; overflow-wrap: anywhere; line-height: 1.45; }
 .toast-n { font-size: var(--fs-xs); color: var(--texto-3); margin-left: 4px; }
 .toast .btn-icone { width: 24px; height: 24px; margin-top: -1px; }

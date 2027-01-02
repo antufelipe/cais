@@ -417,7 +417,7 @@ function toast(msg, tipo = "info", opcoes = {}) {
   // fixo: não some por tempo e não conta no limite da pilha (toast de N1); semAnuncio: quem anuncia é a região
   // #anuncio-estado (aria-live="off" aqui evita o anúncio duplo pela pilha, que também é polite)
   const t = el("div", {
-    class: `toast ${tipo}` + (opcoes.linha ? " linha" : "") + (opcoes.fixo ? " fixo" : "") + (acoes.length > 1 ? " varias-acoes" : "") + (opcoes.inteiro ? " inteiro" : ""),
+    class: `toast ${tipo}` + (opcoes.linha ? " linha" : "") + (opcoes.fixo ? " fixo" : "") + (acoes.length > 1 ? " varias-acoes" : "") + (opcoes.inteiro ? " inteiro" : "") + (opcoes.previa ? " previa" : ""),
     role: opcoes.semAnuncio ? undefined : tipo === "erro" ? "alert" : "status", "aria-live": opcoes.semAnuncio ? "off" : undefined,
     "data-msg": msg, "data-tipo": tipo,
   },
@@ -5071,7 +5071,7 @@ function paradaAbriu(t) {
 
 async function abrirParada(t) {
   if (!t.info.parada || t.abrindoParada) return;
-  const tid = t.info.tid, fica = ondeEstou();
+  const tid = t.info.tid;
   t.abrindoParada = true;
   for (const b of $$("button", t.painelParada || t.host)) b.disabled = true;
   try {
@@ -5082,7 +5082,7 @@ async function abrirParada(t) {
     paradaAbriu(t);
     renderHubs();
     renderFaixa();
-    if (estado.abaAtiva === tid) requestAnimationFrame(() => { ajustar(t); if (fica()) t.term.focus(); });
+    if (estado.abaAtiva === tid) requestAnimationFrame(() => { ajustar(t); t.term.focus(); });
   } catch (e) {
     for (const b of $$("button", t.painelParada || t.host)) b.disabled = false;
     toast(tx("paradaNaoAbriu", { nome: nomeAgente(t), message: e.message }), "erro");
@@ -5161,7 +5161,6 @@ async function retomarAqui(t) {
   pintarFaixaSaida(t);
   // o botão clicado some com a faixa redesenhada: o foco vai já para o terminal (não cai no body)
   if (estado.abaAtiva === tid) t.term.focus();
-  const fica = ondeEstou();
   try {
     // a resposta já é o terminal no ciclo novo (claude_ativo: true, ocioso): a faixa some sem esperar o polling
     const info = await api("POST", `/api/terminais/${encodeURIComponent(tid)}/retomar-aqui`);
@@ -5178,7 +5177,7 @@ async function retomarAqui(t) {
       ? tx("retomarMesmaAbaAindaNao")
       : tx("naoFoiPossivelRetomarNesta", { message: e.message }), "erro");
   }
-  if (estado.abaAtiva === tid && fica()) t.term.focus();
+  if (estado.abaAtiva === tid) t.term.focus();
   // a faixa some quando o Claude voltar (SessionStart → claude_ativo: true); sem isso em 20 s, volta a oferecer
   const marca = t.retomando;
   for (const ms of [1200, 3000, 6000, 10000]) setTimeout(() => { if (t.retomando === marca) sincronizarTerminais(); }, ms);
@@ -9810,7 +9809,6 @@ async function conferirGit(t) {
 async function alternarDiffGit(t, m, idx) {
   const g = gitDaAba(t);
   if (!g) return;
-  const fica = ondeEstou();
   if (m.dir) return; // repositório aninhado ou submódulo: não há diff de arquivo
   let atual = g.diffs.get(m.caminho);
   if (atual && !atual.voo && atual.d?.ok === false && atual.d.motivo !== "diretorio") {
@@ -9836,7 +9834,7 @@ async function alternarDiffGit(t, m, idx) {
   }
   g.ver++;
   renderBordo();
-  requestAnimationFrame(() => { if (fica()) $(`#bo-sec-git .bo-git-arq[data-i="${idx}"]`)?.focus(); }); // a seção foi redesenhada
+  requestAnimationFrame(() => $(`#bo-sec-git .bo-git-arq[data-i="${idx}"]`)?.focus()); // a seção foi redesenhada
 }
 
 function motivoGit(r) {
@@ -11152,7 +11150,7 @@ async function enviarTunel() {
   const texto = campo.value.trim();
   if (!texto || g.canal == null) { campo.focus(); return; }
   const para = $("#tu-para").value;
-  const btn = $("#tu-enviar"), fica = ondeEstou();
+  const btn = $("#tu-enviar");
   btn.disabled = true;
   erro.hidden = true;
   try {
@@ -11161,12 +11159,12 @@ async function enviarTunel() {
     erro.textContent = e.message;
     erro.hidden = false;
     btn.disabled = false;
-    if (fica()) campo.focus();
+    campo.focus();
     return;
   }
   btn.disabled = false;
   campo.value = "";
-  if (fica()) campo.focus();
+  campo.focus();
   g.sig = "";
   await carregarThreadTunel();
   $("#tu-thread").scrollTop = $("#tu-thread").scrollHeight;

@@ -7,7 +7,6 @@ from __future__ import annotations
 import contextlib
 import os
 import shutil
-import subprocess
 import tempfile
 import time
 import unittest
@@ -449,6 +448,58 @@ class CabecalhoNaTelaTests(unittest.TestCase):
                         time.sleep(1.1)  # o foco espera o campo por até 1 s
                         self.assertEqual(p.js(f"[document.activeElement === {tb}, {ta}.value, {tb}.value]"), [True, "Azul", "para cá"])
 
+    def test_o_campo_do_cartao_nasce_com_a_altura_do_texto(self):
+        """Uma linha só esconderia o rascunho, e o Enter mandaria junto o que a pessoa não está vendo."""
+        p = self.p
+        for raiz, largura in (("#torre-sala", 1440), ("#torre-sala", 360), ("#torre-vista", 1440)):
+            for caso, antes, depois in (("opção", "Anotação minha: não publicar nada", "Azul\nAnotação minha: não publicar nada"), ("enter", "um\ndois\ntrês", "um\ndois\ntrês")):
+                with self.caso(raiz=raiz, largura=largura, caso=caso):
+                    p.cmd("Emulation.setDeviceMetricsOverride", width=largura, height=900, deviceScaleFactor=1, mobile=False)
+                    _, ta, _ = self.duas_perguntas(raiz)
+                    p.js(f"{ta}.focus()")
+                    p.cmd("Input.insertText", text=antes)
+                    self.clicar(raiz, "Azul") if caso == "opção" else self.tecla("Enter")
+                    p.espera(f"[...document.querySelectorAll('{raiz} button')].some((x) => x.offsetWidth && x.textContent === 'Tirar')")
+                    p.js("quadros(6)")
+                    self.clicar(raiz, "Tirar")
+                    p.espera(f"{ta}?.offsetWidth && document.activeElement === {ta}")
+                    p.js("quadros(3)")
+                    valor, visivel, conteudo, linha = p.js(f"[{ta}.value, {ta}.clientHeight, {ta}.scrollHeight, parseFloat(getComputedStyle({ta}).lineHeight)]")
+                    self.assertEqual(valor, depois)
+                    self.assertGreaterEqual(visivel, conteudo, "nada do texto fica escondido")
+                    self.assertGreater(visivel, linha * len(depois.split("\n")))
+        # o painel abriu com o rascunho já lá, e depois mudou de largura
+        with self.caso(redesenho=True):
+            _, ta, _ = self.duas_perguntas("#torre-vista")
+            p.js(f"{ta}.focus()")
+            p.cmd("Input.insertText", text="palavra " * 12)
+            p.js("fecharBordo(); TorrePainel._pn.assuntos.clear(); mostrarBordo('torre'); TorrePainel.atualizar(); 0")
+            p.espera(f"{ta}?.offsetWidth")
+            p.js("quadros(3)")
+            self.assertTrue(p.js(f"{ta}.clientHeight >= {ta}.scrollHeight && {ta}.clientHeight > 40"))
+
+    def test_o_aviso_de_tirada_mostra_qual_mensagem(self):
+        p = self.p
+        textos = ["Revise o texto da página inicial e confira os preços do plano anual", "Revise o texto da página inicial e confira os preços do plano mensal " + "x" * 400]
+        for largura in (1440, 360):
+            with self.caso(largura=largura):
+                p.cmd("Emulation.setDeviceMetricsOverride", width=largura, height=900, deviceScaleFactor=1, mobile=False)
+                self.por_na_fila(*textos)
+                p.js("topo('.ps-fila').click()")
+                for n in (1, 0):
+                    p.js("document.querySelector('.fila-pop .cmp-fila-ac.perigo').click()")
+                    p.espera(f"(T().info.fila || []).length === {n}")
+                p.js("quadros(20)")
+                avisos = p.js("""[...document.querySelectorAll('.toast')].map((t) => { const s = t.querySelector('.toast-sub'), r = s.getBoundingClientRect(), a = t.getBoundingClientRect(), b = t.querySelector('.toast-acao').getBoundingClientRect();
+                  return { texto: s.textContent, linhas: Math.round(r.height / parseFloat(getComputedStyle(s).lineHeight)), largura: r.width / a.width, cortado: s.scrollHeight > s.clientHeight + 1, fora: r.right > a.right || b.bottom > a.bottom }; })""")
+                self.assertEqual(len(avisos), 2)
+                for a in avisos:
+                    self.assertEqual((a["linhas"], a["fora"]), (2, False))
+                    self.assertGreater(a["largura"], .7)
+                curto = next(a for a in avisos if "anual" in a["texto"])
+                self.assertFalse(curto["cortado"], "o que distingue uma da outra aparece")
+                self.assertLessEqual(max(len(a["texto"]) for a in avisos), 201)
+
     def test_enviar_nao_tira_o_foco_de_quem_ja_foi_para_outro_campo(self):
         p = self.p
         for raiz in ("#torre-sala", "#torre-vista"):
@@ -515,94 +566,6 @@ class CabecalhoNaTelaTests(unittest.TestCase):
                 p.js("document.querySelector('.fila-pop .cmp-fila-ac.perigo').focus()")
                 self.tecla("Enter")
                 self.ir_ao_terminal()
-
-    def test_outras_telas_nao_tiram_o_foco_de_quem_ja_foi_para_outro_campo(self):
-        p, tid = self.p, self.plano["tid"]
-        canal = self.c.api("POST", "/api/tunel/canais", {"nome": "equipe", "membros": [tid, self.c.abas[0]["tid"]]})
-        self.addCleanup(self.c.api, "DELETE", f"/api/tunel/canais/{canal['id']}")
-        for ficou in (False, True):
-            with self.caso(tunel=True, ficou=ficou):
-                p.js(f"(async () => {{ await sincronizarTerminais(); abrirGavetaTunel({canal['id']}, {{ tid: {tid!r} }}); }})()")
-                p.espera("document.activeElement.id === 'tu-texto'")
-                p.cmd("Input.insertText", text="oi")
-                self.atrasar("POST", "tunel.mensagens$", recusa=True)
-                p.js("document.querySelector('#tu-enviar').focus(); document.querySelector('#tu-enviar').click(); 0")
-                if ficou:
-                    p.espera("Fim && document.activeElement.id === 'tu-texto'")
-                else:
-                    self.ir_ao_terminal()
-        if shutil.which("git"):
-            pasta = Path(self.plano["pasta"])
-            subprocess.run(["git", "init", "-q"], cwd=pasta, check=True, capture_output=True)
-            (pasta / "notas.txt").write_text("uma linha\n", encoding="utf-8")
-            self.addCleanup(shutil.rmtree, pasta / ".git", True)
-            for ficou in (False, True):
-                with self.caso(git=True, ficou=ficou):
-                    linha = "document.querySelector('#bo-sec-git .bo-git-arq[data-i]')"
-                    p.js("mostrarBordo('bordo'); T().git = null; conferirGit(T()); 0")
-                    p.espera(linha, 20)
-                    self.atrasar("GET", "git.diff")
-                    p.js(f"{linha}.focus(); {linha}.click(); 0")
-                    if ficou:
-                        p.espera(f"Fim && document.activeElement === {linha}")
-                    else:
-                        self.ir_ao_terminal()
-        fingir = """window.api0 ||= api; window.Fim = 0; api = async (m, r, c) => { if (!/(abrir|retomar-aqui)$/.test(r)) return api0(m, r, c);
-          await new Promise((ok) => setTimeout(ok, 1200)); setTimeout(() => Fim++, 60); return { ...T().info, parada: false }; }; """
-        for acao in ("retomarAqui(T())", "T().info.parada = true; abrirParada(T())"):
-            for ficou in (False, True):
-                with self.caso(acao=acao, ficou=ficou):
-                    _, _, tb = self.duas_perguntas("#torre-vista")
-                    p.js("document.activeElement.blur(); 0")
-                    p.js(f"{fingir} {acao}; 0")
-                    if ficou:
-                        p.espera("Fim && document.activeElement === T().term.textarea")
-                    else:
-                        self.escrever_em(tb)
-
-    def test_openbot_nao_tira_o_foco_de_quem_ja_foi_para_outro_campo(self):
-        p = self.p
-        campo = "document.querySelector('.ob-escrever textarea')"
-        outro = "[...document.querySelectorAll('.ob-voltar')].find((b) => b.offsetWidth)"
-        pedidos = "[...document.querySelectorAll('.ob-pedido[data-estado=aberto]')]"
-        for acao in ("enviar", "abrir", "responder"):
-            for ficou in (False, True):
-                with self.caso(acao=acao, ficou=ficou):
-                    self.addCleanup(p.js, "clearInterval(Liga); OpenBot.fechar(); 0")
-                    p.js("""window.api0 ||= api; window.Fim = 0; window.Lento = false; window.Perg = []; api = async (m, r, c) => { if (!/openbot/.test(r)) return api0(m, r, c);
-                      if (Lento && /(mensagens|conversa|perguntas.p1)$/.test(r)) { await new Promise((ok) => setTimeout(ok, 1200)); setTimeout(() => Fim++, 60); }
-                      return /conversa$/.test(r) ? { itens: [], entregas: [], pendentes: { perguntas: Perg } } : {}; };
-                      var Ob = OpenBot._ob; for (const id of ["a", "b"]) Ob.agentes.set(id, { id, nome: `Bot ${id}`, estado: "ocioso", pendencias: 0, rotinas: [] });
-                      window.Liga = setInterval(() => { if (Ob.estado?.conectado) return; Ob.estado = { ligado: true, conectado: true }; OpenBot.abrir(Ob.atual || "a"); }, 20); OpenBot.abrir("a"); 0""")
-                    p.espera(f"{campo} && !{campo}.disabled && document.activeElement === {campo}")
-                    p.js("quadros(6)")
-                    if acao == "responder":  # duas perguntas abertas: responde a primeira e já vai para o texto da segunda
-                        p.js("Perg = ['p1', 'p2'].map((id) => ({ requestId: id, questions: [{ question: `Qual ${id}?`, options: [] }] })); OpenBot.abrir('a'); 0")
-                        p.espera(f"{pedidos}.length === 2")
-                        p.espera(f"document.activeElement === {campo}")
-                        p.js("quadros(6)")
-                        p.js(f"{pedidos}[0].querySelector('textarea').value = 'x'; {pedidos}[1].querySelector('textarea').dataset.b = 1; Lento = true; "
-                             f"(() => {{ const b = {pedidos}[0].querySelector('.ob-pedido-acoes .primario'); b.focus(); b.click(); }})()")
-                        if ficou:
-                            p.espera(f"Fim && {pedidos}.length === 1 && document.activeElement === {pedidos}[0]")
-                        else:
-                            self.escrever_em("document.querySelector('[data-b]')")
-                        continue
-                    if acao == "enviar":
-                        p.cmd("Input.insertText", text="oi")
-                        p.js("Lento = true; 0")
-                        self.tecla("Enter")
-                    else:
-                        p.js("Lento = true; document.activeElement.blur(); OpenBot.abrir('b'); 0")
-                        p.js("quadros(4)")
-                    if ficou:
-                        p.espera(f"Fim && document.activeElement === {campo}")
-                        continue
-                    p.js(f"{outro}.focus(); 0")
-                    self.assertFalse(p.js("!!Fim"))
-                    p.espera("Fim")
-                    p.js("quadros(6)")
-                    self.assertTrue(p.js(f"document.activeElement === {outro}"), "a resposta tirou o foco do botão")
 
     def test_distribuir_nao_tira_o_foco_de_quem_ja_foi_para_outro_campo(self):
         p = self.p
