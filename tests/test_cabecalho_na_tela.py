@@ -28,7 +28,7 @@ class CabecalhoNaTelaTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.pasta = Path(tempfile.mkdtemp(prefix="cais-tela-"))
-        cls.addClassCleanup(shutil.rmtree, cls.pasta, True)
+        cls.addClassCleanup(cls.apagar_pasta)
         amb = mock.patch.dict(os.environ)
         amb.start()
         cls.addClassCleanup(amb.stop)
@@ -38,7 +38,7 @@ class CabecalhoNaTelaTests(unittest.TestCase):
             raise unittest.SkipTest(f"o navegador não abriu: {e}") from e
         cls.addClassCleanup(cls.nav.fechar)
         cls.c = nm.Cenario(cls.pasta)
-        cls.addClassCleanup(setattr, cls.c.servidor, "should_exit", True)
+        cls.addClassCleanup(cls.parar_servidor)
         cls.plano = cls.c.aba("Loja Aurora", "Plano da semana", [u("divida", uuid="p1"), a(LISTA, uuid="p2")])
         cls.p = p = nm.Pagina(cls.nav, "tela", {}, width=1440, height=900, deviceScaleFactor=1, mobile=False)
         p.cmd("Emulation.setFocusEmulationEnabled", enabled=True)
@@ -48,6 +48,20 @@ class CabecalhoNaTelaTests(unittest.TestCase):
         p.js(f"ativarAba({cls.plano['tid']!r})")
         p.js("window.T = () => estado.terminais.get(estado.abaAtiva); window.topo = (c) => T().passe.querySelector(c); "
              "window.quadros = async (n = 3) => { while (n--) await new Promise((r) => requestAnimationFrame(r)); }; 0")
+
+    @classmethod
+    def parar_servidor(cls):
+        cls.c.servidor.should_exit = True
+
+    @classmethod
+    def apagar_pasta(cls):
+        for _ in range(20):  # o navegador e o banco levam um instante para soltar os arquivos
+            if c := getattr(cls, "c", None):
+                c.app.state.store.close()
+            shutil.rmtree(cls.pasta, True)
+            if not cls.pasta.exists():
+                return
+            time.sleep(0.5)
 
     def setUp(self):
         p = self.p
@@ -72,6 +86,12 @@ class CabecalhoNaTelaTests(unittest.TestCase):
         codigo = {" ": "Space"}.get(k, k)
         self.p.cmd("Input.dispatchKeyEvent", type="keyDown" if extra else "rawKeyDown", key=k, code=codigo, windowsVirtualKeyCode=TECLAS[k], **extra)
         self.p.cmd("Input.dispatchKeyEvent", type="keyUp", key=k, code=codigo, windowsVirtualKeyCode=TECLAS[k])
+
+    def ligar_chat(self) -> None:
+        """Com o Chat na tela e o foco já na caixa: ele chega um quadro depois, e tiraria o que o teste focasse antes."""
+        self.p.js("Compositor.montar(T()); Chat.alternar(T()); 0")
+        self.p.espera("T().cmp.destino.offsetWidth && document.activeElement === T().cmp.texto")
+        self.p.js("quadros(4)")
 
     def test_o_estado_da_aba_aparece_inteiro_em_qualquer_largura(self):
         self.por_na_fila("Revise a página.", "Depois, as notas.")
@@ -153,8 +173,7 @@ class CabecalhoNaTelaTests(unittest.TestCase):
 
     def test_a_lista_para_inteira_pelo_teclado(self):
         p = self.p
-        p.js("Compositor.montar(T()); Chat.alternar(T()); 0")
-        p.espera("T().cmp.destino.offsetWidth")
+        self.ligar_chat()
         foco = lambda: p.js("document.activeElement.type === 'checkbox' ? 'aba' : document.activeElement.textContent.trim().slice(0, 24)")  # noqa: E731
         aberta = "!T().cmp.pop.hidden"
         p.js("T().cmp.destino.focus()")
@@ -233,8 +252,9 @@ class CabecalhoNaTelaTests(unittest.TestCase):
         self.assertEqual(self.fila(), [])
         self.assertFalse(p.js("[...document.querySelectorAll('.toast')].some((x) => /tirada da fila/.test(x.textContent))"), "o texto está no campo: não há o que desfazer")
         # Tirar também em "Resposta enviada", com o campo já escrito: os dois textos ficam
+        p.js(f"window.Enviou = document.querySelector('{campo}'); 0")
         self.tecla("Enter")
-        p.espera("Cartao('.tw-enviada')")
+        p.espera("Cartao('.tw-enviada') && !Enviou.disabled && !Enviou.value")  # enviar acaba limpando o rascunho
         p.js(f"Torre._tw.rascunhos.set('a{aid}', 'ou o cinza')")
         self.botao_do_cartao(".tw-enviada", "Tirar")
         p.espera(f"document.activeElement === document.querySelector('{campo}')")
@@ -298,7 +318,7 @@ class CabecalhoNaTelaTests(unittest.TestCase):
         self.tecla("Enter")
         p.espera("T().info.fila.length === 1 && document.activeElement === topo('.ps-fila')")
         # acima da caixa do Chat: Esc deixa como está e volta a quem escreve
-        p.js("Compositor.montar(T()); Chat.alternar(T()); 0")
+        self.ligar_chat()
         p.espera("document.querySelector('.cmp-fila .cmp-fila-ac.perigo')?.offsetWidth")
         tirar(".cmp-fila")
         self.tecla("Enter")

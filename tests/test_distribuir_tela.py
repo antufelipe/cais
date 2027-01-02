@@ -189,7 +189,7 @@ class TelaTests(unittest.TestCase):
         """O resumo da aba só traz o começo: tirar e devolver a prévia perderia o resto do que a pessoa escreveu."""
         torre = (ESTATICO / "torre.js").read_text(encoding="utf-8").split("const tirar = async")[1][:700]
         self.assertLess(torre.index("Compositor.textoInteiro(t, m)"), torre.index('chamar("DELETE"'))
-        fila = (ESTATICO / "compositor.js").read_text(encoding="utf-8").split('tx("filaEditar"), async')[1][:300]
+        fila = (ESTATICO / "compositor.js").read_text(encoding="utf-8").split("const levar = async")[1][:300]
         self.assertLess(fila.index("textoInteiro(t, m)"), fila.index('"DELETE"'))
 
     def test_so_o_botao_da_ultima_lista_fica_a_vista(self):

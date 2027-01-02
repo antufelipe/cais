@@ -575,6 +575,7 @@ const Compositor = (() => {
     // tirou pelo teclado e a lista se foi: o foco vai para o Desfazer, e Esc volta a quem escreve. Com o painel da fila ainda
     // aberto ele fica lá, onde Ctrl+Z desfaz
     await sincronizarTerminais().catch(() => {});
+    await new Promise((r) => requestAnimationFrame(() => setTimeout(r))); // o painel que fechou devolve o foco ao terminal no próximo quadro
     const b = aviso.querySelector(".toast-acao");
     if (popFila || !(noAviso() || t.host.contains(document.activeElement))) return;
     b.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); aviso._sair(); focoDeVolta(); } });
