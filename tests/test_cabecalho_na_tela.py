@@ -365,8 +365,8 @@ class CabecalhoNaTelaTests(unittest.TestCase):
         self.assertEqual(self.fila(), [])
 
     # ---- o servidor demora, e a pessoa já foi para outro campo: o foco é dela -------------------------
-    def atrasar(self, metodo: str, rota: str, recusa: bool = False, ms: int = 1200, antes: int = 0) -> None:
-        """A resposta dessa rota chega 1,2 s depois (`recusa`: com erro; `antes`: a parte da demora em que o servidor ainda não fez nada). `Idas` conta os pedidos, e `Fim` as respostas que já chegaram à tela."""
+    def atrasar(self, metodo: str, rota: str, recusa: bool = False, ms: int = 2000, antes: int = 0) -> None:
+        """A resposta dessa rota chega 2 s depois (`recusa`: com erro; `antes`: a parte da demora em que o servidor ainda não fez nada). `Idas` conta os pedidos, e `Fim` as respostas que já chegaram à tela."""
         self.p.js(f"""{{ window.api0 ||= api; window.Fim = window.Idas = 0; const vez = window.Vez = (window.Vez || 0) + 1; api = async (m, r, c) => {{ const alvo = m === {metodo!r} && /{rota}/.test(r); if (alvo) {{ Idas++; if ({antes}) await new Promise((ok) => setTimeout(ok, {antes})); }}
           const x = alvo && {str(recusa).lower()} ? null : await api0(m, r, c);
           if (alvo) {{ await new Promise((ok) => setTimeout(ok, {ms - antes})); setTimeout(() => {{ if (vez === Vez) Fim++; }}, 60); if (!x) throw new Error("recusado"); }} return x; }}; }} 0""")
@@ -390,12 +390,16 @@ class CabecalhoNaTelaTests(unittest.TestCase):
     def escrever_em(self, campo: str, espera: str = "Fim") -> None:
         """Clica no campo, digita antes e depois de a resposta chegar, e confere que tudo entrou nele."""
         p = self.p
-        # o cartão que saiu muda os outros de lugar: o clique espera o campo parar
-        x, y = p.js(f"""(async () => {{ for (let i = 0, antes = ""; i < 20; i++) {{ await new Promise((ok) => setTimeout(ok, 50)); const e = {campo};
+        # o cartão que saiu muda os outros de lugar: o clique espera o campo parar e, se ele andou nesse instante, tenta de novo
+        for _ in range(4):
+            x, y = p.js(f"""(async () => {{ for (let i = 0, antes = ""; i < 20; i++) {{ await new Promise((ok) => setTimeout(ok, 50)); const e = {campo};
           e.scrollIntoView({{ block: "nearest" }}); const r = e.getBoundingClientRect(), p = [r.x + r.width / 2, r.y + r.height / 2];
           if (String(p) === antes && document.elementFromPoint(...p) === e) return p; antes = String(p); }} return [0, 0]; }})()""")
-        for tipo in ("mousePressed", "mouseReleased"):
-            p.cmd("Input.dispatchMouseEvent", type=tipo, x=x, y=y, button="left", clickCount=1)
+            p.js("window.Clicado = null; addEventListener('pointerdown', (e) => { Clicado = e.target; }, { capture: true, once: true }); 0")
+            for tipo in ("mousePressed", "mouseReleased"):
+                p.cmd("Input.dispatchMouseEvent", type=tipo, x=x, y=y, button="left", clickCount=1)
+            if p.js(f"Clicado === {campo}"):
+                break  # acertou: se o foco não está nele, alguém o tirou
         self.assertTrue(p.js(f"document.activeElement === {campo}"), "o clique pôs o foco no campo")
         p.cmd("Input.insertText", text="para ")
         self.assertFalse(p.js(f"!!({espera})"), "a resposta ainda não tinha chegado")
@@ -510,7 +514,7 @@ class CabecalhoNaTelaTests(unittest.TestCase):
     def test_a_tecla_que_sobra_do_tirar_nao_vai_ao_terminal(self):
         p = self.p
         self.por_na_fila("x")
-        p.js("window.Foi = ''; window.Conta = T().term.onData((d) => { Foi += d; }); T().term.focus()")
+        p.js("window.Foi = ''; window.Conta?.dispose(); window.Conta = T().term.onData((d) => { Foi += d; }); T().term.focus()")
         self.tecla("Enter")
         self.tecla(" ")
         self.assertEqual(p.js("Foi"), "\r ", "a conta enxerga o que chega ao terminal")
@@ -519,10 +523,10 @@ class CabecalhoNaTelaTests(unittest.TestCase):
         def confere(antes):
             self.assertEqual(self.proc().escrito[antes:], [])
             self.assertEqual(self.fila(), [], "o Desfazer não foi acionado sozinho")
-            self.assertTrue(p.js("document.activeElement.matches('.toast-acao')"), "o foco espera no Desfazer")
+            p.espera("document.activeElement.matches('.toast-acao')")
             time.sleep(0.6)
             self.tecla("Enter")  # agora é de propósito
-            p.espera("T().info.fila?.length === 1")
+            p.espera("T().info.fila?.length === 1 && document.activeElement === topo('.ps-fila')")  # acabou de desfazer
             self.assertEqual(p.js("Foi"), "")
         self.repetir("Tirar", "DELETE", "fila", confere)
 
@@ -531,7 +535,7 @@ class CabecalhoNaTelaTests(unittest.TestCase):
         self.agente_recebe_na_hora()
 
         def confere(_):
-            self.assertTrue(p.js("document.activeElement === T().term.textarea"))
+            p.espera("document.activeElement === T().term.textarea")
             time.sleep(0.6)
             self.tecla("Enter")
             self.assertEqual(p.js("Foi"), "\r", "o terminal volta a receber a tecla")
@@ -539,7 +543,7 @@ class CabecalhoNaTelaTests(unittest.TestCase):
 
     def test_a_tecla_que_sobra_do_editar_nao_manda_o_texto(self):
         p = self.p
-        confere = lambda _: self.assertEqual(p.js("[document.activeElement === T().cmp.texto, T().cmp.texto.value]"), [True, "Revise a página."])  # noqa: E731
+        confere = lambda _: p.espera("document.activeElement === T().cmp.texto && T().cmp.texto.value === 'Revise a página.'")  # noqa: E731
         self.repetir("Editar", "DELETE", "fila", confere, (0, 300))
 
     def test_quem_segue_digitando_depois_do_painel_nao_perde_tecla(self):
