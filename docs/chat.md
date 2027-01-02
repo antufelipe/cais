@@ -69,6 +69,7 @@ When the agent's last answer has a list, **Distribute** shows in the tab's heade
 In the Chat, every message with a list, yours or the agent's, also has the button at its end. Only the latest list keeps the button in view: in the earlier ones it shows when you point at the message or reach it with **Tab**. Choose a tab for each line and click **Send**. You can also open it from the **⋯** menu, or from the palette (**Ctrl+K**, "Distribute a list across tabs"): it takes the list in the message box, then the last one in the conversation, or lets you write one.
 
 - A line without a destination is not sent. You can edit each line before sending.
+- If the message has more than one list, you choose which one at the top. Once a line of a list was sent, **Distribute** opens on that list and the choice is locked until you click **Start over**.
 - **Instruction for every line** is added to the end of each one, and you see it under the line.
 - The destination is the conversation in that tab, not its title. If the tab closes or moves to another conversation before its turn, the line goes back to "no destination".
 - The tabs are the open ones of the same Project, up to 50 lines at a time. A tab in its own window distributes only to the tabs in that window.
@@ -86,9 +87,9 @@ Closing the window keeps the progress: **Distribute** on the same message shows 
 
 ## The queue
 
-If the agent is busy, your message waits and goes when it can. Messages go one at a time, in order, and leave the queue only when Claude Code confirms them. Each one has **Send now**, **Edit** and **Remove**. **Send now**, like **Alt+Enter**, doesn't wait for the turn to end and doesn't interrupt it: the agent keeps working and reads the message next. **Remove** shows a notice with **Undo**, which puts the message back in its place.
+If the agent is busy, your message waits and goes when it can. Messages go one at a time, in order, and leave the queue only when Claude Code confirms them. Each one has **Send now**, **Edit** and **Remove**. **Send now**, like **Alt+Enter**, doesn't wait for the turn to end and doesn't interrupt it: the agent keeps working and reads the message next. **Edit** takes the message out of the queue and puts its text in the message box. **Remove** shows a notice with **Undo**, which puts the message back in its place. The notice stays for 10 seconds. A tab holds up to 50 messages.
 
-With the tab in the terminal, its header shows **1 queued**: click it to read the messages and act on them. The row on the side shows the same number.
+With the tab in the terminal, its header shows **1 queued**: click it to read the messages and act on them. In that list, **Ctrl+Z** undoes **Remove** for one minute. The row on the side shows the same number.
 
 | The message says | When it goes |
 |---|---|

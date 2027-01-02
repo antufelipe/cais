@@ -24,7 +24,7 @@ After you answer a question, its card says **Answer sent**, with your text, unti
 
 ![The Tower view of the right panel, next to the terminal](img/torre-painel.png)
 
-The panel to the right of the terminal (**Ctrl+Shift+E**) has a **Tower** view with only the open conversation: its requests, topics, queued messages, background work and the last 6 hours. The footer has **Interrupt**, **Close the tab** and **Full Tower**.
+The panel to the right of the terminal (**Ctrl+Shift+E**) has a **Tower** view with only the open conversation: its requests, topics, queued messages, background work and the last 6 hours. The footer has **Interrupt**, **Close the tab** and **Full Tower**. An answer you started writing here also shows in the full Tower, and the other way around.
 
 Closing a *topic* closes only its card. Closing the *tab* ends the agent.
 

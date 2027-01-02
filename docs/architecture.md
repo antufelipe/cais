@@ -157,6 +157,7 @@ Set by the app in each tab (don't set by hand):
 | `anexos` | attachments sent to each tab |
 | `membros_externos`, `membros_atividade` | external members (OpenBot agents): agent id, `ob:` peer, token hash, level, projects, permission switch, kit/orphan marks; one activity row per action |
 | `fila_mensagens` | message queue per tab |
+| `distribuicoes` | which queued message counts for each line of a distributed list; no text, only a SHA-256 of the list; rows older than 30 days are deleted at startup |
 | `assuntos` | topic cards kept by the agents |
 | `titulo_pedidos` | title generator queue |
 | `clis_personalizados` | custom commands: name, command, processes |

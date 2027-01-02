@@ -2,7 +2,7 @@
 
 New here? Start with [Getting started](getting-started.md). It takes you from the installer to your first conversation.
 
-These pages describe Cais on Windows. On a Mac, read [Cais on macOS](macos.md) first: it lists the differences.
+These pages describe Cais on Windows. On a Mac, where the package is still 2.3.0, read [Cais on macOS](macos.md) first: it lists the differences.
 
 ## Using Cais
 
@@ -13,7 +13,7 @@ These pages describe Cais on Windows. On a Mac, read [Cais on macOS](macos.md) f
 | [Tab states and alerts](tab-states.md) | what `WAIT`, `READY` and the others mean, and when Windows calls you |
 | [Tower](tower.md) | every tab on one screen, and answering from there |
 | [Bordo](bordo.md) | the side panel: files, tests, cost, and the check against git |
-| [Chat mode and message box](chat.md) | the conversation as a chat, snippets, and the message queue |
+| [Chat mode and message box](chat.md) | the conversation as a chat, snippets, sending to several tabs, splitting a list between tabs, and the message queue |
 | [Tunnel](tunnel.md) | agents in different tabs talking to each other |
 | [History, topics and search](history.md) | read, resume, duplicate, organize and find conversations |
 | [Voice commands](voice.md) | hold a key and speak (Portuguese only) |

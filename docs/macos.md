@@ -1,19 +1,21 @@
 # Cais on macOS
 
-> **Experimental since 2.3.0.** Cais for Mac runs from its source code and was tested on one computer only: macOS 26.1, Apple silicon, Python 3.12. Intel Macs were never tested. There is no signed app and no installer yet. For daily work that can't stop, prefer Windows for now.
+> **Experimental, and still at version 2.3.0.** Version 2.4.0 has no package for Mac because it wasn't tested there, so other pages may describe features yours doesn't have.
+>
+> Cais for Mac runs from its source code and was tested on one computer only: macOS 26.1, Apple silicon, Python 3.12. Intel Macs were never tested. There is no signed app and no installer yet. For daily work that can't stop, prefer Windows for now.
 
 ## Before you install
 
 - macOS 12 or newer.
 - Python 3.12, 3.13 or 3.14, from [python.org](https://www.python.org/downloads/), Homebrew (`brew install python@3.14`) or uv. The Python that comes with macOS is too old.
 - At least one agent installed and signed in: `claude`, `codex`, `cursor-agent` or `gemini`.
-- Optional: git 2.31 or newer, to [compare changes](bordo.md#check-against-git).
+- Optional: git, to [compare changes](bordo.md#check-against-git).
 - An internet connection the first time, to download the Python packages.
 
 ## Install
 
-1. Download `cais-macos-<version>.tar.gz` from the [releases page](https://github.com/antufelipe/cais/releases). Not every version has one.
-2. Open Terminal and run these lines, changing the version to the one you downloaded:
+1. Download `cais-macos-2.3.0.tar.gz` from the [2.3.0 release](https://github.com/antufelipe/cais/releases/tag/v2.3.0).
+2. Open Terminal and run these lines:
 
    ```sh
    cd ~
@@ -43,7 +45,7 @@ Cais has no Apple signature, so Apple hasn't checked it. **If you double-click `
 
 Your projects, tabs, settings and history index are in `~/Library/Application Support/Cais`, outside the folder of the program. Updating or removing Cais doesn't touch them.
 
-- **To update**, close Cais, unpack the new version and run `sh Iniciar-Cais.command --atalho` in its folder. `Cais.app` now points to the new one, and you can delete the old folder.
+- **To update**, when there is a newer package for Mac, close Cais, unpack the new version and run `sh Iniciar-Cais.command --atalho` in its folder. `Cais.app` now points to the new one, and you can delete the old folder.
 - **To remove**, close Cais and delete its folder and `~/Applications/Cais.app`. If you don't want your data anymore, delete `~/Library/Application Support/Cais` too.
 
 ## What works

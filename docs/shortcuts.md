@@ -49,7 +49,7 @@ The complete list is also in the app, under **Shortcuts** at the bottom of the s
 |---|---|
 | Ctrl+V, Ctrl+Shift+V, Shift+Insert | paste text, an image or files into the terminal |
 | F2 | rename a conversation, Topic or group |
-| Ctrl+Z, Ctrl+Shift+Z | undo and redo in the conversation list |
+| Ctrl+Z, Ctrl+Shift+Z | undo and redo in the conversation list. In the [queue](chat.md#the-queue) opened from the tab's header, Ctrl+Z puts back the message you removed |
 | Shift+F10 | menu of the selected row |
 | F9 (hold) | speak, with [voice](voice.md) on |
 

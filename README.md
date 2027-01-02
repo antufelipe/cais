@@ -30,6 +30,7 @@ Cais puts them all in one window. Each conversation runs in its own tab, with a 
 
 - **See who needs you.** Whoever is waiting comes first in the list, and Windows alerts you when you are in another program. [Tab states and alerts](docs/tab-states.md)
 - **Answer from one screen.** Tower mode gathers permission requests, questions and errors from every tab. [Tower](docs/tower.md)
+- **Split a list between agents.** When an agent answers with a list of tasks, send each line to the tab you choose and follow what was delivered. [Distribute](docs/chat.md#distribute-a-list)
 - **Let agents talk to each other.** The agent in the store tab asks the one in the API tab, and you stop being the messenger. [Tunnel](docs/tunnel.md)
 - **Review what changed.** Files, tests, context use and estimated cost of the conversation, next to the terminal. [Bordo](docs/bordo.md)
 - **Pick up where you left off.** Tabs and groups come back after a restart, and past conversations can be read and searched. [History](docs/history.md)
@@ -58,7 +59,7 @@ Claude Code has the most complete support. [Full comparison](docs/agents.md)
 
 Cais runs on Windows 10 and 11 (x64). The installer is not signed yet, so Windows may show a warning; you can [check that the file is the original](docs/security-software.md#if-it-was-blocked).
 
-**On a Mac**, Cais is experimental since version 2.3.0. It runs from the source code, needs Python and was tested on one computer only (Apple silicon). There is no signed app, so macOS will probably refuse a double click on the downloaded script. [Cais on macOS](docs/macos.md) shows how to install it, what works and what doesn't.
+**On a Mac**, Cais is experimental and stays at [version 2.3.0](https://github.com/antufelipe/cais/releases/tag/v2.3.0) for now. It runs from the source code, needs Python and was tested on one computer only (Apple silicon). There is no signed app, so macOS will probably refuse a double click on the downloaded script. [Cais on macOS](docs/macos.md) shows how to install it, what works and what doesn't.
 
 ## Privacy
 
