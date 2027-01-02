@@ -724,7 +724,7 @@ class CabecalhoNaTelaTests(unittest.TestCase):
                         # foi aceita e sumiu da fila sem registro: "conferir", que é quando se pode começar de novo
                         self.c.app.state.fila._exec("DELETE FROM fila_mensagens")
                         p.espera(f"{botao.format('distRecomecar')}", 20)
-                    self.atrasar(*rota)
+                    self.atrasar(*rota, ms=1200)  # antes da consulta periódica, que aos 1,5 s já tira o botão de onde está o foco
                     p.js(f"(() => {{ const b = {botao.format(acao)}; b.focus(); b.click(); }})()")
                     if ficou:
                         p.espera("Fim && document.activeElement.matches('.dt-linha select')")
